@@ -1,0 +1,2005 @@
+openapi: 3.1.0
+info:
+  title: Book-Keeper API
+  description: Multi-tenant SaaS accounting platform API for Sri Lanka
+  version: 1.0.0
+  contact:
+    name: Book-Keeper Support
+    email: support@bookkeeper.com
+  license:
+    name: MIT
+servers:
+  - url: https://api.bookkeeper.com/v1
+    description: Production API server
+  - url: https://sandbox.api.bookkeeper.com/v1
+    description: Sandbox API server
+
+tags:
+  - name: authentication
+    description: User authentication and registration
+  - name: accounts
+    description: Chart of accounts management
+  - name: journal-entries
+    description: Journal entry creation and workflow
+  - name: invoices
+    description: Invoice creation and payment processing
+  - name: customers
+    description: Customer management
+  - name: reporting
+    description: Financial reporting
+  - name: webhooks
+    description: Webhook event notifications
+
+security:
+  - bearerAuth: []
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    Tenant:
+      type: object
+      required:
+        - id
+        - name
+        - domain
+        - type
+        - status
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Tenant identifier
+        name:
+          type: string
+          description: Legal company name
+        domain:
+          type: string
+          description: Subdomain for tenant
+        type:
+          type: string
+          enum: [owner, firm, business, branch]
+          description: Tenant type
+        status:
+          type: string
+          enum: [active, inactive, suspended]
+          description: Tenant status
+        currency:
+          type: string
+          default: "LKR"
+          description: Base currency
+        tax_rate:
+          type: number
+          default: 15.0
+          description: Default tax rate (percentage)
+        timezone:
+          type: string
+          default: "Asia/Colombo"
+          description: Tenant timezone
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    User:
+      type: object
+      required:
+        - id
+        - email
+        - tenant_id
+        - role
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: User identifier
+        email:
+          type: string
+          format: email
+          description: User email address
+        tenant_id:
+          type: string
+          format: uuid
+          description: Associated tenant
+        role:
+          type: string
+          enum: [product_owner, firm_admin, branch_admin, accountant, cashier, salesperson, viewer]
+          description: User role
+        status:
+          type: string
+          enum: [active, inactive, pending]
+          description: User status
+        created_at:
+          type: string
+          format: date-time
+        last_login_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    Error:
+      type: object
+      required:
+        - error
+        - message
+        - timestamp
+      properties:
+        error:
+          type: string
+          description: Error code
+        message:
+          type: string
+          description: Human readable error message
+        details:
+          type: object
+          description: Additional error details
+        timestamp:
+          type: string
+          format: date-time
+        request_id:
+          type: string
+          format: uuid
+
+    Account:
+      type: object
+      required:
+        - id
+        - account_code
+        - name
+        - type
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        account_code:
+          type: string
+          description: Account code from chart of accounts
+        name:
+          type: string
+          description: Account name
+        type:
+          type: string
+          enum: [asset, liability, equity, income, expense]
+          description: Account type
+        opening_balance:
+          type: number
+          format: decimal
+          default: 0
+        balance:
+          type: number
+          format: decimal
+          description: Current account balance
+        is_active:
+          type: boolean
+          default: true
+        created_at:
+          type: string
+          format: date-time
+
+    JournalEntry:
+      type: object
+      required:
+        - id
+        - date
+        - state
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        date:
+          type: string
+          format: date
+          description: Transaction date
+        description:
+          type: string
+          nullable: true
+        reference:
+          type: string
+          nullable: true
+        state:
+          type: string
+          enum: [draft, pending_approval, approved, posted, cancelled]
+          description: Entry state in workflow
+        total_debits:
+          type: number
+          format: decimal
+          default: 0
+        total_credits:
+          type: number
+          format: decimal
+          default: 0
+        created_by:
+          type: string
+          format: uuid
+        approved_by:
+          type: string
+          format: uuid
+          nullable: true
+        posted_by:
+          type: string
+          format: uuid
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        approved_at:
+          type: string
+          format: date-time
+          nullable: true
+        posted_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    JournalLineItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        account_id:
+          type: string
+          format: uuid
+        amount:
+          type: number
+          format: decimal
+        debit_credit:
+          type: string
+          enum: [debit, credit]
+        description:
+          type: string
+          nullable: true
+        sort_order:
+          type: integer
+          default: 0
+
+    Invoice:
+      type: object
+      required:
+        - id
+        - invoice_number
+        - date
+        - due_date
+        - status
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        invoice_number:
+          type: string
+        customer_id:
+          type: string
+          format: uuid
+        date:
+          type: string
+          format: date
+        due_date:
+          type: string
+          format: date
+        status:
+          type: string
+          enum: [draft, sent, partial, paid, cancelled]
+        subtotal:
+          type: number
+          format: decimal
+          default: 0
+        tax_amount:
+          type: number
+          format: decimal
+          default: 0
+        total_amount:
+          type: number
+          format: decimal
+          default: 0
+        paid_amount:
+          type: number
+          format: decimal
+          default: 0
+        outstanding_amount:
+          type: number
+          format: decimal
+        currency:
+          type: string
+          default: "LKR"
+        created_by:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+
+    Customer:
+      type: object
+      required:
+        - id
+        - code
+        - name
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+          nullable: true
+        phone:
+          type: string
+          nullable: true
+        address:
+          type: object
+          nullable: true
+          properties:
+            street:
+              type: string
+            city:
+              type: string
+            state:
+              type: string
+            postal_code:
+              type: string
+            country:
+              type: string
+        credit_limit:
+          type: number
+          format: decimal
+          default: 0
+        created_at:
+          type: string
+          format: date-time
+
+    TrialBalance:
+      type: object
+      properties:
+        generated_at:
+          type: string
+          format: date-time
+        as_of_date:
+          type: string
+          format: date
+        currency:
+          type: string
+        accounts:
+          type: array
+          items:
+            type: object
+            properties:
+              account_code:
+                type: string
+              name:
+                type: string
+              type:
+                type: string
+                enum: [asset, liability, equity, income, expense]
+              balance:
+                type: number
+                format: decimal
+              debit_credit:
+                type: string
+                enum: [debit, credit]
+        totals:
+          type: object
+          properties:
+            debits:
+              type: number
+              format: decimal
+            credits:
+              type: number
+              format: decimal
+
+    IncomeStatement:
+      type: object
+      properties:
+        generated_at:
+          type: string
+          format: date-time
+        period_start:
+          type: string
+          format: date
+        period_end:
+          type: string
+          format: date
+        currency:
+          type: string
+        revenue:
+          type: object
+          properties:
+            total:
+              type: number
+              format: decimal
+            breakdown:
+              type: array
+              items:
+                type: object
+                properties:
+                  account_code:
+                    type: string
+                  name:
+                    type: string
+                  amount:
+                    type: number
+                    format: decimal
+        expenses:
+          type: object
+          properties:
+            total:
+              type: number
+              format: decimal
+            breakdown:
+              type: array
+              items:
+                type: object
+                properties:
+                  account_code:
+                    type: string
+                  name:
+                    type: string
+                  amount:
+                    type: number
+                    format: decimal
+        gross_profit:
+          type: number
+          format: decimal
+        net_income:
+          type: number
+          format: decimal
+
+    BalanceSheet:
+      type: object
+      properties:
+        generated_at:
+          type: string
+          format: date-time
+        as_of_date:
+          type: string
+          format: date
+        currency:
+          type: string
+        assets:
+          type: object
+          properties:
+            current:
+              type: number
+              format: decimal
+            non_current:
+              type: number
+              format: decimal
+            total:
+              type: number
+              format: decimal
+        liabilities:
+          type: object
+          properties:
+            current:
+              type: number
+              format: decimal
+            non_current:
+              type: number
+              format: decimal
+            total:
+              type: number
+              format: decimal
+        equity:
+          type: object
+          properties:
+            current:
+              type: number
+              format: decimal
+            total:
+              type: number
+              format: decimal
+        total:
+          type: number
+          format: decimal
+
+    WebhookEvent:
+      type: object
+      properties:
+        event:
+          type: string
+        tenant_id:
+          type: string
+          format: uuid
+        timestamp:
+          type: string
+          format: date-time
+        data:
+          type: object
+
+  responses:
+    BadRequest:
+      description: Bad request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: VALIDATION_ERROR
+            message: "Request validation failed"
+            timestamp: "2024-01-15T10:00:00Z"
+
+    Unauthorized:
+      description: Unauthorized
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: UNAUTHORIZED
+            message: "Invalid or missing authentication token"
+            timestamp: "2024-01-15T10:00:00Z"
+
+    Forbidden:
+      description: Forbidden
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: FORBIDDEN
+            message: "Insufficient permissions"
+            timestamp: "2024-01-15T10:00:00Z"
+
+    NotFound:
+      description: Not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: NOT_FOUND
+            message: "Resource not found"
+            timestamp: "2024-01-15T10:00:00Z"
+
+    Conflict:
+      description: Conflict
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: CONFLICT
+            message: "Resource already exists"
+            timestamp: "2024-01-15T10:00:00Z"
+
+    UnprocessableEntity:
+      description: Unprocessable entity
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: BUSINESS_RULE_VIOLATION
+            message: "Journal entry must be balanced"
+            timestamp: "2024-01-15T10:00:00Z"
+
+paths:
+  /auth/register:
+    post:
+      tags:
+        - authentication
+      summary: Register new tenant and admin user
+      description: |
+        Register a new tenant account and create an admin user.
+        After registration, email verification is required before login.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - company_name
+                - domain
+                - admin_email
+                - admin_password
+              properties:
+                company_name:
+                  type: string
+                  description: Legal company name
+                  example: "Acme Solutions (Pvt) Ltd"
+                domain:
+                  type: string
+                  minLength: 3
+                  maxLength: 50
+                  pattern: "^[a-z0-9-]+$"
+                  description: Subdomain for tenant (lowercase alphanumeric and hyphens)
+                  example: "acme-bookkeeper"
+                admin_email:
+                  type: string
+                  format: email
+                  description: Admin user email address
+                  example: "admin@acme.com"
+                admin_password:
+                  type: string
+                  minLength: 8
+                  description: Password (min 8 chars, must include uppercase, lowercase, number, special character)
+                  example: "SecurePassword123!"
+                type:
+                  type: string
+                  enum: [owner, firm, business, branch]
+                  default: business
+                  description: Tenant type
+                metadata:
+                  type: object
+                  description: Additional tenant configuration
+                  example:
+                    vat_number: "123456789V"
+                    tax_id: "TAX001"
+            x-example:
+              company_name: "Acme Solutions (Pvt) Ltd"
+              domain: "acme-bookkeeper"
+              admin_email: "admin@acme.com"
+              admin_password: "SecurePassword123!"
+              type: "firm"
+      responses:
+        '201':
+          description: Registration successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenant:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      name:
+                        type: string
+                      domain:
+                        type: string
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      created_at:
+                        type: string
+                        format: date-time
+                  user:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      email:
+                        type: string
+                      role:
+                        type: string
+                      status:
+                        type: string
+                  verification_token:
+                    type: string
+                    description: Token for email verification
+                example:
+                  tenant:
+                    id: "123e4567-e89b-12d3-a456-426614174000"
+                    name: "Acme Solutions (Pvt) Ltd"
+                    domain: "acme"
+                    type: "firm"
+                    status: "active"
+                    created_at: "2024-01-15T10:30:00Z"
+                  user:
+                    id: "123e4567-e89b-12d3-a456-426614174001"
+                    email: "admin@acme.com"
+                    role: "product_owner"
+                    status: "pending"
+                  verification_token: "verification-token-string"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          description: Conflict - email or domain already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: DOMAIN_TAKEN
+                message: "Domain 'acme' is already registered"
+                timestamp: "2024-01-15T10:00:00Z"
+
+  /auth/login:
+    post:
+      tags:
+        - authentication
+      summary: Authenticate and receive JWT token
+      description: |
+        Authenticate a user and receive an access token for API access.
+        The tenant_domain parameter identifies the tenant context.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+                - password
+                - tenant_domain
+              properties:
+                email:
+                  type: string
+                  format: email
+                  description: User email address
+                  example: "admin@acme.com"
+                password:
+                  type: string
+                  description: User password
+                  example: "SecurePassword123!"
+                tenant_domain:
+                  type: string
+                  description: Tenant subdomain
+                  example: "acme-bookkeeper"
+      responses:
+        '200':
+          description: Authentication successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access_token:
+                    type: string
+                    description: JWT access token
+                  token_type:
+                    type: string
+                    default: Bearer
+                  expires_in:
+                    type: integer
+                    description: Token expiration in seconds
+                  user:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      email:
+                        type: string
+                      tenant_id:
+                        type: string
+                        format: uuid
+                      role:
+                        type: string
+                      permissions:
+                        type: array
+                        items:
+                          type: string
+                  tenant:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      name:
+                        type: string
+                      currency:
+                        type: string
+                      tax_rate:
+                        type: number
+              example:
+                access_token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                token_type: "Bearer"
+                expires_in: 86400
+                user:
+                  id: "123e4567-e89b-12d3-a456-426614174001"
+                  email: "admin@acme.com"
+                  tenant_id: "123e4567-e89b-12d3-a456-426614174000"
+                  role: "product_owner"
+                  permissions: ["read", "write", "approve"]
+                tenant:
+                  id: "123e4567-e89b-12d3-a456-426614174000"
+                  name: "Acme Solutions (Pvt) Ltd"
+                  currency: "LKR"
+                  tax_rate: 15.0
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Tenant not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /auth/verify:
+    post:
+      tags:
+        - authentication
+      summary: Verify email address
+      description: Verify user email using the verification token sent after registration.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - token
+              properties:
+                token:
+                  type: string
+                  description: Verification token from registration
+                  example: "verification-token-string"
+      responses:
+        '200':
+          description: Email verified successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  message:
+                    type: string
+              example:
+                status: "verified"
+                message: "Email verified successfully"
+        '400':
+          description: Invalid or expired token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /auth/logout:
+    post:
+      tags:
+        - authentication
+      summary: Logout and invalidate session
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Logout successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  message:
+                    type: string
+              example:
+                status: "logged_out"
+                message: "Session terminated successfully"
+
+  /accounts:
+    get:
+      tags:
+        - accounts
+      summary: List all accounts
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+          description: Page number
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+            maximum: 100
+          description: Items per page
+      responses:
+        '200':
+          description: List of accounts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Account'
+                  total:
+                    type: integer
+                    description: Total number of accounts
+                  page:
+                    type: integer
+                  limit:
+                    type: integer
+                  has_more:
+                    type: boolean
+              example:
+                data:
+                  - id: "123e4567-e89b-12d3-a456-426614174002"
+                    account_code: "1000"
+                    name: "Cash"
+                    type: "asset"
+                    opening_balance: 0
+                    balance: 15420.50
+                    is_active: true
+                total: 2
+                page: 1
+                limit: 50
+                has_more: false
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    post:
+      tags:
+        - accounts
+      summary: Create a new account
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - account_code
+                - name
+                - type
+              properties:
+                account_code:
+                  type: string
+                  description: Unique account code
+                  example: "5000"
+                name:
+                  type: string
+                  description: Account name
+                  example: "Office Rent"
+                type:
+                  type: string
+                  enum: [asset, liability, equity, income, expense]
+                  description: Account type
+                opening_balance:
+                  type: number
+                  format: decimal
+                  default: 0
+                  description: Initial opening balance
+                  example: 0
+      responses:
+        '201':
+          description: Account created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Account code already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /accounts/{accountId}/balance:
+    get:
+      tags:
+        - accounts
+      summary: Get account balance
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Account balance
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  account_id:
+                    type: string
+                    format: uuid
+                  account_code:
+                    type: string
+                  name:
+                    type: string
+                  type:
+                    type: string
+                  balance:
+                    type: number
+                    format: decimal
+                  currency:
+                    type: string
+                  as_of_date:
+                    type: string
+                    format: date
+              example:
+                account_id: "123e4567-e89b-12d3-a456-426614174002"
+                account_code: "1000"
+                name: "Cash"
+                type: "asset"
+                balance: 15420.50
+                currency: "LKR"
+                as_of_date: "2024-01-15"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /journal-entries:
+    get:
+      tags:
+        - journal-entries
+      summary: List journal entries
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: state
+          in: query
+          schema:
+            type: string
+            enum: [draft, pending_approval, approved, posted, cancelled]
+          description: Filter by entry state
+        - name: date_from
+          in: query
+          schema:
+            type: string
+            format: date
+          description: Filter by start date
+        - name: date_to
+          in: query
+          schema:
+            type: string
+            format: date
+          description: Filter by end date
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+          description: Page number
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+            maximum: 100
+          description: Items per page
+      responses:
+        '200':
+          description: List of journal entries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        date:
+                          type: string
+                          format: date
+                        description:
+                          type: string
+                        state:
+                          type: string
+                        total_debits:
+                          type: number
+                          format: decimal
+                        total_credits:
+                          type: number
+                          format: decimal
+                        line_items:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              account_id:
+                                type: string
+                                format: uuid
+                              account_code:
+                                type: string
+                              name:
+                                type: string
+                              amount:
+                                type: number
+                                format: decimal
+                              debit_credit:
+                                type: string
+                  total:
+                    type: integer
+                  page:
+                    type: integer
+                  limit:
+                    type: integer
+                example:
+                  data:
+                    - id: "123e4567-e89b-12d3-a456-426614174003"
+                      date: "2024-01-15"
+                      description: "Sale to Acme Corp"
+                      state: "posted"
+                      total_debits: 50000.00
+                      total_credits: 50000.00
+                      line_items:
+                        - account_id: "123e4567-e89b-12d3-a456-426614174004"
+                          account_code: "4000"
+                          name: "Sales Income"
+                          amount: 50000.00
+                          debit_credit: "credit"
+                        - account_id: "123e4567-e89b-12d3-a456-426614174002"
+                          account_code: "1000"
+                          name: "Bank"
+                          amount: 50000.00
+                          debit_credit: "debit"
+                  total: 1
+                  page: 1
+                  limit: 50
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    post:
+      tags:
+        - journal-entries
+      summary: Create a new journal entry (draft)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - date
+                - line_items
+              properties:
+                date:
+                  type: string
+                  format: date
+                  description: Transaction date
+                  example: "2024-01-15"
+                description:
+                  type: string
+                  nullable: true
+                  description: Entry description
+                  example: "Office supplies purchase"
+                reference:
+                  type: string
+                  nullable: true
+                  description: External reference
+                  example: "INV-001"
+                line_items:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - account_id
+                      - amount
+                      - debit_credit
+                    properties:
+                      account_id:
+                        type: string
+                        format: uuid
+                        description: Target account ID
+                      amount:
+                        type: number
+                        format: decimal
+                        minimum: 0.01
+                        description: Transaction amount
+                      debit_credit:
+                        type: string
+                        enum: [debit, credit]
+                        description: Debit or credit side
+                      description:
+                        type: string
+                        nullable: true
+                        description: Line item description
+                      sort_order:
+                        type: integer
+                        default: 0
+            x-example:
+              date: "2024-01-15"
+              description: "Office supplies purchase"
+              reference: "INV-001"
+              line_items:
+                - account_id: "123e4567-e89b-12d3-a456-426614174005"
+                  amount: 5000.00
+                  debit_credit: "debit"
+                  description: "Stationery and supplies"
+                - account_id: "123e4567-e89b-12d3-a456-426614174006"
+                  amount: 5000.00
+                  debit_credit: "credit"
+                  description: "Accounts Payable"
+      responses:
+        '201':
+          description: Journal entry created in draft state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JournalEntry'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /journal-entries/{entryId}:
+    put:
+      tags:
+        - journal-entries
+      summary: Update a journal entry
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: entryId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                date:
+                  type: string
+                  format: date
+                description:
+                  type: string
+                reference:
+                  type: string
+                line_items:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      account_id:
+                        type: string
+                        format: uuid
+                      amount:
+                        type: number
+                        format: decimal
+                      debit_credit:
+                        type: string
+                        enum: [debit, credit]
+                      description:
+                        type: string
+      responses:
+        '200':
+          description: Journal entry updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JournalEntry'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /journal-entries/{entryId}/submit-for-approval:
+    post:
+      tags:
+        - journal-entries
+      summary: Submit journal entry for approval
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: entryId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Entry submitted for approval
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  state:
+                    type: string
+                    example: "pending_approval"
+                  message:
+                    type: string
+        '400':
+          description: Entry cannot be submitted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /journal-entries/{entryId}/approve:
+    post:
+      tags:
+        - journal-entries
+      summary: Approve a journal entry
+      description: Requires accountant or higher role
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: entryId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Journal entry approved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  state:
+                    type: string
+                    example: "approved"
+                  approved_by:
+                    type: string
+                    format: uuid
+                  approved_at:
+                    type: string
+                    format: date-time
+                  message:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /journal-entries/{entryId}/post:
+    post:
+      tags:
+        - journal-entries
+      summary: Post an approved journal entry
+      description: |
+        Post the journal entry to the ledger.
+        This action is irreversible and updates all account balances.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: entryId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Journal entry posted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  state:
+                    type: string
+                    example: "posted"
+                  posted_by:
+                    type: string
+                    format: uuid
+                  posted_at:
+                    type: string
+                    format: date-time
+                  balances_updated:
+                    type: boolean
+                  message:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /journal-entries/{entryId}/cancel:
+    post:
+      tags:
+        - journal-entries
+      summary: Cancel a journal entry
+      description: Cancel a journal entry that has not been posted
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: entryId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Journal entry cancelled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  state:
+                    type: string
+                    example: "cancelled"
+                  cancelled_by:
+                    type: string
+                    format: uuid
+                  cancelled_at:
+                    type: string
+                    format: date-time
+                  message:
+                    type: string
+        '400':
+          description: Entry cannot be cancelled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /invoices:
+    post:
+      tags:
+        - invoices
+      summary: Create a new invoice
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - customer_id
+                - date
+                - due_date
+                - line_items
+              properties:
+                customer_id:
+                  type: string
+                  format: uuid
+                  description: Customer ID
+                invoice_number:
+                  type: string
+                  nullable: true
+                  description: Invoice number (auto-generated if not provided)
+                date:
+                  type: string
+                  format: date
+                  description: Invoice date
+                due_date:
+                  type: string
+                  format: date
+                  description: Due date
+                line_items:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - item_description
+                      - quantity
+                      - unit_price
+                    properties:
+                      item_description:
+                        type: string
+                        description: Item description
+                      quantity:
+                        type: number
+                        format: decimal
+                        default: 1
+                      unit_price:
+                        type: number
+                        format: decimal
+                      tax_rate:
+                        type: number
+                        format: decimal
+                        default: 15.0
+      responses:
+        '201':
+          description: Invoice created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+    get:
+      tags:
+        - invoices
+      summary: List invoices
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [draft, sent, partial, paid, cancelled]
+          description: Filter by status
+        - name: customer_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+          description: Filter by customer
+        - name: date_from
+          in: query
+          schema:
+            type: string
+            format: date
+          description: Filter by start date
+        - name: date_to
+          in: query
+          schema:
+            type: string
+            format: date
+          description: Filter by end date
+        - name: overdue
+          in: query
+          schema:
+            type: boolean
+          description: Filter overdue invoices
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+            maximum: 100
+      responses:
+        '200':
+          description: List of invoices
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        invoice_number:
+                          type: string
+                        date:
+                          type: string
+                          format: date
+                        due_date:
+                          type: string
+                          format: date
+                        customer_name:
+                          type: string
+                        status:
+                          type: string
+                        total_amount:
+                          type: number
+                          format: decimal
+                        paid_amount:
+                          type: number
+                          format: decimal
+                        outstanding_amount:
+                          type: number
+                          format: decimal
+                  total:
+                    type: integer
+                  page:
+                    type: integer
+                  limit:
+                    type: integer
+                  has_more:
+                    type: boolean
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /invoices/{invoiceId}/send:
+    post:
+      tags:
+        - invoices
+      summary: Send invoice to customer
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: invoiceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Invoice sent
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: "sent"
+                  message:
+                    type: string
+                  sent_at:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /invoices/{invoiceId}/record-payment:
+    post:
+      tags:
+        - invoices
+      summary: Record a payment against an invoice
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: invoiceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - amount
+              properties:
+                amount:
+                  type: number
+                  format: decimal
+                  description: Payment amount
+                payment_method:
+                  type: string
+                  enum: [bank_transfer, cash, check, credit_card]
+                  description: Payment method
+                payment_date:
+                  type: string
+                  format: date
+                  description: Payment date
+                reference:
+                  type: string
+                  nullable: true
+                  description: Payment reference
+                notes:
+                  type: string
+                  nullable: true
+      responses:
+        '200':
+          description: Payment recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invoice_id:
+                    type: string
+                    format: uuid
+                  status:
+                    type: string
+                    example: "partial"
+                  total_amount:
+                    type: number
+                    format: decimal
+                  paid_amount:
+                    type: number
+                    format: decimal
+                  outstanding_amount:
+                    type: number
+                    format: decimal
+                  payment_applied:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      amount:
+                        type: number
+                        format: decimal
+                      payment_method:
+                        type: string
+                      payment_date:
+                        type: string
+                        format: date
+                      reference:
+                        type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /customers:
+    post:
+      tags:
+        - customers
+      summary: Create a new customer
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - code
+                - name
+              properties:
+                code:
+                  type: string
+                  description: Customer code
+                name:
+                  type: string
+                  description: Customer name
+                email:
+                  type: string
+                  format: email
+                  nullable: true
+                phone:
+                  type: string
+                  nullable: true
+                address:
+                  type: object
+                  nullable: true
+                  properties:
+                    street:
+                      type: string
+                    city:
+                      type: string
+                    state:
+                      type: string
+                    postal_code:
+                      type: string
+                    country:
+                      type: string
+                credit_limit:
+                  type: number
+                  format: decimal
+                  default: 0
+      responses:
+        '201':
+          description: Customer created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Customer code already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /reports/trial-balance:
+    get:
+      tags:
+        - reporting
+      summary: Generate trial balance report
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: as_of_date
+          in: query
+          schema:
+            type: string
+            format: date
+          description: Report as of date (default: today)
+        - name: account_type
+          in: query
+          schema:
+            type: string
+            enum: [asset, liability, equity, income, expense]
+          description: Filter by account type
+      responses:
+        '200':
+          description: Trial balance report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrialBalance'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /reports/income-statement:
+    get:
+      tags:
+        - reporting
+      summary: Generate income statement
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: period_start
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+          description: Period start date
+        - name: period_end
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+          description: Period end date
+      responses:
+        '200':
+          description: Income statement
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IncomeStatement'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /reports/balance-sheet:
+    get:
+      tags:
+        - reporting
+      summary: Generate balance sheet
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: as_of_date
+          in: query
+          schema:
+            type: string
+            format: date
+          description: Report as of date (default: today)
+      responses:
+        '200':
+          description: Balance sheet
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BalanceSheet'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /webhooks:
+    post:
+      tags:
+        - webhooks
+      summary: Register a webhook endpoint
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - url
+                - events
+              properties:
+                url:
+                  type: string
+                  format: uri
+                  description: Webhook endpoint URL
+                events:
+                  type: array
+                  items:
+                    type: string
+                    enum: [journal_entry.posted, invoice.paid, invoice.overdue]
+                  description: Events to subscribe to
+                secret:
+                  type: string
+                  description: Webhook signing secret (optional)
+      responses:
+        '201':
+          description: Webhook registered
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  url:
+                    type: string
+                  events:
+                    type: array
+                    items:
+                      type: string
+                  secret:
+                    type: string
+                  created_at:
+                    type: string
+                    format: date-time
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+security: []
+
+paths:
+  /webhooks/{webhookId}:
+    delete:
+      tags:
+        - webhooks
+      summary: Delete a webhook
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: webhookId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Webhook deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
