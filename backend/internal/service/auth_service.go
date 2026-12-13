@@ -59,6 +59,7 @@ type AuthTokensResponse struct {
 	Tenant       *models.Tenant `json:"tenant"`
 }
 
+// AuthService coordinates authentication, token rotation, lockout, and tenant/user management rules.
 type AuthService struct {
 	repo       *repository.AuthRepository
 	jwtMgr     *utils.JWTManager
@@ -75,7 +76,9 @@ func NewAuthService(repo *repository.AuthRepository, jwtMgr *utils.JWTManager, r
 	}
 }
 
+// Register creates a new Firm tenant and initial firm_admin user, then issues a token pair.
 func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*AuthTokensResponse, error) {
+	// Step 1: Normalize and validate firm name, unique domain slug, email, and password strength.
 	in.CompanyName = strings.TrimSpace(in.CompanyName)
 	in.Domain = strings.ToLower(strings.TrimSpace(in.Domain))
 	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
@@ -87,19 +90,23 @@ func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*AuthToke
 		return nil, err
 	}
 
+	// Step 2: Hash password with bcrypt (cost 12); plaintext is never stored or logged.
 	hash, err := utils.HashPassword(in.Password)
 	if err != nil {
 		return nil, err
 	}
 
+	// Step 3: Atomically create the Firm tenant and its initial firm_admin user in one SQL tx.
 	tenant, user, err := s.repo.RegisterFirmAndAdmin(ctx, in.CompanyName, in.Domain, in.Email, hash)
 	if err != nil {
 		return nil, err
 	}
 
+	// Step 4: Issue RS256 access token + 30-day rotating refresh token.
 	return s.issueTokens(ctx, tenant, user)
 }
 
+// Login authenticates a user across the firm's tenant hierarchy, enforcing active status and 5-attempt lockout.
 func (s *AuthService) Login(ctx context.Context, in LoginInput) (*AuthTokensResponse, error) {
 	domain := strings.ToLower(strings.TrimSpace(in.TenantDomain))
 	email := strings.ToLower(strings.TrimSpace(in.Email))
@@ -107,6 +114,7 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*AuthTokensResp
 		return nil, ErrInvalidInput
 	}
 
+	// Step 1: Resolve the Firm tenant by domain; return generic ErrInvalidCredentials if missing.
 	rootTenant, err := s.repo.FindTenantByDomain(ctx, domain)
 	if err != nil {
 		return nil, ErrInvalidCredentials
@@ -115,10 +123,13 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*AuthTokensResp
 		return nil, ErrTenantInactive
 	}
 
+	// Step 2: Search for the user across the Firm AND all child Businesses/Branches (recursive CTE),
+	// because branch users belong to a branch tenant_id that has no domain of its own.
 	user, err := s.repo.FindUserByEmailInHierarchy(ctx, rootTenant.ID, email)
 	if err != nil {
 		return nil, ErrInvalidCredentials
 	}
+	// Step 3: If the user belongs to a child branch, verify that branch is also active.
 	userTenant := rootTenant
 	if user.TenantID != rootTenant.ID {
 		userTenant, err = s.repo.FindTenantByID(ctx, user.TenantID)
@@ -129,18 +140,22 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*AuthTokensResp
 	if user.Status != "active" {
 		return nil, ErrUserInactive
 	}
+	// Step 4: Reject login if the account is temporarily locked after 5 failed attempts.
 	if user.LockedUntil != nil && user.LockedUntil.After(time.Now().UTC()) {
 		return nil, ErrAccountLocked
 	}
+	// Step 5: Verify bcrypt password; record failed attempt on mismatch to enforce lockout.
 	if !utils.VerifyPassword(user.PasswordHash, in.Password) {
 		_ = s.repo.RecordFailedLogin(ctx, user.TenantID, user.ID, maxFailedLoginAttempts, loginLockoutDuration)
 		return nil, ErrInvalidCredentials
 	}
 
+	// Step 6: Clear any previous failure count, stamp last_login_at, and issue new tokens.
 	_ = s.repo.ResetLoginFailuresAndTouchLastLogin(ctx, user.TenantID, user.ID)
 	return s.issueTokens(ctx, userTenant, user)
 }
 
+// Refresh consumes a one-time refresh token and issues a fresh access + refresh token pair.
 func (s *AuthService) Refresh(ctx context.Context, rawRefreshToken string) (*AuthTokensResponse, error) {
 	rawRefreshToken = strings.TrimSpace(rawRefreshToken)
 	if rawRefreshToken == "" {
@@ -165,6 +180,7 @@ func (s *AuthService) Refresh(ctx context.Context, rawRefreshToken string) (*Aut
 	return s.issueTokens(ctx, tenant, user)
 }
 
+// Logout revokes the supplied refresh token (no-op if empty).
 func (s *AuthService) Logout(ctx context.Context, rawRefreshToken string) error {
 	if strings.TrimSpace(rawRefreshToken) == "" {
 		return nil
@@ -172,6 +188,7 @@ func (s *AuthService) Logout(ctx context.Context, rawRefreshToken string) error 
 	return s.repo.RevokeRefreshToken(ctx, utils.HashToken(rawRefreshToken))
 }
 
+// ChangePassword verifies currentPassword, updates the bcrypt hash, and revokes all active refresh tokens.
 func (s *AuthService) ChangePassword(ctx context.Context, tenantID, userID uuid.UUID, currentPassword, newPassword string) error {
 	if currentPassword == "" || newPassword == "" {
 		return ErrInvalidInput
@@ -227,6 +244,7 @@ func (s *AuthService) RequestPasswordReset(ctx context.Context, tenantDomain, em
 	return "", nil
 }
 
+// ResetPassword consumes a one-time reset token, validates password strength, and revokes existing sessions.
 func (s *AuthService) ResetPassword(ctx context.Context, rawToken, newPassword string) error {
 	rawToken = strings.TrimSpace(rawToken)
 	if rawToken == "" {
@@ -248,6 +266,7 @@ func (s *AuthService) ResetPassword(ctx context.Context, rawToken, newPassword s
 	return s.repo.UpdatePasswordHashAndRevokeTokens(ctx, prt.TenantID, prt.UserID, newHash)
 }
 
+// GetProfile loads the authenticated user and their tenant details for /api/v1/auth/me.
 func (s *AuthService) GetProfile(ctx context.Context, tenantID, userID uuid.UUID) (*models.User, *models.Tenant, error) {
 	user, err := s.repo.FindUserByID(ctx, tenantID, userID)
 	if err != nil {
@@ -260,10 +279,12 @@ func (s *AuthService) GetProfile(ctx context.Context, tenantID, userID uuid.UUID
 	return user, tenant, nil
 }
 
+// ListTenants returns the caller's tenant and all descendant businesses/branches.
 func (s *AuthService) ListTenants(ctx context.Context, rootTenantID uuid.UUID) ([]*models.Tenant, error) {
 	return s.repo.ListTenantsInHierarchy(ctx, rootTenantID)
 }
 
+// CreateChildTenant creates a business or branch under actorTenantID or a verified descendant parentID.
 func (s *AuthService) CreateChildTenant(ctx context.Context, actorTenantID uuid.UUID, parentID *uuid.UUID, tenantType, name string) (*models.Tenant, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || (tenantType != models.TenantTypeBusiness && tenantType != models.TenantTypeBranch) {
@@ -285,6 +306,7 @@ func (s *AuthService) CreateChildTenant(ctx context.Context, actorTenantID uuid.
 	return s.repo.CreateChildTenant(ctx, effectiveParent, tenantType, name)
 }
 
+// ListUsers lists users in actorTenantID or a verified descendant targetTenantID.
 func (s *AuthService) ListUsers(ctx context.Context, actorTenantID uuid.UUID, targetTenantID *uuid.UUID) ([]*models.User, error) {
 	effectiveTenant := actorTenantID
 	if targetTenantID != nil {
@@ -300,7 +322,9 @@ func (s *AuthService) ListUsers(ctx context.Context, actorTenantID uuid.UUID, ta
 	return s.repo.ListUsers(ctx, effectiveTenant)
 }
 
+// CreateUser creates a new user inside actorTenantID (or a verified child branch) while preventing role escalation.
 func (s *AuthService) CreateUser(ctx context.Context, actorRole string, actorTenantID uuid.UUID, in CreateUserInput) (*models.User, error) {
+	// Step 1: Enforce strict role-rank hierarchy (e.g., branch_admin cannot create firm_admin).
 	email := strings.ToLower(strings.TrimSpace(in.Email))
 	if !strings.Contains(email, "@") || !models.IsValidRole(in.Role) {
 		return nil, ErrInvalidInput
@@ -312,6 +336,7 @@ func (s *AuthService) CreateUser(ctx context.Context, actorRole string, actorTen
 		return nil, err
 	}
 
+	// Step 2: Default to the caller's tenant, or verify that a requested child branch belongs to their hierarchy.
 	targetTenant := actorTenantID
 	if in.TargetTenantID != nil {
 		allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, *in.TargetTenantID)
@@ -324,6 +349,7 @@ func (s *AuthService) CreateUser(ctx context.Context, actorRole string, actorTen
 		targetTenant = *in.TargetTenantID
 	}
 
+	// Step 3: Hash password and persist the user inside the target tenant.
 	hash, err := utils.HashPassword(in.Password)
 	if err != nil {
 		return nil, err
@@ -331,6 +357,7 @@ func (s *AuthService) CreateUser(ctx context.Context, actorRole string, actorTen
 	return s.repo.CreateUser(ctx, targetTenant, email, hash, in.Role)
 }
 
+// UpdateUserStatus toggles a descendant user's status and revokes refresh tokens when deactivated.
 func (s *AuthService) UpdateUserStatus(ctx context.Context, actorRole string, actorTenantID, targetUserID uuid.UUID, status string) (*models.User, error) {
 	if status != "active" && status != "inactive" {
 		return nil, ErrInvalidInput

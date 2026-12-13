@@ -14,6 +14,7 @@ var (
 	ErrPasswordTooLong = errors.New("password must be at most 72 bytes")
 )
 
+// ValidatePasswordStrength enforces minimum length, character diversity, and bcrypt's 72-byte limit.
 func ValidatePasswordStrength(password string) error {
 	if len([]byte(password)) > 72 {
 		return ErrPasswordTooLong
@@ -40,6 +41,7 @@ func ValidatePasswordStrength(password string) error {
 	return nil
 }
 
+// HashPassword hashes a plaintext password with bcrypt using BcryptCost (12).
 func HashPassword(password string) (string, error) {
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), BcryptCost)
 	if err != nil {
@@ -48,6 +50,7 @@ func HashPassword(password string) (string, error) {
 	return string(hash), nil
 }
 
+// VerifyPassword compares a stored bcrypt hash against a plaintext candidate in constant time.
 func VerifyPassword(hash, password string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 }

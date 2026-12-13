@@ -20,6 +20,7 @@ var (
 	ErrConflict = errors.New("record already exists")
 )
 
+// AuthRepository handles PostgreSQL persistence for tenants, users, refresh tokens, and password resets.
 type AuthRepository struct {
 	db *database.DB
 }
@@ -28,6 +29,8 @@ func NewAuthRepository(db *database.DB) *AuthRepository {
 	return &AuthRepository{db: db}
 }
 
+// mapPGError translates PostgreSQL unique-constraint violations (SQLSTATE 23505)
+// into domain-level ErrConflict so HTTP handlers return 409 Conflict instead of 500.
 func mapPGError(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -36,6 +39,7 @@ func mapPGError(err error) error {
 	return err
 }
 
+// RegisterFirmAndAdmin atomically inserts a new firm tenant and its initial firm_admin user.
 func (r *AuthRepository) RegisterFirmAndAdmin(
 	ctx context.Context,
 	firmName, domain, email, passwordHash string,
@@ -82,6 +86,7 @@ func (r *AuthRepository) RegisterFirmAndAdmin(
 	return tenant, user, nil
 }
 
+// FindTenantByDomain looks up a Firm tenant by its unique login subdomain/slug.
 func (r *AuthRepository) FindTenantByDomain(ctx context.Context, domain string) (*models.Tenant, error) {
 	tenant := &models.Tenant{}
 	var metaBytes []byte
@@ -103,6 +108,7 @@ func (r *AuthRepository) FindTenantByDomain(ctx context.Context, domain string) 
 	return tenant, nil
 }
 
+// FindTenantByID fetches a single tenant node (firm, business, or branch) by UUID.
 func (r *AuthRepository) FindTenantByID(ctx context.Context, id uuid.UUID) (*models.Tenant, error) {
 	tenant := &models.Tenant{}
 	var metaBytes []byte
@@ -161,6 +167,7 @@ func (r *AuthRepository) ListTenantsInHierarchy(ctx context.Context, rootTenantI
 	return result, rows.Err()
 }
 
+// IsTenantDescendantOrSelf checks whether targetID is equal to or nested under ancestorID.
 func (r *AuthRepository) IsTenantDescendantOrSelf(ctx context.Context, ancestorID, targetID uuid.UUID) (bool, error) {
 	if ancestorID == targetID {
 		return true, nil
@@ -234,6 +241,7 @@ func (r *AuthRepository) FindUserByIDInHierarchy(ctx context.Context, rootTenant
 	return user, nil
 }
 
+// FindUserByID fetches a user within tenantID using an RLS-scoped transaction.
 func (r *AuthRepository) FindUserByID(ctx context.Context, tenantID, userID uuid.UUID) (*models.User, error) {
 	user := &models.User{}
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -257,6 +265,7 @@ func (r *AuthRepository) FindUserByID(ctx context.Context, tenantID, userID uuid
 	return user, nil
 }
 
+// ListUsers returns all users belonging to tenantID inside an RLS-scoped transaction.
 func (r *AuthRepository) ListUsers(ctx context.Context, tenantID uuid.UUID) ([]*models.User, error) {
 	var users []*models.User
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -287,6 +296,7 @@ func (r *AuthRepository) ListUsers(ctx context.Context, tenantID uuid.UUID) ([]*
 	return users, err
 }
 
+// UpdateUserStatus updates a user's active/inactive status and revokes refresh tokens on deactivation.
 func (r *AuthRepository) UpdateUserStatus(ctx context.Context, tenantID, userID uuid.UUID, status string) (*models.User, error) {
 	user := &models.User{}
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -321,6 +331,7 @@ func (r *AuthRepository) UpdateUserStatus(ctx context.Context, tenantID, userID 
 	return user, nil
 }
 
+// RecordFailedLogin increments the failed login counter and locks the account once maxAttempts is reached.
 func (r *AuthRepository) RecordFailedLogin(ctx context.Context, tenantID, userID uuid.UUID, maxAttempts int, lockDuration time.Duration) error {
 	return r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
@@ -336,6 +347,7 @@ func (r *AuthRepository) RecordFailedLogin(ctx context.Context, tenantID, userID
 	})
 }
 
+// ResetLoginFailuresAndTouchLastLogin clears lockout counters and stamps last_login_at after a valid login.
 func (r *AuthRepository) ResetLoginFailuresAndTouchLastLogin(ctx context.Context, tenantID, userID uuid.UUID) error {
 	return r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
@@ -347,6 +359,7 @@ func (r *AuthRepository) ResetLoginFailuresAndTouchLastLogin(ctx context.Context
 	})
 }
 
+// UpdatePasswordHashAndRevokeTokens replaces a user's bcrypt hash and invalidates all active refresh tokens.
 func (r *AuthRepository) UpdatePasswordHashAndRevokeTokens(ctx context.Context, tenantID, userID uuid.UUID, newHash string) error {
 	return r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `
@@ -364,6 +377,7 @@ func (r *AuthRepository) UpdatePasswordHashAndRevokeTokens(ctx context.Context, 
 	})
 }
 
+// SaveRefreshToken stores a SHA-256 hashed refresh token with its expiration timestamp.
 func (r *AuthRepository) SaveRefreshToken(ctx context.Context, tenantID, userID uuid.UUID, tokenHash string, expiresAt time.Time) error {
 	return r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
@@ -374,7 +388,10 @@ func (r *AuthRepository) SaveRefreshToken(ctx context.Context, tenantID, userID 
 	})
 }
 
+// ConsumeRefreshToken atomically revokes a valid, unexpired refresh token (one-time use rotation).
 func (r *AuthRepository) ConsumeRefreshToken(ctx context.Context, tokenHash string) (*models.RefreshToken, error) {
+	// Atomic UPDATE ... RETURNING prevents race conditions where two concurrent requests
+	// try to reuse the same one-time refresh token simultaneously.
 	rt := &models.RefreshToken{}
 	err := r.db.Pool.QueryRow(ctx, `
 		UPDATE refresh_tokens
@@ -394,6 +411,7 @@ func (r *AuthRepository) ConsumeRefreshToken(ctx context.Context, tokenHash stri
 	return rt, nil
 }
 
+// RevokeRefreshToken marks a refresh token as revoked during logout.
 func (r *AuthRepository) RevokeRefreshToken(ctx context.Context, tokenHash string) error {
 	_, err := r.db.Pool.Exec(ctx, `
 		UPDATE refresh_tokens SET revoked_at = NOW()
@@ -402,6 +420,7 @@ func (r *AuthRepository) RevokeRefreshToken(ctx context.Context, tokenHash strin
 	return err
 }
 
+// SavePasswordResetToken stores a SHA-256 hashed one-time password reset token.
 func (r *AuthRepository) SavePasswordResetToken(ctx context.Context, tenantID, userID uuid.UUID, tokenHash string, expiresAt time.Time) error {
 	return r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
@@ -412,6 +431,7 @@ func (r *AuthRepository) SavePasswordResetToken(ctx context.Context, tenantID, u
 	})
 }
 
+// ConsumePasswordResetToken atomically marks a valid, unexpired reset token as used.
 func (r *AuthRepository) ConsumePasswordResetToken(ctx context.Context, tokenHash string) (*models.PasswordResetToken, error) {
 	prt := &models.PasswordResetToken{}
 	err := r.db.Pool.QueryRow(ctx, `
@@ -432,6 +452,7 @@ func (r *AuthRepository) ConsumePasswordResetToken(ctx context.Context, tokenHas
 	return prt, nil
 }
 
+// CreateChildTenant inserts a new business or branch under parentID.
 func (r *AuthRepository) CreateChildTenant(ctx context.Context, parentID uuid.UUID, tenantType, name string) (*models.Tenant, error) {
 	tenant := &models.Tenant{}
 	var metaBytes []byte
@@ -450,6 +471,7 @@ func (r *AuthRepository) CreateChildTenant(ctx context.Context, parentID uuid.UU
 	return tenant, nil
 }
 
+// CreateUser inserts a new staff user with a bcrypt password hash inside tenantID.
 func (r *AuthRepository) CreateUser(ctx context.Context, tenantID uuid.UUID, email, passwordHash, role string) (*models.User, error) {
 	user := &models.User{}
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
