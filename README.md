@@ -52,3 +52,13 @@ corepack pnpm dev
 ```
 
 Open `http://localhost:3000` to choose a role preview. Preview entries are not posted to an accounting ledger or saved to a server.
+
+### Static hosting on cPanel
+
+The frontend is configured for a static export. From `web`, run:
+
+```powershell
+npm run build
+```
+
+Next.js writes the deployable site to `web/out`. Upload the **contents** of that folder to the cPanel document root (commonly `public_html`). The current frontend is a browser-only preview; its sample data does not require the Go API, but it is not persisted between sessions.

@@ -1307,13 +1307,13 @@ select:focus-visible {
 
 .activity-name strong {
   color: #3c4b42;
-  font-size: 9px;
+  font-size: 12px;
   font-weight: 650;
 }
 
 .activity-name small {
   color: #98a39c;
-  font-size: 8px;
+  font-size: 10px;
 }
 
 .category-text {
@@ -1333,7 +1333,7 @@ select:focus-visible {
   background: #f2f4f3;
   color: #78847d;
   padding: 5px 7px;
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -1378,7 +1378,7 @@ select:focus-visible {
 }
 
 .amount-cell {
-  font-size: 9px !important;
+  font-size: 12px !important;
   font-weight: 650;
   white-space: nowrap;
 }
@@ -3363,6 +3363,112 @@ select:focus-visible {
 
 .global-search-results p {
   margin: 8px;
+}
+
+/* Keep the dense accounting workspace comfortable to read at normal zoom. */
+.nav-section-title {
+  font-size: 10px;
+}
+
+.nav-link span:not(.nav-count) {
+  font-size: 13px;
+}
+
+.workspace-details strong,
+.profile-copy strong {
+  font-size: 13px;
+}
+
+.workspace-details span,
+.profile-copy span {
+  font-size: 11px;
+}
+
+.breadcrumb {
+  font-size: 12px;
+}
+
+.global-search input,
+.table-search input {
+  font-size: 12px;
+}
+
+.preview-notice {
+  font-size: 12px;
+}
+
+.page-heading p {
+  font-size: 14px;
+}
+
+.button {
+  font-size: 12px;
+}
+
+.metric-label {
+  font-size: 12px;
+}
+
+.metric-amount {
+  font-size: clamp(20px, 1.7vw, 24px);
+}
+
+.metric-change {
+  font-size: 11px;
+}
+
+.quick-action {
+  font-size: 12px;
+}
+
+.section-kicker {
+  font-size: 10px;
+}
+
+.summary-label,
+.chart-legend,
+.bar-label {
+  font-size: 10px;
+}
+
+.account-copy strong {
+  font-size: 12px;
+}
+
+.account-copy span,
+.account-balance span {
+  font-size: 10px;
+}
+
+.account-balance strong {
+  font-size: 12px;
+}
+
+.activity-table th,
+.module-table th {
+  font-size: 10px;
+}
+
+.activity-table td,
+.module-table td {
+  font-size: 12px;
+}
+
+.demo-footnote,
+.page-footer {
+  font-size: 11px;
+}
+
+.auth-field,
+.role-choice-copy strong {
+  font-size: 12px;
+}
+
+.role-choice-copy small,
+.auth-preview-heading span,
+.auth-preview-note,
+.auth-api-note {
+  font-size: 11px;
 }
 
 @media (max-width: 760px) {

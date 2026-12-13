@@ -36,7 +36,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
 type ActivityItem = {
   id: string;
@@ -123,6 +123,55 @@ const userRoles = [
 
 type UserRole = (typeof userRoles)[number];
 type NavigationSection = { title: string; items: { label: string; icon: LucideIcon }[] };
+
+function toLocalDateInputValue(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function formatDashboardDate(date = new Date()) {
+  return new Intl.DateTimeFormat("en-GB", {
+    weekday: "long",
+    day: "2-digit",
+    month: "long",
+    year: "numeric",
+  }).format(date).toUpperCase();
+}
+
+function parseReportDate(value: string) {
+  const isoDate = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (isoDate) return new Date(Number(isoDate[1]), Number(isoDate[2]) - 1, Number(isoDate[3]));
+
+  const localizedDate = /^(\d{1,2})\s+([A-Za-z]{3,})\s+(\d{4})$/.exec(value.trim());
+  if (localizedDate) {
+    const month = new Date(`${localizedDate[2]} 1, 2000`).getMonth();
+    if (!Number.isNaN(month)) return new Date(Number(localizedDate[3]), month, Number(localizedDate[1]));
+  }
+
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function getReportDateRange(period: string, today: Date, fromDate: string, toDate: string) {
+  if (period === "Last month") {
+    return [new Date(today.getFullYear(), today.getMonth() - 1, 1), new Date(today.getFullYear(), today.getMonth(), 1)] as const;
+  }
+  if (period === "This quarter") {
+    const quarterStartMonth = Math.floor(today.getMonth() / 3) * 3;
+    return [new Date(today.getFullYear(), quarterStartMonth, 1), new Date(today.getFullYear(), quarterStartMonth + 3, 1)] as const;
+  }
+  if (period === "This year") {
+    return [new Date(today.getFullYear(), 0, 1), new Date(today.getFullYear() + 1, 0, 1)] as const;
+  }
+  if (period === "Custom dates") {
+    const start = parseReportDate(fromDate);
+    const lastDay = parseReportDate(toDate);
+    return [start ?? new Date(NaN), lastDay ? new Date(lastDay.getFullYear(), lastDay.getMonth(), lastDay.getDate() + 1) : new Date(NaN)] as const;
+  }
+  return [new Date(today.getFullYear(), today.getMonth(), 1), new Date(today.getFullYear(), today.getMonth() + 1, 1)] as const;
+}
 
 const roleProfiles: Record<UserRole, {
   name: string;
@@ -1331,6 +1380,7 @@ export default function AppDashboard() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [toast, setToast] = useState("");
   const [formError, setFormError] = useState("");
   const [description, setDescription] = useState("");
@@ -1340,6 +1390,21 @@ export default function AppDashboard() {
   const [invoiceType, setInvoiceType] = useState("Credit");
   const [quantity, setQuantity] = useState("1");
   const [discount, setDiscount] = useState("0");
+
+  useEffect(() => {
+    if (!signedIn) return;
+
+    function handleSearchShortcut(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+        setSearchOpen(true);
+      }
+    }
+
+    window.addEventListener("keydown", handleSearchShortcut);
+    return () => window.removeEventListener("keydown", handleSearchShortcut);
+  }, [signedIn]);
 
   const filteredActivity = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -1704,6 +1769,10 @@ export default function AppDashboard() {
       const paid = Number(invoice[6].replace(/[^\d.-]/g, ""));
       const outstanding = Math.max(total - paid, 0);
       const payment = Number(values.amount);
+      if (!Number.isFinite(payment) || payment <= 0) {
+        setToast("Enter a payment greater than zero.");
+        return;
+      }
       if (payment > outstanding) {
         setToast(`Payment exceeds the preview invoice balance of ${money(outstanding)}.`);
         return;
@@ -1924,7 +1993,7 @@ export default function AppDashboard() {
       setWorkflowInitialValues({
         supplier: row[0],
         amount: String(Number(row[6]?.replace(/[^\d.-]/g, "") ?? "0")),
-        date: new Date().toISOString().slice(0, 10),
+        date: toLocalDateInputValue(),
       });
       setWorkflowDialog("bill-payment");
       return;
@@ -2042,7 +2111,7 @@ export default function AppDashboard() {
         return;
       }
     }
-    const invoiceReference = `INV-2026-${String(49 + previewModules.Invoices.rows.length - moduleRows.Invoices.rows.length).padStart(3, "0")}`;
+    const invoiceReference = `INV-${new Date().getFullYear()}-${String(49 + previewModules.Invoices.rows.length - moduleRows.Invoices.rows.length).padStart(3, "0")}`;
     const issueDate = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
     const newItem: ActivityItem = {
       id: isInvoice ? invoiceReference : `DEMO-${Date.now().toString().slice(-5)}`,
@@ -2274,6 +2343,7 @@ export default function AppDashboard() {
               <label className="global-search">
                 <Search size={17} />
                 <input
+                  ref={searchInputRef}
                   type="search"
                   placeholder="Search anything"
                   value={search}
@@ -2286,12 +2356,13 @@ export default function AppDashboard() {
                     }
                   }}
                   aria-label="Search customers, invoices and transactions"
-                  aria-expanded={searchOpen}
+                  aria-expanded={searchOpen && Boolean(search.trim())}
+                  aria-controls={searchOpen && search.trim() ? "global-search-results" : undefined}
                 />
-                <kbd>⌘ K</kbd>
+                <kbd>Ctrl K</kbd>
               </label>
               {searchOpen && search.trim() && (
-                <div className="global-search-results" role="listbox" aria-label="Search results">
+                <div id="global-search-results" className="global-search-results" role="listbox" aria-label="Search results">
                   {searchResults.length ? searchResults.map(({ page, row }) => (
                     <button
                       type="button"
@@ -2367,7 +2438,7 @@ export default function AppDashboard() {
             <>
               <section className="page-heading">
                 <div>
-                  <div className="eyebrow"><span className="live-dot" /> SUNDAY, 13 DECEMBER 2026</div>
+                  <div className="eyebrow"><span className="live-dot" /> {formatDashboardDate()}</div>
                   <h1>Good morning, {profile.name.split(" ")[0]} <span className="wave">✦</span></h1>
                   <p>{isCashier
                     ? "Keep today’s receipts, payments and cash closing in view."
@@ -3054,7 +3125,10 @@ function WorkflowDialog({
   onSubmit: (values: Record<string, string>, file: File | null) => void;
 }) {
   const spec = workflowSpecs[action];
-  const [values, setValues] = useState<Record<string, string>>(() => initialValues ?? {});
+  const [values, setValues] = useState<Record<string, string>>(() => ({
+    ...Object.fromEntries(spec.fields.filter((field) => field.type === "date").map((field) => [field.key, toLocalDateInputValue()])),
+    ...initialValues,
+  }));
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState("");
 
@@ -3260,7 +3334,7 @@ function ModulePage({
       </div>
       <div className="module-summary-grid">
         <div className="module-summary-card"><span>Workspace</span><strong>{workspaceName}</strong><small>{roleTitle} view</small></div>
-        <div className="module-summary-card"><span>Updated</span><strong>Today, 10:42 AM</strong><small>Sample preview data</small></div>
+        <div className="module-summary-card"><span>Data source</span><strong>Preview records</strong><small>Not live accounting data</small></div>
         <div className="module-summary-card"><span>Access</span><strong>{roleTitle}</strong><small>Role-aware preview</small></div>
       </div>
       <article className="card module-table-card">
@@ -3324,8 +3398,11 @@ function ReportsPage({
   const [period, setPeriod] = useState("This month");
   const [scope, setScope] = useState(role === "Product Owner" ? "Platform" : role === "Firm Administrator" ? "Firm" : "Colombo · Main");
   const [query, setQuery] = useState("");
-  const [fromDate, setFromDate] = useState("2026-12-01");
-  const [toDate, setToDate] = useState("2026-12-13");
+  const [fromDate, setFromDate] = useState(() => {
+    const today = new Date();
+    return toLocalDateInputValue(new Date(today.getFullYear(), today.getMonth(), 1));
+  });
+  const [toDate, setToDate] = useState(() => toLocalDateInputValue());
   const [sortColumn, setSortColumn] = useState<number | null>(null);
   const [sortAscending, setSortAscending] = useState(true);
   const scopeOptions = role === "Product Owner"
@@ -3334,27 +3411,16 @@ function ReportsPage({
       ? ["Serendib Holdings", "Serendib Traders", "Serendib Wholesale"]
       : ["Colombo · Main"];
   const reportData = selectedReport ? dataByModule[selectedReport.source] : undefined;
+  const today = new Date();
+  const [rangeStart, rangeEnd] = getReportDateRange(period, today, fromDate, toDate);
   const reportRows = (reportData?.rows.filter((row) => {
     if (!row.join(" ").toLowerCase().includes(query.trim().toLowerCase())) return false;
     if (!reportData) return true;
     const dateIndex = reportData.columns.findIndex((column) => column.toLowerCase().includes("date") || column.toLowerCase() === "issued");
     if (dateIndex < 0) return true;
-    const rowDate = new Date(row[dateIndex]);
-    if (Number.isNaN(rowDate.getTime())) return true;
-    let start = new Date("2026-12-01T00:00:00");
-    let end = new Date("2026-12-31T23:59:59");
-    if (period === "Last month") {
-      start = new Date("2026-11-01T00:00:00");
-      end = new Date("2026-11-30T23:59:59");
-    } else if (period === "This quarter") {
-      start = new Date("2026-10-01T00:00:00");
-    } else if (period === "This year") {
-      start = new Date("2026-01-01T00:00:00");
-    } else if (period === "Custom dates") {
-      start = new Date(`${fromDate}T00:00:00`);
-      end = new Date(`${toDate}T23:59:59`);
-    }
-    return rowDate >= start && rowDate <= end;
+    const rowDate = parseReportDate(row[dateIndex]);
+    if (!rowDate) return false;
+    return rowDate >= rangeStart && rowDate < rangeEnd;
   }) ?? []).sort((left, right) => {
     if (sortColumn === null) return 0;
     const comparison = left[sortColumn].localeCompare(right[sortColumn], undefined, { numeric: true, sensitivity: "base" });
@@ -3368,7 +3434,7 @@ function ReportsPage({
     }
   }
   const exportRows = selectedReport && reportData
-    ? [[selectedReport.title, scope, period, `${fromDate} to ${toDate}`], reportData.columns, ...reportRows]
+    ? [[selectedReport.title, scope, period, `${toLocalDateInputValue(rangeStart)} to ${toLocalDateInputValue(new Date(rangeEnd.getFullYear(), rangeEnd.getMonth(), rangeEnd.getDate() - 1))}`], reportData.columns, ...reportRows]
     : [];
 
   return (
