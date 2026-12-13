@@ -6,10 +6,14 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
+	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
 
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/api/handler"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/config"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/middleware"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/utils"
 )
 
 type healthResponse struct {
@@ -19,14 +23,19 @@ type healthResponse struct {
 	Timestamp string `json:"timestamp"`
 }
 
-func NewRouter(cfg *config.Config) http.Handler {
+type Dependencies struct {
+	JWTManager  *utils.JWTManager
+	AuthHandler *handler.AuthHandler
+}
+
+func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 	r := chi.NewRouter()
 
-	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
-	r.Use(middleware.Logger)
-	r.Use(middleware.Recoverer)
-	r.Use(middleware.Timeout(30 * time.Second))
+	r.Use(chimw.RequestID)
+	r.Use(chimw.RealIP)
+	r.Use(chimw.Logger)
+	r.Use(chimw.Recoverer)
+	r.Use(chimw.Timeout(30 * time.Second))
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   cfg.CORSAllowedOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
@@ -50,7 +59,40 @@ func NewRouter(cfg *config.Config) http.Handler {
 	r.Get("/health", healthHandler)
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Get("/health", healthHandler)
-		// Auth, tenant, accounting, invoicing, and reporting routes mount here.
+
+		if deps != nil && deps.AuthHandler != nil && deps.JWTManager != nil {
+			// Auth endpoints
+			r.Route("/auth", func(r chi.Router) {
+				r.Post("/register", deps.AuthHandler.Register)
+				r.Post("/login", deps.AuthHandler.Login)
+				r.Post("/refresh", deps.AuthHandler.Refresh)
+				r.Post("/logout", deps.AuthHandler.Logout)
+				r.Post("/forgot-password", deps.AuthHandler.ForgotPassword)
+				r.Post("/reset-password", deps.AuthHandler.ResetPassword)
+
+				r.Group(func(r chi.Router) {
+					r.Use(middleware.Authenticate(deps.JWTManager))
+					r.Get("/me", deps.AuthHandler.Me)
+					r.Post("/change-password", deps.AuthHandler.ChangePassword)
+				})
+			})
+
+			// Protected tenant & user management endpoints
+			r.Group(func(r chi.Router) {
+				r.Use(middleware.Authenticate(deps.JWTManager))
+
+				r.Get("/tenants", deps.AuthHandler.ListTenants)
+				r.With(middleware.RequirePermission(models.PermBusinessesManage)).
+					Post("/tenants", deps.AuthHandler.CreateTenant)
+
+				r.With(middleware.RequirePermission(models.PermUsersManage)).
+					Get("/users", deps.AuthHandler.ListUsers)
+				r.With(middleware.RequirePermission(models.PermUsersManage)).
+					Post("/users", deps.AuthHandler.CreateUser)
+				r.With(middleware.RequirePermission(models.PermUsersManage)).
+					Patch("/users/{id}/status", deps.AuthHandler.UpdateUserStatus)
+			})
+		}
 	})
 
 	return r

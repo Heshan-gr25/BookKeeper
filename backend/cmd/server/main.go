@@ -10,12 +10,47 @@ import (
 	"time"
 
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/api"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/api/handler"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/config"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/database"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/repository"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/service"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/utils"
 )
 
 func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
 	cfg := config.Load()
-	router := api.NewRouter(cfg)
+
+	db, err := database.Connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("database connection failed: %v", err)
+	}
+	defer db.Close()
+
+	if err := db.RunMigrations(ctx); err != nil {
+		log.Fatalf("database migrations failed: %v", err)
+	}
+
+	jwtMgr, err := utils.NewJWTManager(
+		cfg.JWTPrivateKeyPEM,
+		cfg.JWTPublicKeyPEM,
+		time.Duration(cfg.JWTAccessTTLMinutes)*time.Minute,
+	)
+	if err != nil {
+		log.Fatalf("jwt manager init failed: %v", err)
+	}
+
+	authRepo := repository.NewAuthRepository(db)
+	authSvc := service.NewAuthService(authRepo, jwtMgr, cfg.JWTRefreshTTLDays, cfg.AppEnv)
+	authHandler := handler.NewAuthHandler(authSvc)
+
+	router := api.NewRouter(cfg, &api.Dependencies{
+		JWTManager:  jwtMgr,
+		AuthHandler: authHandler,
+	})
 
 	srv := &http.Server{
 		Addr:         ":" + cfg.Port,
@@ -24,9 +59,6 @@ func main() {
 		WriteTimeout: 15 * time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	go func() {
 		log.Printf("Book-Keeper API listening on http://localhost:%s (%s)", cfg.Port, cfg.AppEnv)

@@ -1,0 +1,156 @@
+package models
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
+
+const (
+	TenantTypeOwner    = "owner"
+	TenantTypeFirm     = "firm"
+	TenantTypeBusiness = "business"
+	TenantTypeBranch   = "branch"
+)
+
+const (
+	RoleProductOwner = "product_owner"
+	RoleFirmAdmin    = "firm_admin"
+	RoleBranchAdmin  = "branch_admin"
+	RoleAccountant   = "accountant"
+	RoleCashier      = "cashier"
+	RoleSalesperson  = "salesperson"
+	RoleViewer       = "viewer"
+)
+
+const (
+	PermFirmsManage       = "firms:manage"
+	PermBusinessesManage  = "businesses:manage"
+	PermBranchesManage    = "branches:manage"
+	PermUsersManage       = "users:manage"
+	PermJournalWrite      = "journal:write"
+	PermJournalApprove    = "journal:approve"
+	PermJournalPost       = "journal:post"
+	PermCashBookWrite     = "cashbook:write"
+	PermSalesWrite        = "sales:write"
+	PermBankReconcile     = "bank:reconcile"
+	PermPettyCashManage   = "pettycash:manage"
+	PermReportsView       = "reports:view"
+	PermAuditView         = "audit:view"
+	PermSettingsManage    = "settings:manage"
+	PermSubscriptionAdmin = "subscription:manage"
+)
+
+var roleRank = map[string]int{
+	RoleProductOwner: 100,
+	RoleFirmAdmin:    80,
+	RoleBranchAdmin:  60,
+	RoleAccountant:   40,
+	RoleCashier:      20,
+	RoleSalesperson:  20,
+	RoleViewer:       10,
+}
+
+var rolePermissions = map[string][]string{
+	RoleProductOwner: {
+		PermFirmsManage, PermBusinessesManage, PermBranchesManage, PermUsersManage,
+		PermReportsView, PermAuditView, PermSettingsManage, PermSubscriptionAdmin,
+	},
+	RoleFirmAdmin: {
+		PermBusinessesManage, PermBranchesManage, PermUsersManage,
+		PermJournalApprove, PermReportsView, PermAuditView, PermSubscriptionAdmin,
+	},
+	RoleBranchAdmin: {
+		PermUsersManage, PermJournalWrite, PermJournalApprove, PermJournalPost,
+		PermCashBookWrite, PermSalesWrite, PermBankReconcile, PermPettyCashManage,
+		PermReportsView, PermAuditView, PermSettingsManage,
+	},
+	RoleAccountant: {
+		PermJournalWrite, PermJournalApprove, PermCashBookWrite, PermSalesWrite,
+		PermBankReconcile, PermPettyCashManage, PermReportsView, PermAuditView,
+	},
+	RoleCashier: {
+		PermCashBookWrite,
+	},
+	RoleSalesperson: {
+		PermSalesWrite,
+	},
+	RoleViewer: {
+		PermReportsView, PermAuditView,
+	},
+}
+
+func IsValidRole(role string) bool {
+	_, ok := rolePermissions[role]
+	return ok
+}
+
+// CanManageRole enforces strict hierarchy so lower roles cannot escalate privileges.
+func CanManageRole(actorRole, targetRole string) bool {
+	if !HasPermission(actorRole, PermUsersManage) || !IsValidRole(targetRole) {
+		return false
+	}
+	return roleRank[actorRole] > roleRank[targetRole]
+}
+
+func PermissionsForRole(role string) []string {
+	perms := rolePermissions[role]
+	out := make([]string, len(perms))
+	copy(out, perms)
+	return out
+}
+
+func HasPermission(role, permission string) bool {
+	for _, p := range rolePermissions[role] {
+		if p == permission {
+			return true
+		}
+	}
+	return false
+}
+
+type Tenant struct {
+	ID        uuid.UUID      `json:"id"`
+	Type      string         `json:"type"`
+	Name      string         `json:"name"`
+	ParentID  *uuid.UUID     `json:"parent_id,omitempty"`
+	Domain    *string        `json:"domain,omitempty"`
+	Status    string         `json:"status"`
+	Metadata  map[string]any `json:"metadata,omitempty"`
+	CreatedAt time.Time      `json:"created_at"`
+	UpdatedAt time.Time      `json:"updated_at"`
+}
+
+type User struct {
+	ID                  uuid.UUID  `json:"id"`
+	TenantID            uuid.UUID  `json:"tenant_id"`
+	Email               string     `json:"email"`
+	PasswordHash        string     `json:"-"`
+	Role                string     `json:"role"`
+	Status              string     `json:"status"`
+	Permissions         []string   `json:"permissions,omitempty"`
+	FailedLoginAttempts int        `json:"-"`
+	LockedUntil         *time.Time `json:"-"`
+	CreatedAt           time.Time  `json:"created_at"`
+	LastLoginAt         *time.Time `json:"last_login_at,omitempty"`
+}
+
+type RefreshToken struct {
+	ID        uuid.UUID
+	UserID    uuid.UUID
+	TenantID  uuid.UUID
+	TokenHash string
+	ExpiresAt time.Time
+	RevokedAt *time.Time
+	CreatedAt time.Time
+}
+
+type PasswordResetToken struct {
+	ID        uuid.UUID
+	UserID    uuid.UUID
+	TenantID  uuid.UUID
+	TokenHash string
+	ExpiresAt time.Time
+	UsedAt    *time.Time
+	CreatedAt time.Time
+}

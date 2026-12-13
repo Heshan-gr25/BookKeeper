@@ -1,0 +1,51 @@
+package handler
+
+import (
+	"bytes"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/repository"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/service"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/utils"
+)
+
+func TestHandleServiceErrorStatusMapping(t *testing.T) {
+	cases := []struct {
+		err        error
+		wantStatus int
+	}{
+		{service.ErrInvalidInput, http.StatusBadRequest},
+		{utils.ErrWeakPassword, http.StatusBadRequest},
+		{utils.ErrPasswordTooLong, http.StatusBadRequest},
+		{service.ErrInvalidCredentials, http.StatusUnauthorized},
+		{service.ErrForbiddenRole, http.StatusForbidden},
+		{service.ErrForbiddenTenant, http.StatusForbidden},
+		{service.ErrTenantInactive, http.StatusForbidden},
+		{repository.ErrNotFound, http.StatusNotFound},
+		{repository.ErrConflict, http.StatusConflict},
+		{service.ErrAccountLocked, http.StatusTooManyRequests},
+		{errors.New("unexpected"), http.StatusInternalServerError},
+	}
+
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		handleServiceError(rec, tc.err)
+		if rec.Code != tc.wantStatus {
+			t.Errorf("handleServiceError(%v) = %d, want %d", tc.err, rec.Code, tc.wantStatus)
+		}
+	}
+}
+
+func TestDecodeJSONRejectsOversizedBody(t *testing.T) {
+	oversized := bytes.Repeat([]byte("a"), maxRequestBodyBytes+1024)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader(oversized))
+	rec := httptest.NewRecorder()
+
+	var dst map[string]any
+	if err := decodeJSON(rec, req, &dst); err == nil {
+		t.Fatal("expected error for body larger than 1 MiB")
+	}
+}
