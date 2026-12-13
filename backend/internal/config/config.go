@@ -2,25 +2,34 @@ package config
 
 import (
 	"os"
+	"strconv"
 	"strings"
 )
 
 type Config struct {
-	AppEnv             string
-	Port               string
-	DatabaseURL        string
-	RedisURL           string
-	CORSAllowedOrigins []string
+	AppEnv              string
+	Port                string
+	DatabaseURL         string
+	RedisURL            string
+	CORSAllowedOrigins  []string
+	JWTAccessTTLMinutes int
+	JWTRefreshTTLDays   int
+	JWTPrivateKeyPEM    string
+	JWTPublicKeyPEM     string
 }
 
 func Load() *Config {
 	origins := getEnv("CORS_ALLOWED_ORIGINS", "http://localhost:3000")
 	return &Config{
-		AppEnv:             getEnv("APP_ENV", "development"),
-		Port:               getEnv("PORT", "8080"),
-		DatabaseURL:        getEnv("DATABASE_URL", "postgres://bookkeeper:bookkeeper_dev_password@localhost:5432/bookkeeper?sslmode=disable"),
-		RedisURL:           getEnv("REDIS_URL", "redis://localhost:6379/0"),
-		CORSAllowedOrigins: strings.Split(origins, ","),
+		AppEnv:              getEnv("APP_ENV", "development"),
+		Port:                getEnv("PORT", "8080"),
+		DatabaseURL:         getEnv("DATABASE_URL", "postgres://bookkeeper:bookkeeper_dev_password@localhost:5432/bookkeeper?sslmode=disable"),
+		RedisURL:            getEnv("REDIS_URL", "redis://localhost:6379/0"),
+		CORSAllowedOrigins:  strings.Split(origins, ","),
+		JWTAccessTTLMinutes: getEnvInt("JWT_ACCESS_TTL_MINUTES", 15),
+		JWTRefreshTTLDays:   getEnvInt("JWT_REFRESH_TTL_DAYS", 30),
+		JWTPrivateKeyPEM:    os.Getenv("JWT_PRIVATE_KEY_PEM"),
+		JWTPublicKeyPEM:     os.Getenv("JWT_PUBLIC_KEY_PEM"),
 	}
 }
 
@@ -29,4 +38,16 @@ func getEnv(key, fallback string) string {
 		return val
 	}
 	return fallback
+}
+
+func getEnvInt(key string, fallback int) int {
+	val := strings.TrimSpace(os.Getenv(key))
+	if val == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(val)
+	if err != nil || parsed <= 0 {
+		return fallback
+	}
+	return parsed
 }

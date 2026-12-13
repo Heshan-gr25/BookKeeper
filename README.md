@@ -4,12 +4,10 @@ A clean, secure multi-tenant SaaS accounting platform built with Go and PostgreS
 
 ## Status
 
-Project initialized with complete documentation structure:
-
-- **Architecture Guide**: `CLAUDE.md` - Clean architecture principles, Go conventions, security best practices
-- **Operations Docs**: `docs/06.Operations/` - Subscription lifecycle, audit trails, backup & disaster recovery
-- **Architecture Decisions**: `docs/decisions/ADR-001-exmaple.md` - Template for documenting decisions
-- **Changelog**: `CHANGELOG.md` - Version history following Keep a Changelog format
+Active MVP development:
+- **Phase 1 (Auth, RS256 JWT, RBAC, Multi-Tenancy):** Implemented in `backend/`
+- **Local Dev Environment:** `docker-compose.yml` (PostgreSQL 15 + Redis 7), `backend/` (Go + Chi), `web/` (Next.js 14 + Tailwind)
+- **Team Workflow:** [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Key Features
 
@@ -18,13 +16,15 @@ Project initialized with complete documentation structure:
 - Journal Entry state machine: Draft → Pending Approval → Approved → Posted → Cancelled
 - Sri Lankan Rupee (LKR) base currency with 15% VAT rate default
 - bcrypt password hashing (cost factor 12)
-- RS256 JWT authentication (24h access, 30d refresh tokens)
+- RS256 JWT authentication (15m access, 30d rotating refresh tokens)
 
 ## Documentation
 
 | Document | Description |
 |----------|-------------|
 | [CLAUDE.md](CLAUDE.md) | Development guide with clean architecture principles |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 4-developer Git branching workflow & local setup |
+| [backend/README.md](backend/README.md) | Backend API endpoints & local run instructions |
 | [CHANGELOG.md](CHANGELOG.md) | Version history |
 | [docs/06.Operations/subscription-lifecycle.md](docs/06.Operations/subscription-lifecycle.md) | Billing models, plan tiers, dunning strategy |
 | [docs/06.Operations/audit-trail-design.md](docs/06.Operations/audit-trail-design.md) | Audit schema, policies, security controls |

@@ -6,13 +6,16 @@ Thumbs.db
 .idea/
 *.swp
 
-# Environment files
+# Environment files & secrets
 .env
 .env.local
 .env.*.local
 backend/.env
 web/.env
 web/.env.local
+*.pem
+*.key
+.claude/
 
 # Go / Backend
 backend/bin/

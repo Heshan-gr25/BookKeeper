@@ -1,0 +1,471 @@
+package repository
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/database"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
+)
+
+var (
+	ErrNotFound = errors.New("record not found")
+	ErrConflict = errors.New("record already exists")
+)
+
+type AuthRepository struct {
+	db *database.DB
+}
+
+func NewAuthRepository(db *database.DB) *AuthRepository {
+	return &AuthRepository{db: db}
+}
+
+func mapPGError(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return ErrConflict
+	}
+	return err
+}
+
+func (r *AuthRepository) RegisterFirmAndAdmin(
+	ctx context.Context,
+	firmName, domain, email, passwordHash string,
+) (*models.Tenant, *models.User, error) {
+	tx, err := r.db.Pool.Begin(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	tenant := &models.Tenant{}
+	var metaBytes []byte
+	err = tx.QueryRow(ctx, `
+		INSERT INTO tenants (type, name, domain, status)
+		VALUES ('firm', $1, $2, 'active')
+		RETURNING id, type, name, parent_id, domain, status, metadata, created_at, updated_at
+	`, firmName, domain).Scan(
+		&tenant.ID, &tenant.Type, &tenant.Name, &tenant.ParentID,
+		&tenant.Domain, &tenant.Status, &metaBytes, &tenant.CreatedAt, &tenant.UpdatedAt,
+	)
+	if err != nil {
+		return nil, nil, mapPGError(fmt.Errorf("insert tenant: %w", err))
+	}
+	_ = json.Unmarshal(metaBytes, &tenant.Metadata)
+
+	user := &models.User{}
+	err = tx.QueryRow(ctx, `
+		INSERT INTO users (tenant_id, email, password_hash, role, status)
+		VALUES ($1, $2, $3, $4, 'active')
+		RETURNING id, tenant_id, email, password_hash, role, status, failed_login_attempts, locked_until, created_at, last_login_at
+	`, tenant.ID, email, passwordHash, models.RoleFirmAdmin).Scan(
+		&user.ID, &user.TenantID, &user.Email, &user.PasswordHash,
+		&user.Role, &user.Status, &user.FailedLoginAttempts, &user.LockedUntil,
+		&user.CreatedAt, &user.LastLoginAt,
+	)
+	if err != nil {
+		return nil, nil, mapPGError(fmt.Errorf("insert admin user: %w", err))
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, nil, err
+	}
+	user.Permissions = models.PermissionsForRole(user.Role)
+	return tenant, user, nil
+}
+
+func (r *AuthRepository) FindTenantByDomain(ctx context.Context, domain string) (*models.Tenant, error) {
+	tenant := &models.Tenant{}
+	var metaBytes []byte
+	err := r.db.Pool.QueryRow(ctx, `
+		SELECT id, type, name, parent_id, domain, status, metadata, created_at, updated_at
+		FROM tenants
+		WHERE domain = $1
+	`, domain).Scan(
+		&tenant.ID, &tenant.Type, &tenant.Name, &tenant.ParentID,
+		&tenant.Domain, &tenant.Status, &metaBytes, &tenant.CreatedAt, &tenant.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal(metaBytes, &tenant.Metadata)
+	return tenant, nil
+}
+
+func (r *AuthRepository) FindTenantByID(ctx context.Context, id uuid.UUID) (*models.Tenant, error) {
+	tenant := &models.Tenant{}
+	var metaBytes []byte
+	err := r.db.Pool.QueryRow(ctx, `
+		SELECT id, type, name, parent_id, domain, status, metadata, created_at, updated_at
+		FROM tenants
+		WHERE id = $1
+	`, id).Scan(
+		&tenant.ID, &tenant.Type, &tenant.Name, &tenant.ParentID,
+		&tenant.Domain, &tenant.Status, &metaBytes, &tenant.CreatedAt, &tenant.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal(metaBytes, &tenant.Metadata)
+	return tenant, nil
+}
+
+// ListTenantsInHierarchy returns the root tenant and all descendant businesses/branches.
+func (r *AuthRepository) ListTenantsInHierarchy(ctx context.Context, rootTenantID uuid.UUID) ([]*models.Tenant, error) {
+	rows, err := r.db.Pool.Query(ctx, `
+		WITH RECURSIVE tree AS (
+			SELECT id, type, name, parent_id, domain, status, metadata, created_at, updated_at
+			FROM tenants
+			WHERE id = $1
+			UNION ALL
+			SELECT t.id, t.type, t.name, t.parent_id, t.domain, t.status, t.metadata, t.created_at, t.updated_at
+			FROM tenants t
+			INNER JOIN tree p ON t.parent_id = p.id
+		)
+		SELECT id, type, name, parent_id, domain, status, metadata, created_at, updated_at
+		FROM tree
+		ORDER BY created_at ASC
+	`, rootTenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var result []*models.Tenant
+	for rows.Next() {
+		t := &models.Tenant{}
+		var metaBytes []byte
+		if err := rows.Scan(
+			&t.ID, &t.Type, &t.Name, &t.ParentID,
+			&t.Domain, &t.Status, &metaBytes, &t.CreatedAt, &t.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(metaBytes, &t.Metadata)
+		result = append(result, t)
+	}
+	return result, rows.Err()
+}
+
+func (r *AuthRepository) IsTenantDescendantOrSelf(ctx context.Context, ancestorID, targetID uuid.UUID) (bool, error) {
+	if ancestorID == targetID {
+		return true, nil
+	}
+	var exists bool
+	err := r.db.Pool.QueryRow(ctx, `
+		WITH RECURSIVE tree AS (
+			SELECT id FROM tenants WHERE id = $1
+			UNION ALL
+			SELECT t.id FROM tenants t INNER JOIN tree p ON t.parent_id = p.id
+		)
+		SELECT EXISTS(SELECT 1 FROM tree WHERE id = $2)
+	`, ancestorID, targetID).Scan(&exists)
+	return exists, err
+}
+
+// FindUserByEmailInHierarchy locates a user by email within rootTenantID or any descendant business/branch.
+func (r *AuthRepository) FindUserByEmailInHierarchy(ctx context.Context, rootTenantID uuid.UUID, email string) (*models.User, error) {
+	user := &models.User{}
+	err := r.db.Pool.QueryRow(ctx, `
+		WITH RECURSIVE tree AS (
+			SELECT id FROM tenants WHERE id = $1
+			UNION ALL
+			SELECT t.id FROM tenants t INNER JOIN tree p ON t.parent_id = p.id
+		)
+		SELECT u.id, u.tenant_id, u.email, u.password_hash, u.role, u.status, u.failed_login_attempts, u.locked_until, u.created_at, u.last_login_at
+		FROM users u
+		INNER JOIN tree ON tree.id = u.tenant_id
+		WHERE u.email = $2
+		LIMIT 1
+	`, rootTenantID, email).Scan(
+		&user.ID, &user.TenantID, &user.Email, &user.PasswordHash,
+		&user.Role, &user.Status, &user.FailedLoginAttempts, &user.LockedUntil,
+		&user.CreatedAt, &user.LastLoginAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	user.Permissions = models.PermissionsForRole(user.Role)
+	return user, nil
+}
+
+// FindUserByIDInHierarchy locates a user by ID within rootTenantID or any descendant business/branch.
+func (r *AuthRepository) FindUserByIDInHierarchy(ctx context.Context, rootTenantID, userID uuid.UUID) (*models.User, error) {
+	user := &models.User{}
+	err := r.db.Pool.QueryRow(ctx, `
+		WITH RECURSIVE tree AS (
+			SELECT id FROM tenants WHERE id = $1
+			UNION ALL
+			SELECT t.id FROM tenants t INNER JOIN tree p ON t.parent_id = p.id
+		)
+		SELECT u.id, u.tenant_id, u.email, u.password_hash, u.role, u.status, u.failed_login_attempts, u.locked_until, u.created_at, u.last_login_at
+		FROM users u
+		INNER JOIN tree ON tree.id = u.tenant_id
+		WHERE u.id = $2
+	`, rootTenantID, userID).Scan(
+		&user.ID, &user.TenantID, &user.Email, &user.PasswordHash,
+		&user.Role, &user.Status, &user.FailedLoginAttempts, &user.LockedUntil,
+		&user.CreatedAt, &user.LastLoginAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	user.Permissions = models.PermissionsForRole(user.Role)
+	return user, nil
+}
+
+func (r *AuthRepository) FindUserByID(ctx context.Context, tenantID, userID uuid.UUID) (*models.User, error) {
+	user := &models.User{}
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT id, tenant_id, email, password_hash, role, status, failed_login_attempts, locked_until, created_at, last_login_at
+			FROM users
+			WHERE id = $1
+		`, userID).Scan(
+			&user.ID, &user.TenantID, &user.Email, &user.PasswordHash,
+			&user.Role, &user.Status, &user.FailedLoginAttempts, &user.LockedUntil,
+			&user.CreatedAt, &user.LastLoginAt,
+		)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	user.Permissions = models.PermissionsForRole(user.Role)
+	return user, nil
+}
+
+func (r *AuthRepository) ListUsers(ctx context.Context, tenantID uuid.UUID) ([]*models.User, error) {
+	var users []*models.User
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT id, tenant_id, email, password_hash, role, status, failed_login_attempts, locked_until, created_at, last_login_at
+			FROM users
+			ORDER BY created_at ASC
+		`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			u := &models.User{}
+			if err := rows.Scan(
+				&u.ID, &u.TenantID, &u.Email, &u.PasswordHash,
+				&u.Role, &u.Status, &u.FailedLoginAttempts, &u.LockedUntil,
+				&u.CreatedAt, &u.LastLoginAt,
+			); err != nil {
+				return err
+			}
+			u.Permissions = models.PermissionsForRole(u.Role)
+			users = append(users, u)
+		}
+		return rows.Err()
+	})
+	return users, err
+}
+
+func (r *AuthRepository) UpdateUserStatus(ctx context.Context, tenantID, userID uuid.UUID, status string) (*models.User, error) {
+	user := &models.User{}
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `
+			UPDATE users
+			SET status = $2
+			WHERE id = $1
+			RETURNING id, tenant_id, email, password_hash, role, status, failed_login_attempts, locked_until, created_at, last_login_at
+		`, userID, status).Scan(
+			&user.ID, &user.TenantID, &user.Email, &user.PasswordHash,
+			&user.Role, &user.Status, &user.FailedLoginAttempts, &user.LockedUntil,
+			&user.CreatedAt, &user.LastLoginAt,
+		); err != nil {
+			return err
+		}
+		if status == "inactive" {
+			_, err := tx.Exec(ctx, `
+				UPDATE refresh_tokens SET revoked_at = NOW()
+				WHERE user_id = $1 AND revoked_at IS NULL
+			`, userID)
+			return err
+		}
+		return nil
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	user.Permissions = models.PermissionsForRole(user.Role)
+	return user, nil
+}
+
+func (r *AuthRepository) RecordFailedLogin(ctx context.Context, tenantID, userID uuid.UUID, maxAttempts int, lockDuration time.Duration) error {
+	return r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			UPDATE users
+			SET failed_login_attempts = failed_login_attempts + 1,
+				locked_until = CASE
+					WHEN failed_login_attempts + 1 >= $2 THEN NOW() + ($3 * INTERVAL '1 second')
+					ELSE locked_until
+				END
+			WHERE id = $1
+		`, userID, maxAttempts, int(lockDuration.Seconds()))
+		return err
+	})
+}
+
+func (r *AuthRepository) ResetLoginFailuresAndTouchLastLogin(ctx context.Context, tenantID, userID uuid.UUID) error {
+	return r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			UPDATE users
+			SET failed_login_attempts = 0, locked_until = NULL, last_login_at = NOW()
+			WHERE id = $1
+		`, userID)
+		return err
+	})
+}
+
+func (r *AuthRepository) UpdatePasswordHashAndRevokeTokens(ctx context.Context, tenantID, userID uuid.UUID, newHash string) error {
+	return r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			UPDATE users
+			SET password_hash = $2, failed_login_attempts = 0, locked_until = NULL
+			WHERE id = $1
+		`, userID, newHash); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE refresh_tokens SET revoked_at = NOW()
+			WHERE user_id = $1 AND revoked_at IS NULL
+		`, userID)
+		return err
+	})
+}
+
+func (r *AuthRepository) SaveRefreshToken(ctx context.Context, tenantID, userID uuid.UUID, tokenHash string, expiresAt time.Time) error {
+	return r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO refresh_tokens (user_id, tenant_id, token_hash, expires_at)
+			VALUES ($1, $2, $3, $4)
+		`, userID, tenantID, tokenHash, expiresAt)
+		return err
+	})
+}
+
+func (r *AuthRepository) ConsumeRefreshToken(ctx context.Context, tokenHash string) (*models.RefreshToken, error) {
+	rt := &models.RefreshToken{}
+	err := r.db.Pool.QueryRow(ctx, `
+		UPDATE refresh_tokens
+		SET revoked_at = NOW()
+		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW()
+		RETURNING id, user_id, tenant_id, token_hash, expires_at, revoked_at, created_at
+	`, tokenHash).Scan(
+		&rt.ID, &rt.UserID, &rt.TenantID, &rt.TokenHash,
+		&rt.ExpiresAt, &rt.RevokedAt, &rt.CreatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return rt, nil
+}
+
+func (r *AuthRepository) RevokeRefreshToken(ctx context.Context, tokenHash string) error {
+	_, err := r.db.Pool.Exec(ctx, `
+		UPDATE refresh_tokens SET revoked_at = NOW()
+		WHERE token_hash = $1 AND revoked_at IS NULL
+	`, tokenHash)
+	return err
+}
+
+func (r *AuthRepository) SavePasswordResetToken(ctx context.Context, tenantID, userID uuid.UUID, tokenHash string, expiresAt time.Time) error {
+	return r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO password_reset_tokens (user_id, tenant_id, token_hash, expires_at)
+			VALUES ($1, $2, $3, $4)
+		`, userID, tenantID, tokenHash, expiresAt)
+		return err
+	})
+}
+
+func (r *AuthRepository) ConsumePasswordResetToken(ctx context.Context, tokenHash string) (*models.PasswordResetToken, error) {
+	prt := &models.PasswordResetToken{}
+	err := r.db.Pool.QueryRow(ctx, `
+		UPDATE password_reset_tokens
+		SET used_at = NOW()
+		WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()
+		RETURNING id, user_id, tenant_id, token_hash, expires_at, used_at, created_at
+	`, tokenHash).Scan(
+		&prt.ID, &prt.UserID, &prt.TenantID, &prt.TokenHash,
+		&prt.ExpiresAt, &prt.UsedAt, &prt.CreatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return prt, nil
+}
+
+func (r *AuthRepository) CreateChildTenant(ctx context.Context, parentID uuid.UUID, tenantType, name string) (*models.Tenant, error) {
+	tenant := &models.Tenant{}
+	var metaBytes []byte
+	err := r.db.Pool.QueryRow(ctx, `
+		INSERT INTO tenants (type, name, parent_id, status)
+		VALUES ($1, $2, $3, 'active')
+		RETURNING id, type, name, parent_id, domain, status, metadata, created_at, updated_at
+	`, tenantType, name, parentID).Scan(
+		&tenant.ID, &tenant.Type, &tenant.Name, &tenant.ParentID,
+		&tenant.Domain, &tenant.Status, &metaBytes, &tenant.CreatedAt, &tenant.UpdatedAt,
+	)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	_ = json.Unmarshal(metaBytes, &tenant.Metadata)
+	return tenant, nil
+}
+
+func (r *AuthRepository) CreateUser(ctx context.Context, tenantID uuid.UUID, email, passwordHash, role string) (*models.User, error) {
+	user := &models.User{}
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			INSERT INTO users (tenant_id, email, password_hash, role, status)
+			VALUES ($1, $2, $3, $4, 'active')
+			RETURNING id, tenant_id, email, password_hash, role, status, failed_login_attempts, locked_until, created_at, last_login_at
+		`, tenantID, email, passwordHash, role).Scan(
+			&user.ID, &user.TenantID, &user.Email, &user.PasswordHash,
+			&user.Role, &user.Status, &user.FailedLoginAttempts, &user.LockedUntil,
+			&user.CreatedAt, &user.LastLoginAt,
+		)
+	})
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	user.Permissions = models.PermissionsForRole(user.Role)
+	return user, nil
+}
