@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -23,17 +24,28 @@ type healthResponse struct {
 	Timestamp string `json:"timestamp"`
 }
 
+// Dependencies groups all HTTP handlers and shared auth utilities mounted by NewRouter.
+// Add new module handlers here (e.g., AccountHandler, JournalHandler) as Phase 2+ is built.
 type Dependencies struct {
-	JWTManager  *utils.JWTManager
-	AuthHandler *handler.AuthHandler
+	JWTManager          *utils.JWTManager
+	SubscriptionChecker middleware.SubscriptionChecker
+	AuthHandler         *handler.AuthHandler
+	AuditHandler        *handler.AuditHandler
+	SubscriptionHandler *handler.SubscriptionHandler
+	ApprovalHandler     *handler.ApprovalHandler
 }
 
+// NewRouter builds the Chi HTTP router with logging, recovery, CORS, health, and /api/v1 routes.
 func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 	r := chi.NewRouter()
 
+	// Global middleware stack (runs on every request in top-to-bottom order):
+	// 1. RequestID & RealIP for log correlation
+	// 2. Logger & Recoverer (prevents panics from crashing the server)
+	// 3. 30-second hard request timeout + CORS for the Next.js frontend
 	r.Use(chimw.RequestID)
 	r.Use(chimw.RealIP)
-	r.Use(chimw.Logger)
+	r.Use(middleware.RequestLogger(slog.Default()))
 	r.Use(chimw.Recoverer)
 	r.Use(chimw.Timeout(30 * time.Second))
 	r.Use(cors.Handler(cors.Options{
@@ -77,7 +89,9 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 				})
 			})
 
-			// Protected tenant & user management endpoints
+			// Protected tenant & user management endpoints (all require a valid Bearer JWT).
+			// Backend Dev 2: mount Accounting, Invoicing, and Report routes inside this group
+			// using middleware.RequirePermission(models.Perm...) for RBAC enforcement.
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.Authenticate(deps.JWTManager))
 
@@ -91,6 +105,43 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 					Post("/users", deps.AuthHandler.CreateUser)
 				r.With(middleware.RequirePermission(models.PermUsersManage)).
 					Patch("/users/{id}/status", deps.AuthHandler.UpdateUserStatus)
+
+				// Audit Logs (read-only compliance trail)
+				if deps.AuditHandler != nil {
+					r.With(middleware.RequirePermission(models.PermAuditView)).
+						Get("/audit-logs", deps.AuditHandler.List)
+				}
+
+				// Branch Subscriptions (always accessible even when expired so admins can renew)
+				if deps.SubscriptionHandler != nil {
+					r.Get("/subscriptions/current", deps.SubscriptionHandler.GetCurrent)
+					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
+						Put("/subscriptions", deps.SubscriptionHandler.UpsertPlan)
+					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
+						Post("/subscriptions/payments", deps.SubscriptionHandler.RecordPayment)
+					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
+						Patch("/subscriptions/status", deps.SubscriptionHandler.UpdateStatus)
+				}
+
+				// Approval Workflow (mutating actions are blocked with 402 if the branch subscription is expired)
+				if deps.ApprovalHandler != nil {
+					r.Group(func(r chi.Router) {
+						if deps.SubscriptionChecker != nil {
+							r.Use(middleware.RequireActiveSubscription(deps.SubscriptionChecker))
+						}
+						r.Get("/approvals", deps.ApprovalHandler.List)
+						r.With(middleware.RequirePermission(models.PermJournalWrite)).
+							Post("/approvals", deps.ApprovalHandler.Submit)
+						r.With(middleware.RequirePermission(models.PermJournalApprove)).
+							Post("/approvals/{id}/approve", deps.ApprovalHandler.Approve)
+						r.With(middleware.RequirePermission(models.PermJournalApprove)).
+							Post("/approvals/{id}/reject", deps.ApprovalHandler.Reject)
+						r.With(middleware.RequirePermission(models.PermJournalPost)).
+							Post("/approvals/{id}/post", deps.ApprovalHandler.Post)
+						r.With(middleware.RequirePermission(models.PermJournalWrite)).
+							Post("/approvals/{id}/cancel", deps.ApprovalHandler.Cancel)
+					})
+				}
 			})
 		}
 	})

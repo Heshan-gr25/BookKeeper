@@ -1,3 +1,4 @@
+// Package config loads runtime settings from environment variables with safe local defaults.
 package config
 
 import (
@@ -6,6 +7,7 @@ import (
 	"strings"
 )
 
+// Config holds all server, database, Redis, CORS, and JWT configuration values.
 type Config struct {
 	AppEnv              string
 	Port                string
@@ -18,6 +20,7 @@ type Config struct {
 	JWTPublicKeyPEM     string
 }
 
+// Load reads environment variables into a Config struct, falling back to local dev defaults.
 func Load() *Config {
 	origins := getEnv("CORS_ALLOWED_ORIGINS", "http://localhost:3000")
 	return &Config{

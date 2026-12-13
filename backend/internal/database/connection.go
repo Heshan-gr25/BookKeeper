@@ -1,24 +1,29 @@
+// Package database manages the PostgreSQL connection pool, embedded SQL migrations,
+// and tenant-scoped transactions for Row-Level Security (RLS).
 package database
 
 import (
 	"context"
 	"embed"
 	"fmt"
-	"sort"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 )
 
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
 
+// DB wraps a pgxpool.Pool for safe concurrent PostgreSQL access.
 type DB struct {
 	Pool *pgxpool.Pool
 }
 
+// Connect parses dsn, opens a configured connection pool, and verifies connectivity with a ping.
 func Connect(ctx context.Context, dsn string) (*DB, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
@@ -43,51 +48,46 @@ func Connect(ctx context.Context, dsn string) (*DB, error) {
 	return &DB{Pool: pool}, nil
 }
 
+// Close releases all pooled database connections on server shutdown.
 func (db *DB) Close() {
 	if db != nil && db.Pool != nil {
 		db.Pool.Close()
 	}
 }
 
-// RunMigrations applies embedded SQL migration files in lexical order.
+// RunMigrations applies version-tracked embedded SQL migrations via goose.
 func (db *DB) RunMigrations(ctx context.Context) error {
-	entries, err := migrationsFS.ReadDir("migrations")
-	if err != nil {
-		return fmt.Errorf("read migrations dir: %w", err)
-	}
+	// Wrap the pgxpool as a standard *sql.DB so Goose can track applied versions in `goose_db_version`.
+	sqlDB := stdlib.OpenDBFromPool(db.Pool)
+	defer func() { _ = sqlDB.Close() }()
 
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			names = append(names, entry.Name())
-		}
+	// Point Goose at our embedded `migrations/*.sql` filesystem and apply any pending Up migrations.
+	goose.SetBaseFS(migrationsFS)
+	if err := goose.SetDialect("postgres"); err != nil {
+		return fmt.Errorf("set goose dialect: %w", err)
 	}
-	sort.Strings(names)
-
-	for _, name := range names {
-		sqlBytes, err := migrationsFS.ReadFile("migrations/" + name)
-		if err != nil {
-			return fmt.Errorf("read migration %s: %w", name, err)
-		}
-		if _, err := db.Pool.Exec(ctx, string(sqlBytes)); err != nil {
-			return fmt.Errorf("apply migration %s: %w", name, err)
-		}
+	if err := goose.UpContext(ctx, sqlDB, "migrations"); err != nil {
+		return fmt.Errorf("apply migrations: %w", err)
 	}
 	return nil
 }
 
 // WithTenantTx starts a transaction with PostgreSQL RLS app.tenant_id set locally.
 func (db *DB) WithTenantTx(ctx context.Context, tenantID uuid.UUID, fn func(pgx.Tx) error) error {
+	// Begin a PostgreSQL transaction; defer Rollback so any error or panic cleans up safely.
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// Set transaction-local session variable `app.tenant_id` (the `true` 3rd arg scopes it to this tx only).
+	// PostgreSQL Row-Level Security (RLS) policies read this variable to block cross-tenant reads/writes.
 	if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", tenantID.String()); err != nil {
 		return fmt.Errorf("set tenant context: %w", err)
 	}
 
+	// Run caller's SQL inside the tenant-isolated transaction; commit only if fn returns nil.
 	if err := fn(tx); err != nil {
 		return err
 	}

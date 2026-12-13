@@ -80,6 +80,7 @@ var rolePermissions = map[string][]string{
 	},
 }
 
+// IsValidRole reports whether role is one of the 7 supported RBAC roles.
 func IsValidRole(role string) bool {
 	_, ok := rolePermissions[role]
 	return ok
@@ -93,6 +94,7 @@ func CanManageRole(actorRole, targetRole string) bool {
 	return roleRank[actorRole] > roleRank[targetRole]
 }
 
+// PermissionsForRole returns a defensive copy of the permissions granted to role.
 func PermissionsForRole(role string) []string {
 	perms := rolePermissions[role]
 	out := make([]string, len(perms))
@@ -100,6 +102,7 @@ func PermissionsForRole(role string) []string {
 	return out
 }
 
+// HasPermission reports whether role includes the given permission key.
 func HasPermission(role, permission string) bool {
 	for _, p := range rolePermissions[role] {
 		if p == permission {
@@ -109,6 +112,7 @@ func HasPermission(role, permission string) bool {
 	return false
 }
 
+// Tenant represents an organization node in the Firm -> Business -> Branch hierarchy.
 type Tenant struct {
 	ID        uuid.UUID      `json:"id"`
 	Type      string         `json:"type"`
@@ -121,6 +125,8 @@ type Tenant struct {
 	UpdatedAt time.Time      `json:"updated_at"`
 }
 
+// User represents an authenticated staff account scoped to a tenant_id and RBAC role.
+// Sensitive fields (PasswordHash, lockout counters) are omitted from JSON serialization.
 type User struct {
 	ID                  uuid.UUID  `json:"id"`
 	TenantID            uuid.UUID  `json:"tenant_id"`

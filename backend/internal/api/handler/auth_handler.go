@@ -14,14 +14,15 @@ import (
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/utils"
 )
 
-const maxRequestBodyBytes = 1 << 20 // 1 MiB
+const MaxRequestBodyBytes = 1 << 20 // 1 MiB
 
+// AuthHandler exposes HTTP endpoints for authentication, tenant hierarchy, and user management.
 type AuthHandler struct {
 	authService *service.AuthService
 }
 
-func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, MaxRequestBodyBytes)
 	dec := json.NewDecoder(r.Body)
 	return dec.Decode(dst)
 }
@@ -30,58 +31,62 @@ func NewAuthHandler(authService *service.AuthService) *AuthHandler {
 	return &AuthHandler{authService: authService}
 }
 
+// Register handles POST /api/v1/auth/register to create a new Firm and its initial firm_admin.
 func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	var in service.RegisterInput
-	if err := decodeJSON(w, r, &in); err != nil {
+	if err := DecodeJSON(w, r, &in); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
 		return
 	}
 
 	resp, err := h.authService.Register(r.Context(), in)
 	if err != nil {
-		handleServiceError(w, err)
+		HandleServiceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, resp)
 }
 
+// Login handles POST /api/v1/auth/login and returns an RS256 access token + refresh token.
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	var in service.LoginInput
-	if err := decodeJSON(w, r, &in); err != nil {
+	if err := DecodeJSON(w, r, &in); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
 		return
 	}
 
 	resp, err := h.authService.Login(r.Context(), in)
 	if err != nil {
-		handleServiceError(w, err)
+		HandleServiceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// Refresh handles POST /api/v1/auth/refresh, rotating the one-time refresh token.
 func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		RefreshToken string `json:"refresh_token"`
 	}
-	if err := decodeJSON(w, r, &body); err != nil {
+	if err := DecodeJSON(w, r, &body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
 		return
 	}
 
 	resp, err := h.authService.Refresh(r.Context(), body.RefreshToken)
 	if err != nil {
-		handleServiceError(w, err)
+		HandleServiceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// Logout handles POST /api/v1/auth/logout and revokes the provided refresh token.
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		RefreshToken string `json:"refresh_token"`
 	}
-	_ = decodeJSON(w, r, &body)
+	_ = DecodeJSON(w, r, &body)
 
 	if err := h.authService.Logout(r.Context(), body.RefreshToken); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to logout"})
@@ -90,6 +95,7 @@ func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "logged_out"})
 }
 
+// ChangePassword handles POST /api/v1/auth/change-password for authenticated users.
 func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	ac, ok := middleware.FromContext(r.Context())
 	if !ok {
@@ -101,31 +107,32 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		CurrentPassword string `json:"current_password"`
 		NewPassword     string `json:"new_password"`
 	}
-	if err := decodeJSON(w, r, &body); err != nil {
+	if err := DecodeJSON(w, r, &body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
 		return
 	}
 
 	if err := h.authService.ChangePassword(r.Context(), ac.TenantID, ac.UserID, body.CurrentPassword, body.NewPassword); err != nil {
-		handleServiceError(w, err)
+		HandleServiceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "password_updated"})
 }
 
+// ForgotPassword handles POST /api/v1/auth/forgot-password without revealing whether an email exists.
 func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		TenantDomain string `json:"tenant_domain"`
 		Email        string `json:"email"`
 	}
-	if err := decodeJSON(w, r, &body); err != nil {
+	if err := DecodeJSON(w, r, &body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
 		return
 	}
 
 	devToken, err := h.authService.RequestPasswordReset(r.Context(), body.TenantDomain, body.Email)
 	if err != nil {
-		handleServiceError(w, err)
+		HandleServiceError(w, err)
 		return
 	}
 
@@ -136,23 +143,25 @@ func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// ResetPassword handles POST /api/v1/auth/reset-password using a one-time reset token.
 func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Token       string `json:"token"`
 		NewPassword string `json:"new_password"`
 	}
-	if err := decodeJSON(w, r, &body); err != nil {
+	if err := DecodeJSON(w, r, &body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
 		return
 	}
 
 	if err := h.authService.ResetPassword(r.Context(), body.Token, body.NewPassword); err != nil {
-		handleServiceError(w, err)
+		HandleServiceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "password_reset"})
 }
 
+// Me handles GET /api/v1/auth/me and returns the current user's profile and tenant.
 func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
 	ac, ok := middleware.FromContext(r.Context())
 	if !ok {
@@ -162,7 +171,7 @@ func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
 
 	user, tenant, err := h.authService.GetProfile(r.Context(), ac.TenantID, ac.UserID)
 	if err != nil {
-		handleServiceError(w, err)
+		HandleServiceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -171,6 +180,7 @@ func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// ListTenants handles GET /api/v1/tenants and returns the caller's tenant and all child businesses/branches.
 func (h *AuthHandler) ListTenants(w http.ResponseWriter, r *http.Request) {
 	ac, ok := middleware.FromContext(r.Context())
 	if !ok {
@@ -180,12 +190,13 @@ func (h *AuthHandler) ListTenants(w http.ResponseWriter, r *http.Request) {
 
 	tenants, err := h.authService.ListTenants(r.Context(), ac.TenantID)
 	if err != nil {
-		handleServiceError(w, err)
+		HandleServiceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tenants": tenants})
 }
 
+// CreateTenant handles POST /api/v1/tenants to add a child business or branch under the caller's hierarchy.
 func (h *AuthHandler) CreateTenant(w http.ResponseWriter, r *http.Request) {
 	ac, ok := middleware.FromContext(r.Context())
 	if !ok {
@@ -198,19 +209,20 @@ func (h *AuthHandler) CreateTenant(w http.ResponseWriter, r *http.Request) {
 		Name     string     `json:"name"`
 		ParentID *uuid.UUID `json:"parent_id,omitempty"`
 	}
-	if err := decodeJSON(w, r, &body); err != nil {
+	if err := DecodeJSON(w, r, &body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
 		return
 	}
 
 	tenant, err := h.authService.CreateChildTenant(r.Context(), ac.TenantID, body.ParentID, body.Type, body.Name)
 	if err != nil {
-		handleServiceError(w, err)
+		HandleServiceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, tenant)
 }
 
+// ListUsers handles GET /api/v1/users (optional ?tenant_id= for a descendant branch).
 func (h *AuthHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
 	ac, ok := middleware.FromContext(r.Context())
 	if !ok {
@@ -230,12 +242,13 @@ func (h *AuthHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
 
 	users, err := h.authService.ListUsers(r.Context(), ac.TenantID, targetTenantID)
 	if err != nil {
-		handleServiceError(w, err)
+		HandleServiceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"users": users})
 }
 
+// CreateUser handles POST /api/v1/users, enforcing role hierarchy and tenant scope.
 func (h *AuthHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	ac, ok := middleware.FromContext(r.Context())
 	if !ok {
@@ -244,19 +257,20 @@ func (h *AuthHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var in service.CreateUserInput
-	if err := decodeJSON(w, r, &in); err != nil {
+	if err := DecodeJSON(w, r, &in); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
 		return
 	}
 
 	user, err := h.authService.CreateUser(r.Context(), ac.Role, ac.TenantID, in)
 	if err != nil {
-		handleServiceError(w, err)
+		HandleServiceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, user)
 }
 
+// UpdateUserStatus handles PATCH /api/v1/users/{id}/status to activate or deactivate a user.
 func (h *AuthHandler) UpdateUserStatus(w http.ResponseWriter, r *http.Request) {
 	ac, ok := middleware.FromContext(r.Context())
 	if !ok {
@@ -273,20 +287,20 @@ func (h *AuthHandler) UpdateUserStatus(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Status string `json:"status"`
 	}
-	if err := decodeJSON(w, r, &body); err != nil {
+	if err := DecodeJSON(w, r, &body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
 		return
 	}
 
 	user, err := h.authService.UpdateUserStatus(r.Context(), ac.Role, ac.TenantID, userID, body.Status)
 	if err != nil {
-		handleServiceError(w, err)
+		HandleServiceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, user)
 }
 
-func handleServiceError(w http.ResponseWriter, err error) {
+func HandleServiceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, service.ErrInvalidInput),
 		errors.Is(err, utils.ErrWeakPassword),
@@ -303,6 +317,8 @@ func handleServiceError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 	case errors.Is(err, repository.ErrConflict):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "resource already exists"})
+	case errors.Is(err, service.ErrInvalidTransition):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case errors.Is(err, service.ErrAccountLocked):
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
 	default:

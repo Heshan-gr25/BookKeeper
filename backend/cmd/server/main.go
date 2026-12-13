@@ -1,10 +1,13 @@
+// Package main boots the Book-Keeper HTTP API server, configures structured logging,
+// applies embedded SQL migrations, wires dependencies, and handles graceful shutdown.
 package main
 
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"net/http"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
@@ -22,34 +25,65 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	// 1. Load runtime configuration and initialize structured logger (JSON in production, text in dev).
 	cfg := config.Load()
 
+	var logHandler slog.Handler
+	if cfg.AppEnv == "production" {
+		logHandler = slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})
+	} else {
+		logHandler = slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug})
+	}
+	logger := slog.New(logHandler)
+	slog.SetDefault(logger)
+
+	// 2. Connect to PostgreSQL and apply embedded SQL migrations in lexical order.
 	db, err := database.Connect(ctx, cfg.DatabaseURL)
 	if err != nil {
-		log.Fatalf("database connection failed: %v", err)
+		logger.Error("database connection failed", slog.Any("error", err))
+		os.Exit(1)
 	}
 	defer db.Close()
 
 	if err := db.RunMigrations(ctx); err != nil {
-		log.Fatalf("database migrations failed: %v", err)
+		logger.Error("database migrations failed", slog.Any("error", err))
+		os.Exit(1)
 	}
 
+	// 3. Initialize RS256 JWT manager (loads PEM keys from env or generates a dev keypair).
 	jwtMgr, err := utils.NewJWTManager(
 		cfg.JWTPrivateKeyPEM,
 		cfg.JWTPublicKeyPEM,
 		time.Duration(cfg.JWTAccessTTLMinutes)*time.Minute,
 	)
 	if err != nil {
-		log.Fatalf("jwt manager init failed: %v", err)
+		logger.Error("jwt manager init failed", slog.Any("error", err))
+		os.Exit(1)
 	}
 
+	// 4. Wire clean-architecture layers: Repository -> Service -> Handler -> Chi Router.
 	authRepo := repository.NewAuthRepository(db)
+	auditRepo := repository.NewAuditRepository(db)
+	subRepo := repository.NewSubscriptionRepository(db)
+	approvalRepo := repository.NewApprovalRepository(db)
+
+	auditSvc := service.NewAuditService(auditRepo)
 	authSvc := service.NewAuthService(authRepo, jwtMgr, cfg.JWTRefreshTTLDays, cfg.AppEnv)
+	subSvc := service.NewSubscriptionService(subRepo, authRepo, auditSvc)
+	approvalSvc := service.NewApprovalService(approvalRepo, auditSvc)
+
 	authHandler := handler.NewAuthHandler(authSvc)
+	auditHandler := handler.NewAuditHandler(auditSvc)
+	subHandler := handler.NewSubscriptionHandler(subSvc)
+	approvalHandler := handler.NewApprovalHandler(approvalSvc)
 
 	router := api.NewRouter(cfg, &api.Dependencies{
-		JWTManager:  jwtMgr,
-		AuthHandler: authHandler,
+		JWTManager:          jwtMgr,
+		SubscriptionChecker: subSvc,
+		AuthHandler:         authHandler,
+		AuditHandler:        auditHandler,
+		SubscriptionHandler: subHandler,
+		ApprovalHandler:     approvalHandler,
 	})
 
 	srv := &http.Server{
@@ -61,19 +95,21 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("Book-Keeper API listening on http://localhost:%s (%s)", cfg.Port, cfg.AppEnv)
+		logger.Info("Book-Keeper API listening", slog.String("addr", "http://localhost:"+cfg.Port), slog.String("env", cfg.AppEnv))
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatalf("server failed: %v", err)
+			logger.Error("server failed", slog.Any("error", err))
+			os.Exit(1)
 		}
 	}()
 
 	<-ctx.Done()
-	log.Println("Shutting down Book-Keeper API...")
+	logger.Info("Shutting down Book-Keeper API")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Fatalf("graceful shutdown failed: %v", err)
+		logger.Error("graceful shutdown failed", slog.Any("error", err))
+		os.Exit(1)
 	}
 }
