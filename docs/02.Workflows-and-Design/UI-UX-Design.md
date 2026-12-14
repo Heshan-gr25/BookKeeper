@@ -192,8 +192,8 @@ From all three applications, optimized for accounting data:
 **Key Elements:**
 - Cash book focus (sales, receipts, payments)
 - Daily cash closing status
-- Bank deposit tracking
-- Petty cash allowance view
+- Cash-only balances and assigned transactions
+- Bank book and petty-cash navigation hidden unless explicitly granted
 
 **Primary CTAs:**
 - Record Cash Sale
@@ -225,6 +225,16 @@ From all three applications, optimized for accounting data:
 - Export Report
 - View Details
 
+### 8. Sign-In and Role-Aware Workspace
+
+- The sign-in screen uses email and password fields, a clear password-reset path, and a concise tenant-security explanation.
+- After successful authentication, the server-provided role determines the workspace, navigation, data scope, and available actions.
+- Product Owner and Firm Administrator users land on platform- or firm-level dashboards. Branch roles land on branch-scoped dashboards.
+- Cashier navigation stays focused on the Cash Book and daily close. Salesperson navigation focuses on invoices, customers, and sales. Viewer workspaces omit write actions.
+- A production user must not be able to grant themselves a role from the sign-in screen. Workspace switching is limited to roles and branches authorized for that account.
+- The frontend prototype may offer a role-preview picker for design review only. Its sign-in fields remain disabled until authentication is connected, and switching preview roles does not grant real access.
+- Never prefill credentials, display stored passwords, or submit credentials from an unconnected preview form.
+
 ---
 
 ## Visual Design System
@@ -232,17 +242,22 @@ From all three applications, optimized for accounting data:
 ### Color Palette (Adapted for Sri Lankan Markets)
 
 ```
-Primary:   #1E88E5 (Trust Blue)       - Actions, navigation
-Secondary: #424242 (Charcoal)         - Text, labels
-Success:   #43A047 (Green)            - Posted, completed
-Warning:   #FFB300 (Amber)            - Pending approval
-Error:     #E53935 (Red)              - Errors, alerts
-Info:      #00B0FF (Cyan)             - Links, secondary actions
+Primary:   #07865E (Leaf Green)        - Primary actions and active navigation
+Primary dark: #056B4B                  - Hover and emphasized actions
+Primary soft: #E9F6EF                  - Selected navigation and soft highlights
+Secondary: #34443A (Forest Charcoal)   - Headings and labels
+Success:   #16835D                     - Posted, completed, matched
+Warning:   #A87936                     - Pending approval and review
+Error:     #B86158                     - Errors, overdue items, alerts
 
-Background: #FFFFFF (Light) / #121212 (Dark)
-Card:      #FFFFFF (Light) / #1E1E1E (Dark)
-Border:    #E0E0E0 (Light) / #303030 (Dark)
+Background: #F5F8F6 (Soft neutral)
+Card:      #FFFFFF
+Border:    #E8EEEA
 ```
+
+The MVP uses a light, low-noise workspace with green reserved for primary actions,
+active navigation, and positive financial states. Status colors remain semantic;
+green should not be the only way status is communicated.
 
 ### Typography
 
@@ -457,10 +472,20 @@ Shift + ? → Help shortcuts
 
 ---
 
+## Frontend MVP Preview Coverage
+
+The current frontend prototype provides role-aware screens and local preview interactions for the accounting books, journal approval and correction flows, invoices and payments, customer and supplier records, CSV imports, bank reconciliation, petty cash, daily closing, month-end close, organization and user management, subscriptions, audit history, and financial reports. Search, table filters, sorting, CSV export, and browser print are available against sample data.
+
+These interactions are not production accounting functionality. Sign-in remains disabled; data is held only in browser memory; file attachments are not uploaded; journal transitions do not update a ledger; and role-based navigation is not a security boundary. Production authentication, authorization, tenant isolation, validation, audit persistence, and accounting calculations must be implemented and enforced by the API.
+
+The report catalogue includes the 15 report types proposed in Project Scope §3.12. Decisions-Made Q22 says the MVP has 12 reports without naming them, so the final report count and approved list still need product confirmation. For cashier access, this interface follows the stricter Cashier role definition: cash-book and daily-summary access only, with no Bank Book or Petty Cash Book navigation.
+
+---
+
 ## Next Steps
 
-1. **Component Library** - Build reusable components matching these patterns
-2. **Design Tokens** - Extract colors, spacing, typography into token system
-3. **Interactive Prototypes** - Create Figma prototypes for user testing
-4. **Role-Based Views** - Implement conditional rendering based on RBAC
-5. **Internationalization** - Prepare for English/Sinhala/Tamil language support
+1. Connect the role-aware screens to authenticated API responses and server-enforced RBAC.
+2. Replace preview data with tenant-scoped API data and accounting calculations.
+3. Confirm the MVP report list and resolve remaining scope conflicts before backend implementation.
+4. Add integration and end-to-end coverage for the approved role workflows.
+5. Prepare for English, Sinhala, and Tamil localization.
