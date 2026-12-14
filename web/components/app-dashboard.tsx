@@ -37,7 +37,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { ApiStatusBadge } from "@/components/api-status-badge";
 import {
   type ApiRole,
   type AuthTenant,
@@ -1381,13 +1380,17 @@ function LoginScreen({
           <div className="auth-story-card">
             <div className="auth-story-card-top">
               <span className="auth-story-icon"><ShieldCheck size={18} /></span>
-              <span><strong>Built around your team</strong><small>Workspaces automatically adapt to your authenticated RBAC role.</small></span>
+              <span><strong>Built around your team</strong><small>Every staff member sees only the books, approvals, and reports for their role.</small></span>
             </div>
             <div className="auth-role-stack" aria-hidden="true">
-              {userRoles.slice(0, 5).map((r) => (
-                <span key={r}>{roleProfiles[r].initials}</span>
-              ))}
-              <small>RS256 JWT · PostgreSQL RLS</small>
+              {userRoles.slice(0, 4).map((r) => {
+                const RoleIcon = roleProfiles[r].icon;
+                return (
+                  <span key={r} title={r}><RoleIcon size={14} /></span>
+                );
+              })}
+              <span>+3</span>
+              <small>Isolated per branch · Full audit trail</small>
             </div>
           </div>
         </div>
@@ -1402,10 +1405,7 @@ function LoginScreen({
       <main className="auth-main">
         <section className="auth-card" aria-labelledby="login-title">
           <div className="auth-heading">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-              <span className="auth-kicker">WELCOME TO BOOK-KEEPER</span>
-              <ApiStatusBadge />
-            </div>
+            <span className="auth-kicker">WELCOME TO BOOK-KEEPER</span>
             <h2 id="login-title">
               {mode === "register"
                 ? "Create your firm workspace"
@@ -1513,7 +1513,7 @@ function LoginScreen({
                 </span>
               </label>
               <div className="auth-form-meta">
-                <span><ShieldCheck size={14} /> Verified via RS256 JWT</span>
+                <span><ShieldCheck size={14} /> Encrypted & private sign-in</span>
                 <button type="button" onClick={() => { setMode("reset"); setAuthError(""); }}>Forgot password?</button>
               </div>
               {authError && <p className="form-error" role="alert">{authError}</p>}
@@ -2679,15 +2679,13 @@ export default function AppDashboard() {
                 </div>
               )}
             </div>
-            <ApiStatusBadge />
             <div className="topbar-divider" />
             <div className="topbar-profile">
-              <div className="profile-avatar small">{profile.initials}</div>
+              <div className="profile-avatar small">{authUser ? initialsFromEmail(authUser.email) : profile.initials}</div>
               <div className="profile-copy top-profile-copy">
-                <strong>{profile.name}</strong>
-                <span>{profile.title}</span>
+                <strong>{authUser?.email ?? profile.name}</strong>
+                <span>{role}</span>
               </div>
-              <ChevronDown size={15} />
             </div>
           </div>
         </header>
