@@ -21,6 +21,7 @@ CREATE TABLE customers (
 );
 CREATE INDEX idx_customers_firm_name ON customers(firm_tenant_id, name);
 
+-- +goose StatementBegin
 CREATE FUNCTION assert_customer_firm() RETURNS TRIGGER AS $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM tenants WHERE id = NEW.firm_tenant_id AND type = 'firm') THEN
@@ -29,6 +30,7 @@ BEGIN
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
+-- +goose StatementEnd
 CREATE TRIGGER customers_firm_guard BEFORE INSERT OR UPDATE OF firm_tenant_id ON customers
     FOR EACH ROW EXECUTE FUNCTION assert_customer_firm();
 
@@ -52,6 +54,7 @@ CREATE TABLE customer_branches (
 );
 CREATE INDEX idx_customer_branches_active ON customer_branches(tenant_id, is_active, branch_code);
 
+-- +goose StatementBegin
 CREATE FUNCTION assert_customer_branch_firm() RETURNS TRIGGER AS $$
 DECLARE valid_scope BOOLEAN;
 BEGIN
@@ -70,6 +73,7 @@ BEGIN
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
+-- +goose StatementEnd
 CREATE TRIGGER customer_branches_firm_guard
     BEFORE INSERT OR UPDATE OF tenant_id, firm_tenant_id ON customer_branches
     FOR EACH ROW EXECUTE FUNCTION assert_customer_branch_firm();
@@ -155,6 +159,7 @@ CREATE TABLE invoice_payment_reversals (
 );
 CREATE INDEX idx_invoice_payment_reversals_payment ON invoice_payment_reversals(tenant_id, invoice_payment_id);
 
+-- +goose StatementBegin
 CREATE FUNCTION assert_invoice_totals() RETURNS TRIGGER AS $$
 DECLARE invoice_id_value UUID; invoice_tenant_id UUID; head_subtotal NUMERIC(15,2); head_tax NUMERIC(15,2);
         line_subtotal NUMERIC(15,2); line_tax NUMERIC(15,2); line_count INTEGER;
@@ -178,11 +183,13 @@ BEGIN
     RETURN NULL;
 END;
 $$ LANGUAGE plpgsql;
+-- +goose StatementEnd
 CREATE CONSTRAINT TRIGGER invoice_totals_header AFTER INSERT OR UPDATE OF subtotal, tax_amount ON invoices
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION assert_invoice_totals();
 CREATE CONSTRAINT TRIGGER invoice_totals_lines AFTER INSERT OR UPDATE OR DELETE ON invoice_line_items
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION assert_invoice_totals();
 
+-- +goose StatementBegin
 CREATE FUNCTION assert_invoice_paid_total() RETURNS TRIGGER AS $$
 DECLARE invoice_id_value UUID; invoice_tenant_id UUID; header_paid NUMERIC(15,2);
         payment_total NUMERIC(15,2); bad_entry BOOLEAN; bad_reversal BOOLEAN;
@@ -228,6 +235,7 @@ BEGIN
     RETURN NULL;
 END;
 $$ LANGUAGE plpgsql;
+-- +goose StatementEnd
 CREATE CONSTRAINT TRIGGER invoice_paid_header AFTER INSERT OR UPDATE OF paid_amount ON invoices
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION assert_invoice_paid_total();
 CREATE CONSTRAINT TRIGGER invoice_paid_payment AFTER INSERT OR UPDATE OR DELETE ON invoice_payments
@@ -288,12 +296,14 @@ CREATE POLICY customer_branches_tenant ON customer_branches USING (
       AND current_setting('app.tenant_id', true) = current_setting('app.firm_tenant_id', true))
 ) WITH CHECK (tenant_id::text = current_setting('app.tenant_id', true));
 
+-- +goose StatementBegin
 DO $$ DECLARE tbl TEXT; BEGIN
     FOREACH tbl IN ARRAY ARRAY['invoices','invoice_line_items','invoice_payments','invoice_payment_reversals','transactions'] LOOP
         EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', tbl);
         EXECUTE format('CREATE POLICY %I ON %I USING (tenant_id::text = current_setting(''app.tenant_id'', true)) WITH CHECK (tenant_id::text = current_setting(''app.tenant_id'', true))', tbl || '_tenant', tbl);
     END LOOP;
 END $$;
+-- +goose StatementEnd
 
 -- +goose Down
 DROP TABLE IF EXISTS invoice_line_items;

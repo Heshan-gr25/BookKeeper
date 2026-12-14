@@ -46,6 +46,7 @@ CREATE TABLE accounting_books (
 
 -- Every branch starts with the four required books. The tenant key is used as the
 -- branch accounting scope throughout this phase of the schema.
+-- +goose StatementBegin
 CREATE FUNCTION create_default_accounting_books() RETURNS TRIGGER AS $$
 BEGIN
     IF NEW.type = 'branch' THEN
@@ -59,6 +60,7 @@ BEGIN
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
+-- +goose StatementEnd
 CREATE TRIGGER tenants_create_accounting_books AFTER INSERT ON tenants
     FOR EACH ROW EXECUTE FUNCTION create_default_accounting_books();
 
@@ -105,6 +107,7 @@ CREATE INDEX idx_journal_lines_account ON journal_line_items(tenant_id, account_
 
 -- Final guard for posting: draft entries may be saved incomplete, but every entry must balance
 -- before it can enter approval or be posted. Deferred checks allow header and lines in one tx.
+-- +goose StatementBegin
 CREATE FUNCTION assert_journal_entry_balanced() RETURNS TRIGGER AS $$
 DECLARE
     entry_id UUID;
@@ -134,6 +137,7 @@ BEGIN
     RETURN NULL;
 END;
 $$ LANGUAGE plpgsql;
+-- +goose StatementEnd
 CREATE CONSTRAINT TRIGGER journal_entry_balance_header
     AFTER INSERT OR UPDATE OF state ON journal_entries DEFERRABLE INITIALLY DEFERRED
     FOR EACH ROW EXECUTE FUNCTION assert_journal_entry_balanced();
@@ -141,6 +145,7 @@ CREATE CONSTRAINT TRIGGER journal_entry_balance_lines
     AFTER INSERT OR UPDATE OR DELETE ON journal_line_items DEFERRABLE INITIALLY DEFERRED
     FOR EACH ROW EXECUTE FUNCTION assert_journal_entry_balanced();
 
+-- +goose StatementBegin
 CREATE FUNCTION prevent_posted_journal_mutation() RETURNS TRIGGER AS $$
 DECLARE
     parent_id UUID;
@@ -163,11 +168,13 @@ BEGIN
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
+-- +goose StatementEnd
 CREATE TRIGGER journal_entries_immutable BEFORE UPDATE OR DELETE ON journal_entries
     FOR EACH ROW EXECUTE FUNCTION prevent_posted_journal_mutation();
 CREATE TRIGGER journal_lines_immutable BEFORE UPDATE OR DELETE ON journal_line_items
     FOR EACH ROW EXECUTE FUNCTION prevent_posted_journal_mutation();
 
+-- +goose StatementBegin
 DO $$
 DECLARE tbl TEXT;
 BEGIN
@@ -176,6 +183,7 @@ BEGIN
         EXECUTE format('CREATE POLICY %I ON %I USING (tenant_id::text = current_setting(''app.tenant_id'', true)) WITH CHECK (tenant_id::text = current_setting(''app.tenant_id'', true))', tbl || '_tenant_isolation', tbl);
     END LOOP;
 END $$;
+-- +goose StatementEnd
 
 -- +goose Down
 DROP TRIGGER IF EXISTS tenants_create_accounting_books ON tenants;
