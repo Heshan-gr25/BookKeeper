@@ -1,40 +1,42 @@
-package utils
+package utils_test
 
 import (
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/utils"
 )
 
 func TestPasswordPolicyAndBcrypt(t *testing.T) {
-	if err := ValidatePasswordStrength("weak"); err == nil {
+	if err := utils.ValidatePasswordStrength("weak"); err == nil {
 		t.Fatal("expected weak password to fail validation")
 	}
 	longPass := "Aa1!" + string(make([]byte, 75))
-	if err := ValidatePasswordStrength(longPass); err != ErrPasswordTooLong {
+	if err := utils.ValidatePasswordStrength(longPass); err != utils.ErrPasswordTooLong {
 		t.Fatalf("expected ErrPasswordTooLong for >72-byte password, got %v", err)
 	}
 
 	strong := "BookKeeper#2026"
-	if err := ValidatePasswordStrength(strong); err != nil {
+	if err := utils.ValidatePasswordStrength(strong); err != nil {
 		t.Fatalf("expected strong password to pass, got %v", err)
 	}
 
-	hash, err := HashPassword(strong)
+	hash, err := utils.HashPassword(strong)
 	if err != nil {
 		t.Fatalf("hash password failed: %v", err)
 	}
-	if !VerifyPassword(hash, strong) {
+	if !utils.VerifyPassword(hash, strong) {
 		t.Fatal("expected valid password to verify")
 	}
-	if VerifyPassword(hash, "WrongPassword#1") {
+	if utils.VerifyPassword(hash, "WrongPassword#1") {
 		t.Fatal("expected wrong password to fail verification")
 	}
 }
 
 func TestRS256JWTAndRefreshToken(t *testing.T) {
-	mgr, err := NewJWTManager("", "", 15*time.Minute)
+	mgr, err := utils.NewJWTManager("", "", 15*time.Minute)
 	if err != nil {
 		t.Fatalf("new jwt manager failed: %v", err)
 	}
@@ -54,8 +56,8 @@ func TestRS256JWTAndRefreshToken(t *testing.T) {
 		t.Fatalf("unexpected claims: %+v", claims)
 	}
 
-	raw, hash, err := GenerateRefreshToken()
-	if err != nil || raw == "" || hash != HashToken(raw) {
+	raw, hash, err := utils.GenerateRefreshToken()
+	if err != nil || raw == "" || hash != utils.HashToken(raw) {
 		t.Fatalf("refresh token generation/hash mismatch")
 	}
 }
