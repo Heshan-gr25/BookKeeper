@@ -360,24 +360,21 @@ export default function ProductOwnerAdminPage() {
   if (!user || !accessToken) {
     return (
       <div className="auth-page">
-        <aside className="auth-showcase">
-          <div className="auth-showcase-top">
-            <div className="auth-brand">
-              <div className="auth-brand-mark" aria-hidden="true">
-                <BookOpen size={20} strokeWidth={2.4} />
-              </div>
-              <div>
-                <strong>bookkeeper</strong>
-                <span>PLATFORM BACKOFFICE</span>
-              </div>
-            </div>
+        <aside className="auth-story">
+          <div className="auth-brand-lockup">
+            <span className="brand-mark" aria-hidden="true">
+              <BookOpen size={19} strokeWidth={2.5} />
+            </span>
+            <span className="brand-name">
+              <strong>bookkeeper</strong>
+              <small>PLATFORM BACKOFFICE</small>
+            </span>
           </div>
 
-          <div className="auth-showcase-copy">
-            <div className="auth-eyebrow">
-              <span className="auth-eyebrow-dot" />
-              DEVELOPER CONTROL PANEL
-            </div>
+          <div className="auth-story-content">
+            <span className="auth-kicker">
+              <span className="live-dot" /> DEVELOPER CONTROL PANEL
+            </span>
             <h1>
               Manage firms.
               <br />
@@ -388,27 +385,29 @@ export default function ProductOwnerAdminPage() {
             </p>
           </div>
 
-          <div className="auth-showcase-footer">
-            <span className="auth-footer-chip">
-              <ShieldCheck size={14} /> Restricted to Product Owners
+          <div className="auth-story-footer">
+            <span>
+              <ShieldCheck size={15} /> Restricted to Product Owners
             </span>
             <span>Isolated admin session</span>
           </div>
+          <div className="auth-orbit auth-orbit-one" />
+          <div className="auth-orbit auth-orbit-two" />
         </aside>
 
-        <main className="auth-panel">
-          <div className="auth-card">
-            <div className="auth-card-header">
+        <main className="auth-main">
+          <section className="auth-card" aria-labelledby="admin-login-title">
+            <div className="auth-heading">
               <span className="auth-kicker">BOOK-KEEPER BACKOFFICE</span>
-              <h2>Product Owner Sign In</h2>
+              <h2 id="admin-login-title">Product Owner Sign In</h2>
               <p>Sign in with your platform owner credentials to manage firms, subscriptions, and users.</p>
             </div>
 
             <form className="auth-form" onSubmit={(e) => { void handleLogin(e); }} noValidate>
-              <div className="auth-field">
-                <label htmlFor="admin-email">Product Owner Email</label>
-                <div className="auth-input-wrap">
-                  <Mail size={16} />
+              <label className="auth-field">
+                <span>Product Owner Email</span>
+                <span className="auth-input-wrap">
+                  <Mail size={17} aria-hidden="true" />
                   <input
                     id="admin-email"
                     type="email"
@@ -418,13 +417,13 @@ export default function ProductOwnerAdminPage() {
                     autoComplete="username"
                     required
                   />
-                </div>
-              </div>
+                </span>
+              </label>
 
-              <div className="auth-field">
-                <label htmlFor="admin-password">Password</label>
-                <div className="auth-input-wrap">
-                  <Lock size={16} />
+              <label className="auth-field">
+                <span>Password</span>
+                <span className="auth-input-wrap">
+                  <Lock size={17} aria-hidden="true" />
                   <input
                     id="admin-password"
                     type={showLoginPassword ? "text" : "password"}
@@ -439,28 +438,28 @@ export default function ProductOwnerAdminPage() {
                     aria-label={showLoginPassword ? "Hide password" : "Show password"}
                     onClick={() => setShowLoginPassword((prev) => !prev)}
                     style={{
-                      background: "none",
+                      background: "transparent",
                       border: 0,
                       padding: 4,
                       cursor: "pointer",
-                      color: "#6b7d73",
+                      color: "inherit",
+                      opacity: 0.7,
                       display: "inline-flex",
                       alignItems: "center",
                     }}
                   >
                     {showLoginPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
-                </div>
-              </div>
+                </span>
+              </label>
 
-              {authError && <div className="auth-error" role="alert">{authError}</div>}
+              {authError && <p className="form-error" role="alert">{authError}</p>}
 
-              <button type="submit" className="auth-submit" disabled={submittingLogin}>
-                <span>{submittingLogin ? "Signing in..." : "Sign in to Backoffice"}</span>
-                <ArrowRight size={16} />
+              <button type="submit" className="button button-primary auth-signin" disabled={submittingLogin}>
+                {submittingLogin ? "Signing in..." : "Sign in to Backoffice"} <ArrowRight size={16} />
               </button>
             </form>
-          </div>
+          </section>
           <p className="auth-api-note">© 2026 Book-Keeper · Platform Administration</p>
         </main>
       </div>
