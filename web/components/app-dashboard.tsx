@@ -53,6 +53,7 @@ import {
   saveStoredTokens,
 } from "@/lib/api/client";
 import { getVatRatePercent } from "@/lib/config";
+import { AccountMenu } from "./account-menu";
 
 type ActivityItem = {
   id: string;
@@ -2516,19 +2517,6 @@ export default function AppDashboard() {
             </div>
             <ArrowRight size={15} />
           </div>
-          <button
-            className="profile-button"
-            type="button"
-            aria-label={`Sign out. Signed in as ${authUser?.email ?? profile.name}`}
-            onClick={() => { void handleSignOut(); }}
-          >
-            <div className="profile-avatar">{authUser ? initialsFromEmail(authUser.email) : profile.initials}</div>
-            <div className="profile-copy">
-              <strong>{authUser?.email ?? profile.name}</strong>
-              <span>{role}</span>
-            </div>
-            <LogOut size={16} />
-          </button>
         </div>
       </aside>
 
@@ -2592,15 +2580,6 @@ export default function AppDashboard() {
                 </div>
               )}
             </div>
-            <button
-              type="button"
-              className="role-switch-trigger"
-              onClick={() => { void handleSignOut(); }}
-            >
-              <span className="profile-avatar small">{authUser ? initialsFromEmail(authUser.email) : profile.initials}</span>
-              <span>Sign out</span>
-              <LogOut size={14} />
-            </button>
             <div className="notification-wrap">
               <button
                 type="button"
@@ -2620,13 +2599,20 @@ export default function AppDashboard() {
               )}
             </div>
             <div className="topbar-divider" />
-            <div className="topbar-profile">
-              <div className="profile-avatar small">{authUser ? initialsFromEmail(authUser.email) : profile.initials}</div>
-              <div className="profile-copy top-profile-copy">
-                <strong>{authUser?.email ?? profile.name}</strong>
-                <span>{role}</span>
-              </div>
-            </div>
+            <AccountMenu
+              email={authUser?.email ?? profile.name}
+              roleLabel={role}
+              scopeLabel={authTenant?.name ?? profile.workspace}
+              initials={authUser ? initialsFromEmail(authUser.email) : profile.initials}
+              onOpenSecurity={
+                roleNavigation[role].some((s) => s.items.some((i) => i.label === "Firm settings"))
+                  ? () => showPage("Firm settings")
+                  : roleNavigation[role].some((s) => s.items.some((i) => i.label === "Settings"))
+                    ? () => showPage("Settings")
+                    : undefined
+              }
+              onSignOut={handleSignOut}
+            />
           </div>
         </header>
 

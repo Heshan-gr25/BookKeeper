@@ -48,6 +48,7 @@ import {
 import { AdminAuditPanel } from "../../components/admin/admin-audit-panel";
 import { AdminSecurityPanel } from "../../components/admin/admin-security-panel";
 import { AdminSubscriptionsPanel } from "../../components/admin/admin-subscriptions-panel";
+import { AccountMenu } from "../../components/account-menu";
 import {
   adminCardStyle,
   adminInputStyle,
@@ -648,22 +649,6 @@ export default function ProductOwnerAdminPage() {
             </button>
           </div>
         </nav>
-
-        <div className="sidebar-bottom">
-          <button
-            className="profile-button"
-            type="button"
-            onClick={() => { void handleSignOut(); }}
-            title="Sign out of Backoffice"
-          >
-            <div className="profile-avatar">{initialsFromEmail(user.email)}</div>
-            <div className="profile-copy">
-              <strong>{user.email}</strong>
-              <span>Product Owner</span>
-            </div>
-            <LogOut size={16} />
-          </button>
-        </div>
       </aside>
 
       {/* Main Content */}
@@ -739,16 +724,6 @@ export default function ProductOwnerAdminPage() {
               )}
             </div>
 
-            <button
-              type="button"
-              className="role-switch-trigger"
-              onClick={() => { void handleSignOut(); }}
-            >
-              <span className="profile-avatar small">{initialsFromEmail(user.email)}</span>
-              <span>Sign out</span>
-              <LogOut size={14} />
-            </button>
-
             <div className="notification-wrap">
               <button
                 type="button"
@@ -791,13 +766,14 @@ export default function ProductOwnerAdminPage() {
             </div>
 
             <div className="topbar-divider" />
-            <div className="topbar-profile">
-              <div className="profile-avatar small">{initialsFromEmail(user.email)}</div>
-              <div className="profile-copy top-profile-copy">
-                <strong>{user.email}</strong>
-                <span>Product Owner</span>
-              </div>
-            </div>
+            <AccountMenu
+              email={user.email}
+              roleLabel="Product Owner"
+              scopeLabel={tenant?.name ?? "Book-Keeper Platform"}
+              initials={initialsFromEmail(user.email)}
+              onOpenSecurity={() => selectTab("security")}
+              onSignOut={handleSignOut}
+            />
           </div>
         </header>
 
