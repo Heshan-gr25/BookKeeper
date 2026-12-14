@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Activity,
   ArrowRight,
+  Bell,
   BookOpen,
   Building2,
   CreditCard,
@@ -108,6 +109,25 @@ export default function ProductOwnerAdminPage() {
   // Navigation & layout
   const [activeTab, setActiveTab] = useState<AdminTab>("overview");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [globalSearch, setGlobalSearch] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        setSearchOpen(true);
+      } else if (e.key === "Escape") {
+        setSearchOpen(false);
+        setNotificationsOpen(false);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   // Login form state
   const [email, setEmail] = useState("");
@@ -347,6 +367,54 @@ export default function ProductOwnerAdminPage() {
       return matchesQuery && matchesRole && matchesStatus;
     });
   }, [users, firmMap, userSearch, userRoleFilter, userStatusFilter]);
+
+  const globalSearchResults = useMemo(() => {
+    const q = globalSearch.trim().toLowerCase();
+    if (!q) return [];
+    const results: Array<{ key: string; title: string; subtitle: string; section: string; onSelect: () => void }> = [];
+    for (const f of firms) {
+      if (f.name.toLowerCase().includes(q) || (f.domain ?? "").toLowerCase().includes(q)) {
+        results.push({
+          key: `firm-${f.id}`,
+          title: f.name,
+          subtitle: `${f.domain ?? ""} · ${f.status}`,
+          section: "Firms",
+          onSelect: () => {
+            setFirmSearch(f.name);
+            setActiveTab("firms");
+          },
+        });
+      }
+    }
+    for (const u of users) {
+      if (u.email.toLowerCase().includes(q) || u.role.toLowerCase().includes(q)) {
+        results.push({
+          key: `user-${u.id}`,
+          title: u.email,
+          subtitle: `${formatRoleLabel(u.role)} · ${u.status}`,
+          section: "System users",
+          onSelect: () => {
+            setUserSearch(u.email);
+            setActiveTab("users");
+          },
+        });
+      }
+    }
+    for (const evt of recentAudit) {
+      if (evt.event_type.toLowerCase().includes(q) || (evt.actor_email ?? "").toLowerCase().includes(q)) {
+        results.push({
+          key: `audit-${evt.id}`,
+          title: evt.event_type,
+          subtitle: `${evt.actor_email || "system"} · ${evt.status}`,
+          section: "Audit log",
+          onSelect: () => {
+            setActiveTab("audit");
+          },
+        });
+      }
+    }
+    return results.slice(0, 8);
+  }, [globalSearch, firms, users, recentAudit]);
 
   if (checking) {
     return (
@@ -618,27 +686,59 @@ export default function ProductOwnerAdminPage() {
           </div>
 
           <div className="topbar-actions">
-            <button
-              type="button"
-              onClick={() => { void loadBackofficeData(accessToken); }}
-              disabled={loadingData}
-              style={{
-                height: 36,
-                padding: "0 12px",
-                borderRadius: 9,
-                border: "1px solid #dce5e0",
-                background: "#fff",
-                color: "#2b3d33",
-                fontSize: 13,
-                fontWeight: 600,
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                cursor: loadingData ? "wait" : "pointer",
-              }}
-            >
-              <RefreshCw size={14} /> {loadingData ? "Syncing..." : "Refresh"}
-            </button>
+            <div className="global-search-wrap">
+              <label className="global-search">
+                <Search size={17} />
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  placeholder="Search anything"
+                  value={globalSearch}
+                  onFocus={() => setSearchOpen(true)}
+                  onChange={(event) => {
+                    setGlobalSearch(event.target.value);
+                    setSearchOpen(true);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      setGlobalSearch("");
+                      setSearchOpen(false);
+                    }
+                  }}
+                  aria-label="Search firms, platform users, and audit events"
+                  aria-expanded={searchOpen && Boolean(globalSearch.trim())}
+                  aria-controls={searchOpen && globalSearch.trim() ? "admin-search-results" : undefined}
+                />
+                <kbd>Ctrl K</kbd>
+              </label>
+              {searchOpen && globalSearch.trim() && (
+                <div id="admin-search-results" className="global-search-results" role="listbox" aria-label="Search results">
+                  {globalSearchResults.length > 0 ? (
+                    globalSearchResults.map((item) => (
+                      <button
+                        type="button"
+                        role="option"
+                        key={item.key}
+                        onClick={() => {
+                          item.onSelect();
+                          setGlobalSearch("");
+                          setSearchOpen(false);
+                        }}
+                      >
+                        <span>
+                          <strong>{item.title}</strong>
+                          <small>{item.subtitle}</small>
+                        </span>
+                        <em>{item.section}</em>
+                      </button>
+                    ))
+                  ) : (
+                    <p>No matching firms, users, or audit events.</p>
+                  )}
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               className="role-switch-trigger"
@@ -648,12 +748,62 @@ export default function ProductOwnerAdminPage() {
               <span>Sign out</span>
               <LogOut size={14} />
             </button>
+
+            <div className="notification-wrap">
+              <button
+                type="button"
+                className="icon-button notification-button"
+                aria-label="Notifications"
+                aria-expanded={notificationsOpen}
+                onClick={() => setNotificationsOpen((open) => !open)}
+              >
+                <Bell size={18} />
+                {expiringSubs.length > 0 && <span className="notification-dot" />}
+              </button>
+              {notificationsOpen && (
+                <div className="notification-popover">
+                  {expiringSubs.length > 0 ? (
+                    <>
+                      <strong>{expiringSubs.length} subscription alert{expiringSubs.length > 1 ? "s" : ""}</strong>
+                      <p>
+                        {expiringSubs.length} tenant subscription{expiringSubs.length > 1 ? "s are" : " is"} expiring within 30 days or suspended.
+                      </p>
+                      <button
+                        type="button"
+                        className="button button-secondary"
+                        style={{ marginTop: 10, width: "100%" }}
+                        onClick={() => {
+                          setNotificationsOpen(false);
+                          selectTab("subscriptions");
+                        }}
+                      >
+                        Review subscriptions <ArrowRight size={14} />
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <strong>You’re all caught up</strong>
+                      <p>All firm subscriptions and platform services are healthy.</p>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="topbar-divider" />
+            <div className="topbar-profile">
+              <div className="profile-avatar small">{initialsFromEmail(user.email)}</div>
+              <div className="profile-copy top-profile-copy">
+                <strong>{user.email}</strong>
+                <span>Product Owner</span>
+              </div>
+            </div>
           </div>
         </header>
 
         <div className="page-content">
           {/* Page Header */}
-          <section className="page-heading" style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-end", gap: 16 }}>
+          <section className="page-heading">
             <div>
               <div className="eyebrow">
                 <span className="live-dot" /> PLATFORM BACKOFFICE
@@ -662,33 +812,28 @@ export default function ProductOwnerAdminPage() {
               <p>{meta.subtitle}</p>
             </div>
 
-            {(activeTab === "overview" || activeTab === "firms") && (
-              <div style={{ display: "flex", gap: 10 }}>
+            <div className="heading-actions">
+              <button
+                type="button"
+                className="button button-secondary"
+                onClick={() => { void loadBackofficeData(accessToken); }}
+                disabled={loadingData}
+              >
+                <RefreshCw size={15} /> {loadingData ? "Syncing..." : "Refresh"}
+              </button>
+              {(activeTab === "overview" || activeTab === "firms") && (
                 <button
                   type="button"
+                  className="button button-primary"
                   onClick={() => {
                     setActiveTab("firms");
                     setShowOnboardForm(true);
                   }}
-                  style={{
-                    height: 40,
-                    padding: "0 16px",
-                    borderRadius: 10,
-                    border: 0,
-                    background: "#07865e",
-                    color: "#fff",
-                    fontSize: 13.5,
-                    fontWeight: 600,
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 6,
-                    cursor: "pointer",
-                  }}
                 >
                   <Plus size={16} /> Onboard firm
                 </button>
-              </div>
-            )}
+              )}
+            </div>
           </section>
 
           {/* Floating Toast Notification */}
@@ -725,49 +870,53 @@ export default function ProductOwnerAdminPage() {
           {/* ==================== OVERVIEW TAB ==================== */}
           {activeTab === "overview" && (
             <div style={{ display: "grid", gap: 20 }}>
-              {/* 4 Live KPI Cards */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 16 }}>
-                <div style={adminCardStyle}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span style={{ fontSize: 13, color: "#5c6f64", fontWeight: 500 }}>Registered firms</span>
-                    <Building2 size={17} color="#07865e" />
+              {/* 4-Column Standardized KPI Row */}
+              <div className="metrics-grid management-metrics" aria-label="Platform summary">
+                <article className="metric-card">
+                  <div className="metric-top">
+                    <span className="metric-icon green"><Building2 size={18} strokeWidth={1.9} /></span>
                   </div>
-                  <div style={{ fontSize: 30, fontWeight: 700, color: "#16261e", marginTop: 8 }}>{firms.length}</div>
-                  <div style={{ fontSize: 12.5, color: "#0b6e4f", marginTop: 4 }}>{activeFirmsCount} active</div>
-                </div>
+                  <span className="metric-label">Registered firms</span>
+                  <strong className="metric-amount">{firms.length}</strong>
+                  <div className="metric-change">
+                    <span>{activeFirmsCount} active across platform</span>
+                  </div>
+                </article>
 
-                <div style={adminCardStyle}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span style={{ fontSize: 13, color: "#5c6f64", fontWeight: 500 }}>Platform users</span>
-                    <Users size={17} color="#07865e" />
+                <article className="metric-card">
+                  <div className="metric-top">
+                    <span className="metric-icon purple"><Users size={18} strokeWidth={1.9} /></span>
                   </div>
-                  <div style={{ fontSize: 30, fontWeight: 700, color: "#16261e", marginTop: 8 }}>{users.length}</div>
-                  <div style={{ fontSize: 12.5, color: "#0b6e4f", marginTop: 4 }}>{activeUsersCount} active accounts</div>
-                </div>
+                  <span className="metric-label">Platform users</span>
+                  <strong className="metric-amount">{users.length}</strong>
+                  <div className="metric-change">
+                    <span>{activeUsersCount} active accounts</span>
+                  </div>
+                </article>
 
-                <div style={adminCardStyle}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span style={{ fontSize: 13, color: "#5c6f64", fontWeight: 500 }}>Expiring soon (30d)</span>
-                    <CreditCard size={17} color={expiringSubs.length > 0 ? "#b45309" : "#07865e"} />
+                <article className="metric-card">
+                  <div className="metric-top">
+                    <span className="metric-icon amber"><CreditCard size={18} strokeWidth={1.9} /></span>
                   </div>
-                  <div style={{ fontSize: 30, fontWeight: 700, color: "#16261e", marginTop: 8 }}>{expiringSubs.length}</div>
-                  <div style={{ fontSize: 12.5, color: expiringSubs.length > 0 ? "#b45309" : "#5c6f64", marginTop: 4 }}>
-                    {expiringSubs.length > 0 ? "Needs renewal follow-up" : "All billing periods healthy"}
+                  <span className="metric-label">Renewals due (30d)</span>
+                  <strong className="metric-amount">{expiringSubs.length}</strong>
+                  <div className={`metric-change${expiringSubs.length > 0 ? " metric-alert" : ""}`}>
+                    <span>{expiringSubs.length > 0 ? "Needs renewal follow-up" : "All billing periods healthy"}</span>
                   </div>
-                </div>
+                </article>
 
-                <div style={adminCardStyle}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span style={{ fontSize: 13, color: "#5c6f64", fontWeight: 500 }}>System status</span>
-                    <Activity size={17} color={health?.status === "ok" ? "#07865e" : "#b91c1c"} />
+                <article className="metric-card">
+                  <div className="metric-top">
+                    <span className="metric-icon rose"><Activity size={18} strokeWidth={1.9} /></span>
                   </div>
-                  <div style={{ fontSize: 22, fontWeight: 700, color: health?.status === "ok" ? "#07865e" : "#b91c1c", marginTop: 12 }}>
+                  <span className="metric-label">System status</span>
+                  <strong className="metric-amount" style={{ fontSize: 22 }}>
                     {health?.status === "ok" ? "All services up" : "Check API"}
+                  </strong>
+                  <div className="metric-change">
+                    <span>{health ? `${health.service} · ${health.env}` : "Go API unreachable"}</span>
                   </div>
-                  <div style={{ fontSize: 12.5, color: "#5c6f64", marginTop: 6 }}>
-                    {health ? `${health.service} · ${health.env}` : "Go API unreachable"}
-                  </div>
-                </div>
+                </article>
               </div>
 
               {/* 2-Column Live Summary: Firms + Recent Audit Events */}
