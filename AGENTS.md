@@ -7,11 +7,12 @@ Book-Keeper: multi-tenant SaaS accounting platform (Sri Lanka, LKR, 15% VAT defa
 |------|---------|
 | Start Postgres & Redis | `docker compose up -d` |
 | Backend dev | `cd backend && go run ./cmd/server` |
-| Backend test | `cd backend && go test ./...` |
+| Backend test | `cd backend && go test -count=1 ./tests/...` |
+| Backend vet | `cd backend && go vet ./...` |
 | Frontend dev | `cd web && pnpm dev` |
 | Frontend type-check | `cd web && pnpm type-check` |
 
-## Stack (planned)
+## Stack
 - Backend: Go 1.22+, Chi, pgx, sqlc, Goose migrations, shopspring/decimal
 - Frontend: Next.js 14, TypeScript, Tailwind, React Query, Zod
 - Data: PostgreSQL 15+ (RLS), Redis; deploy with Docker + Nginx on VPS
@@ -21,6 +22,7 @@ Book-Keeper: multi-tenant SaaS accounting platform (Sri Lanka, LKR, 15% VAT defa
 |------|------|
 | Architecture rules, Go conventions | `CLAUDE.md` |
 | Team workflow & branches | `CONTRIBUTING.md` |
+| Backend API & handoff | `backend/README.md`, `backend/DEV_HANDOFF.md` |
 | Scope and MVP | `docs/01.Product-Definition/Project-Scope.md`, `docs/05.Development-and-Testing/Development-Plan.md` |
 | Roles and permissions | `docs/02.Workflows-and-Design/User-Roles-and-Permissions.md` |
 | User journeys | `docs/02.Workflows-and-Design/Golden-Path.md` |
@@ -43,6 +45,10 @@ Book-Keeper: multi-tenant SaaS accounting platform (Sri Lanka, LKR, 15% VAT defa
 - Layering: HTTP handler → application → domain → repository.
 - Tests: always place backend test files in `backend/tests/` (and frontend tests in `web/tests/`), never alongside source files in `backend/internal/`.
 - Gitignore: always keep `.gitignore` updated whenever new tools, generated files, or local-only folders are introduced.
+- Git workflow: never push directly to `main` or `develop`; branch from `develop`, PR into `develop`, delete after merge.
+- Goose migrations: require `-- +goose Up`/`-- +goose Down`, and wrap PL/pgSQL `$$ ... $$` blocks in `-- +goose StatementBegin`/`-- +goose StatementEnd`.
+- Audit logs: `audit_logs.action` must be uppercase (`CREATE`, `READ`, `UPDATE`, `DELETE`, `SUBMIT`, `APPROVE`, `REJECT`, `POST`, `CANCEL`, `LOGIN`, `LOGOUT`).
+- Tenant isolation: never trust client `tenant_id`; read `middleware.FromContext(r.Context())` and wrap queries in `db.WithTenantTx(...)`.
 - Router: use Chi (`tech-stack.md`, `backend-structure.md`). The Echo snippets in `CLAUDE.md` are illustrative only.
 - Expired branch subscription means read-only access.
 - Out of MVP: inventory, tax calculation, bank feeds, mobile apps.
