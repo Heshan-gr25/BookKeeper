@@ -22,7 +22,7 @@ Book-Keeper: multi-tenant SaaS accounting platform (Sri Lanka, LKR, 15% VAT defa
 |------|------|
 | Architecture rules, Go conventions | `CLAUDE.md` |
 | Team workflow & branches | `CONTRIBUTING.md` |
-| Backend API & handoff | `backend/README.md`, `backend/DEV_HANDOFF.md` |
+| Backend API & handoff | `docs/dev-docs/README.md`, `backend/README.md`, `backend/DEV_HANDOFF.md` |
 | Scope and MVP | `docs/01.Product-Definition/Project-Scope.md`, `docs/05.Development-and-Testing/Development-Plan.md` |
 | Roles and permissions | `docs/02.Workflows-and-Design/User-Roles-and-Permissions.md` |
 | User journeys | `docs/02.Workflows-and-Design/Golden-Path.md` |
@@ -44,6 +44,7 @@ Book-Keeper: multi-tenant SaaS accounting platform (Sri Lanka, LKR, 15% VAT defa
 - Access token lifetime conflicts across docs: 15 min (`Non-Functional-Requirements.md`, `Golden-Path.md`, `system-architecture.md`) vs 24h (`README.md`, `CLAUDE.md`, `login.md`). Use 15 min; confirm with the team.
 - Layering: HTTP handler → application → domain → repository.
 - Tests: always place backend test files in `backend/tests/` (and frontend tests in `web/tests/`), never alongside source files in `backend/internal/`.
+- Docs: NEVER edit original specification docs under `docs/01.*`–`docs/06.*`; put all new or updated development documentation in `docs/dev-docs/`.
 - Gitignore: always keep `.gitignore` updated whenever new tools, generated files, or local-only folders are introduced.
 - Git workflow: never push directly to `main` or `develop`; branch from `develop`, PR into `develop`, delete after merge.
 - Goose migrations: require `-- +goose Up`/`-- +goose Down`, and wrap PL/pgSQL `$$ ... $$` blocks in `-- +goose StatementBegin`/`-- +goose StatementEnd`.
