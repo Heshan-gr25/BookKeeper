@@ -168,6 +168,7 @@ func (r *AuthRepository) ListTenantsInHierarchy(ctx context.Context, rootTenantI
 }
 
 // IsTenantDescendantOrSelf checks whether targetID is equal to or nested under ancestorID.
+// The platform root tenant (type = 'owner') is treated as the ancestor of all existing tenants.
 func (r *AuthRepository) IsTenantDescendantOrSelf(ctx context.Context, ancestorID, targetID uuid.UUID) (bool, error) {
 	if ancestorID == targetID {
 		return true, nil
@@ -179,7 +180,10 @@ func (r *AuthRepository) IsTenantDescendantOrSelf(ctx context.Context, ancestorI
 			UNION ALL
 			SELECT t.id FROM tenants t INNER JOIN tree p ON t.parent_id = p.id
 		)
-		SELECT EXISTS(SELECT 1 FROM tree WHERE id = $2)
+		SELECT (
+			EXISTS(SELECT 1 FROM tenants WHERE id = $1 AND type = 'owner')
+			AND EXISTS(SELECT 1 FROM tenants WHERE id = $2)
+		) OR EXISTS(SELECT 1 FROM tree WHERE id = $2)
 	`, ancestorID, targetID).Scan(&exists)
 	return exists, err
 }
