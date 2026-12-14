@@ -208,3 +208,183 @@ export function requestPasswordReset(
     body: JSON.stringify({ tenant_domain: tenantDomain, email }),
   });
 }
+
+export function changePassword(
+  accessToken: string,
+  currentPassword: string,
+  newPassword: string
+): Promise<{ status: string }> {
+  return apiFetch<{ status: string }>("/api/v1/auth/change-password", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+  });
+}
+
+export function adminUpdateUserStatus(
+  accessToken: string,
+  userId: string,
+  status: "active" | "inactive"
+): Promise<AuthUser> {
+  return apiFetch<AuthUser>(`/api/v1/users/${userId}/status`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ status }),
+  });
+}
+
+export interface AuditLogItem {
+  id: string;
+  tenant_id: string;
+  event_type: string;
+  actor_id?: string;
+  actor_email: string;
+  actor_role: string;
+  resource_type: string;
+  resource_id: string;
+  action: string;
+  status: string;
+  ip_address?: string;
+  created_at: string;
+}
+
+export function adminListAuditLogs(
+  accessToken: string,
+  params?: { event_type?: string; resource_type?: string; limit?: number; offset?: number }
+): Promise<{ audit_logs: AuditLogItem[] }> {
+  const qs = new URLSearchParams();
+  if (params?.event_type) qs.set("event_type", params.event_type);
+  if (params?.resource_type) qs.set("resource_type", params.resource_type);
+  if (params?.limit) qs.set("limit", String(params.limit));
+  if (params?.offset) qs.set("offset", String(params.offset));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return apiFetch<{ audit_logs: AuditLogItem[] }>(`/api/v1/audit-logs${suffix}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cache: "no-store",
+  });
+}
+
+export async function adminExportAuditLogsCsv(
+  accessToken: string,
+  params?: { event_type?: string; resource_type?: string }
+): Promise<Blob> {
+  const qs = new URLSearchParams({ format: "csv", limit: "500" });
+  if (params?.event_type) qs.set("event_type", params.event_type);
+  if (params?.resource_type) qs.set("resource_type", params.resource_type);
+  const res = await fetch(`${appConfig.apiUrl}/api/v1/audit-logs?${qs.toString()}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new Error(`Export failed (${res.status})`);
+  }
+  return res.blob();
+}
+
+export interface SubscriptionItem {
+  id: string;
+  tenant_id: string;
+  plan: "starter" | "professional" | "business" | "enterprise" | string;
+  status: "active" | "past_due" | "expired" | "cancelled" | "suspended" | string;
+  monthly_price_lkr: string;
+  current_period_start: string;
+  current_period_end: string;
+  read_only: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SubscriptionPaymentItem {
+  id: string;
+  subscription_id: string;
+  tenant_id: string;
+  amount_lkr: string;
+  payment_method: string;
+  reference_number: string;
+  receipt_url?: string;
+  period_months?: number;
+  paid_at?: string;
+  created_at?: string;
+}
+
+export function adminListExpiringSubscriptions(
+  accessToken: string,
+  days = 30
+): Promise<{ subscriptions: SubscriptionItem[] }> {
+  return apiFetch<{ subscriptions: SubscriptionItem[] }>(`/api/v1/subscriptions/expiring?days=${days}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cache: "no-store",
+  });
+}
+
+export function adminGetSubscription(
+  accessToken: string,
+  tenantId: string
+): Promise<SubscriptionItem> {
+  return apiFetch<SubscriptionItem>(`/api/v1/subscriptions/current?tenant_id=${encodeURIComponent(tenantId)}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cache: "no-store",
+  });
+}
+
+export function adminListSubscriptionPayments(
+  accessToken: string,
+  tenantId: string
+): Promise<{ payments: SubscriptionPaymentItem[] }> {
+  return apiFetch<{ payments: SubscriptionPaymentItem[] }>(
+    `/api/v1/subscriptions/payments?tenant_id=${encodeURIComponent(tenantId)}`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: "no-store",
+    }
+  );
+}
+
+export function adminUpsertSubscription(
+  accessToken: string,
+  payload: {
+    tenant_id: string;
+    plan: "starter" | "professional" | "business" | "enterprise";
+    status?: "active" | "past_due" | "expired" | "cancelled" | "suspended";
+    monthly_price_lkr?: string;
+    period_days?: number;
+  }
+): Promise<SubscriptionItem> {
+  return apiFetch<SubscriptionItem>("/api/v1/subscriptions", {
+    method: "PUT",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function adminRecordSubscriptionPayment(
+  accessToken: string,
+  payload: {
+    tenant_id: string;
+    amount_lkr: string;
+    payment_method: string;
+    reference_number: string;
+    period_months: number;
+  }
+): Promise<{ subscription: SubscriptionItem; payment: SubscriptionPaymentItem }> {
+  return apiFetch<{ subscription: SubscriptionItem; payment: SubscriptionPaymentItem }>(
+    "/api/v1/subscriptions/payments",
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function adminUpdateSubscriptionStatus(
+  accessToken: string,
+  tenantId: string,
+  status: "active" | "suspended" | "cancelled"
+): Promise<SubscriptionItem> {
+  return apiFetch<SubscriptionItem>("/api/v1/subscriptions/status", {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ tenant_id: tenantId, status }),
+  });
+}
