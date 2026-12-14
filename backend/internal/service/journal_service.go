@@ -79,7 +79,7 @@ func (s *JournalService) SubmitJournalEntry(
 	actorEmail, actorRole string,
 ) (*models.JournalEntry, error) {
 	return s.transition(ctx, actorID, tenantID, entryID, actorEmail, actorRole,
-		models.PermJournalWrite, models.JournalStateDraft, models.JournalStatePendingApproval, "ACC.JOURNAL_SUBMITTED")
+		models.PermJournalWrite, models.JournalStateDraft, models.JournalStatePendingApproval, "ACC.JOURNAL_SUBMITTED", "SUBMIT")
 }
 
 func (s *JournalService) ApproveJournalEntry(
@@ -88,7 +88,7 @@ func (s *JournalService) ApproveJournalEntry(
 	actorEmail, actorRole string,
 ) (*models.JournalEntry, error) {
 	return s.transition(ctx, actorID, tenantID, entryID, actorEmail, actorRole,
-		models.PermJournalApprove, models.JournalStatePendingApproval, models.JournalStateApproved, "ACC.JOURNAL_APPROVED")
+		models.PermJournalApprove, models.JournalStatePendingApproval, models.JournalStateApproved, "ACC.JOURNAL_APPROVED", "APPROVE")
 }
 
 func (s *JournalService) PostJournalEntry(
@@ -97,7 +97,7 @@ func (s *JournalService) PostJournalEntry(
 	actorEmail, actorRole string,
 ) (*models.JournalEntry, error) {
 	return s.transition(ctx, actorID, tenantID, entryID, actorEmail, actorRole,
-		models.PermJournalPost, models.JournalStateApproved, models.JournalStatePosted, "ACC.JOURNAL_POSTED")
+		models.PermJournalPost, models.JournalStateApproved, models.JournalStatePosted, "ACC.JOURNAL_POSTED", "POST")
 }
 
 func (s *JournalService) CancelJournalEntry(
@@ -128,7 +128,7 @@ func (s *JournalService) transition(
 	actorID, tenantID, entryID uuid.UUID,
 	actorEmail, actorRole, permission string,
 	from, to models.JournalState,
-	eventType string,
+	eventType, auditAction string,
 ) (*models.JournalEntry, error) {
 	if !models.HasPermission(actorRole, permission) {
 		return nil, ErrAccountingForbidden
@@ -153,7 +153,7 @@ func (s *JournalService) transition(
 	if to == models.JournalStatePosted {
 		entry.PostedBy = &actorID
 	}
-	s.logAccountingAudit(ctx, tenantID, actorID, actorEmail, actorRole, eventType, entry, string(to))
+	s.logAccountingAudit(ctx, tenantID, actorID, actorEmail, actorRole, eventType, entry, auditAction)
 	return entry, nil
 }
 
