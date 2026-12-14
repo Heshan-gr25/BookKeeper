@@ -66,16 +66,19 @@ func main() {
 	auditRepo := repository.NewAuditRepository(db)
 	subRepo := repository.NewSubscriptionRepository(db)
 	approvalRepo := repository.NewApprovalRepository(db)
+	journalRepo := repository.NewJournalRepository(db)
 
 	auditSvc := service.NewAuditService(auditRepo)
 	authSvc := service.NewAuthService(authRepo, jwtMgr, auditSvc, cfg.JWTRefreshTTLDays, cfg.AppEnv)
 	subSvc := service.NewSubscriptionService(subRepo, authRepo, auditSvc)
 	approvalSvc := service.NewApprovalService(approvalRepo, auditSvc)
+	journalSvc := service.NewJournalService(journalRepo, auditSvc)
 
 	authHandler := handler.NewAuthHandler(authSvc)
 	auditHandler := handler.NewAuditHandler(auditSvc)
 	subHandler := handler.NewSubscriptionHandler(subSvc)
 	approvalHandler := handler.NewApprovalHandler(approvalSvc)
+	journalHandler := handler.NewJournalHandler(journalSvc)
 
 	router := api.NewRouter(cfg, &api.Dependencies{
 		JWTManager:          jwtMgr,
@@ -84,6 +87,7 @@ func main() {
 		AuditHandler:        auditHandler,
 		SubscriptionHandler: subHandler,
 		ApprovalHandler:     approvalHandler,
+		JournalHandler:      journalHandler,
 	})
 
 	srv := &http.Server{
