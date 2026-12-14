@@ -28,8 +28,7 @@ export default function ProductOwnerAdminPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  // Login fields (domain defaults to "platform")
-  const [domain, setDomain] = useState("platform");
+  // Login fields (domain is fixed to "platform" for Product Owner backoffice)
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
 
@@ -84,7 +83,7 @@ export default function ProductOwnerAdminPage() {
     e.preventDefault();
     setError("");
     try {
-      const resp = await loginWithPassword(domain.trim().toLowerCase(), email.trim(), password);
+      const resp = await loginWithPassword("platform", email.trim(), password);
       if (resp.user.role !== "product_owner") {
         setError("Access denied: Product Owner role required.");
         return;
@@ -176,16 +175,6 @@ export default function ProductOwnerAdminPage() {
           </div>
 
           <form onSubmit={(e) => { void handleAdminLogin(e); }} className="space-y-4">
-            <label className="block">
-              <span className="text-xs font-medium text-white/70">Platform Domain</span>
-              <input
-                type="text"
-                value={domain}
-                onChange={(e) => setDomain(e.target.value)}
-                required
-                className="mt-1.5 w-full rounded-lg border border-white/10 bg-[#0D0E12] px-3.5 py-2.5 text-sm text-white outline-none focus:border-emerald-500"
-              />
-            </label>
             <label className="block">
               <span className="text-xs font-medium text-white/70">Product Owner Email</span>
               <input
