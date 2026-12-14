@@ -41,6 +41,7 @@ Book-Keeper: multi-tenant SaaS accounting platform (Sri Lanka, LKR, 15% VAT defa
 - Passwords: bcrypt cost 12, never exposed. JWT RS256, refresh token rotation (30 days).
 - Access token lifetime conflicts across docs: 15 min (`Non-Functional-Requirements.md`, `Golden-Path.md`, `system-architecture.md`) vs 24h (`README.md`, `CLAUDE.md`, `login.md`). Use 15 min; confirm with the team.
 - Layering: HTTP handler → application → domain → repository.
+- Tests: always place backend test files in `backend/tests/` (and frontend tests in `web/tests/`), never alongside source files in `backend/internal/`.
 - Router: use Chi (`tech-stack.md`, `backend-structure.md`). The Echo snippets in `CLAUDE.md` are illustrative only.
 - Expired branch subscription means read-only access.
 - Out of MVP: inventory, tax calculation, bank feeds, mobile apps.

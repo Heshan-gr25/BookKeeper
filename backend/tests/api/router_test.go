@@ -1,15 +1,16 @@
-package api
+package api_test
 
 import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/api"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/config"
 )
 
 func TestHealthEndpoint(t *testing.T) {
-	router := NewRouter(config.Load(), nil)
+	router := api.NewRouter(config.Load(), nil)
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
 	rec := httptest.NewRecorder()
 

@@ -1,4 +1,4 @@
-package middleware
+package middleware_test
 
 import (
 	"net/http"
@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/middleware"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/utils"
 )
@@ -18,8 +19,8 @@ func TestAuthenticateAndRBACMiddleware(t *testing.T) {
 		t.Fatalf("jwt manager failed: %v", err)
 	}
 
-	postHandler := Authenticate(jwtMgr)(
-		RequirePermission(models.PermJournalPost)(
+	postHandler := middleware.Authenticate(jwtMgr)(
+		middleware.RequirePermission(models.PermJournalPost)(
 			http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusOK)
 			}),

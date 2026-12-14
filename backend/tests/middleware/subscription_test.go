@@ -1,4 +1,4 @@
-package middleware
+package middleware_test
 
 import (
 	"context"
@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/middleware"
 )
 
 type stubSubscriptionChecker struct {
@@ -22,7 +24,7 @@ func TestRequireActiveSubscriptionMiddleware(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	expiredMW := RequireActiveSubscription(stubSubscriptionChecker{allowed: false})(okHandler)
+	expiredMW := middleware.RequireActiveSubscription(stubSubscriptionChecker{allowed: false})(okHandler)
 
 	// 1. GET (read-only) must still succeed when expired.
 	reqGet := httptest.NewRequest(http.MethodGet, "/api/v1/approvals", nil)
@@ -33,9 +35,9 @@ func TestRequireActiveSubscriptionMiddleware(t *testing.T) {
 	}
 
 	// 2. POST (mutating) must return 402 Payment Required when expired.
-	ac := &AuthContext{UserID: uuid.New(), TenantID: uuid.New(), Role: "branch_admin"}
+	ac := &middleware.AuthContext{UserID: uuid.New(), TenantID: uuid.New(), Role: "branch_admin"}
 	reqPost := httptest.NewRequest(http.MethodPost, "/api/v1/approvals", nil)
-	reqPost = reqPost.WithContext(WithAuthContext(reqPost.Context(), ac))
+	reqPost = reqPost.WithContext(middleware.WithAuthContext(reqPost.Context(), ac))
 	recPost := httptest.NewRecorder()
 	expiredMW.ServeHTTP(recPost, reqPost)
 	if recPost.Code != http.StatusPaymentRequired {
@@ -43,7 +45,7 @@ func TestRequireActiveSubscriptionMiddleware(t *testing.T) {
 	}
 
 	// 3. POST must succeed when subscription is active.
-	activeMW := RequireActiveSubscription(stubSubscriptionChecker{allowed: true})(okHandler)
+	activeMW := middleware.RequireActiveSubscription(stubSubscriptionChecker{allowed: true})(okHandler)
 	recActive := httptest.NewRecorder()
 	activeMW.ServeHTTP(recActive, reqPost)
 	if recActive.Code != http.StatusOK {
