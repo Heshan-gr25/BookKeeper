@@ -397,6 +397,29 @@ func (h *AuthHandler) AdminListFirms(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"firms": firms})
 }
 
+// AdminCreateFirm handles POST /api/v1/admin/firms so only the Product Owner can onboard a new Firm + initial firm_admin.
+func (h *AuthHandler) AdminCreateFirm(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	var in service.RegisterInput
+	if err := DecodeJSON(w, r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
+		return
+	}
+	tenant, user, err := h.authService.AdminCreateFirm(r.Context(), ac.UserID, ac.Email, ac.Role, in)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"tenant": tenant,
+		"user":   user,
+	})
+}
+
 // AdminListUsers handles GET /api/v1/admin/users for Product Owner user status monitoring.
 func (h *AuthHandler) AdminListUsers(w http.ResponseWriter, r *http.Request) {
 	users, err := h.authService.ListAllPlatformUsers(r.Context())

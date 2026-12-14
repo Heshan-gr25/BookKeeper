@@ -48,7 +48,6 @@ import {
   loginWithPassword,
   logoutSession,
   refreshAuthTokens,
-  registerFirmAccount,
   requestPasswordReset,
   saveStoredTokens,
 } from "@/lib/api/client";
@@ -1266,8 +1265,7 @@ function LoginScreen({
 }: {
   onAuthenticated: (resp: AuthTokensResponse) => void;
 }) {
-  const [mode, setMode] = useState<"login" | "register" | "reset">("login");
-  const [companyName, setCompanyName] = useState("");
+  const [mode, setMode] = useState<"login" | "reset">("login");
   const [tenantDomain, setTenantDomain] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -1297,44 +1295,6 @@ function LoginScreen({
       onAuthenticated(resp);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Sign in failed. Verify the Go API is running.");
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function submitRegister(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setAuthError("");
-    if (!companyName.trim() || !tenantDomain.trim()) {
-      setAuthError("Company name and firm domain are required.");
-      return;
-    }
-    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      setAuthError("Enter a valid email address.");
-      return;
-    }
-    if (
-      password.length < 8 ||
-      !/[A-Z]/.test(password) ||
-      !/[a-z]/.test(password) ||
-      !/\d/.test(password) ||
-      !/[^A-Za-z0-9]/.test(password)
-    ) {
-      setAuthError("Password must be 8+ characters and include uppercase, lowercase, number, and special character.");
-      return;
-    }
-    setSubmitting(true);
-    try {
-      const resp = await registerFirmAccount(
-        companyName.trim(),
-        tenantDomain.trim().toLowerCase(),
-        email.trim(),
-        password
-      );
-      saveStoredTokens(resp.access_token, resp.refresh_token);
-      onAuthenticated(resp);
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : "Registration failed.");
     } finally {
       setSubmitting(false);
     }
@@ -1407,18 +1367,12 @@ function LoginScreen({
           <div className="auth-heading">
             <span className="auth-kicker">WELCOME TO BOOK-KEEPER</span>
             <h2 id="login-title">
-              {mode === "register"
-                ? "Create your firm workspace"
-                : mode === "reset"
-                  ? "Reset your password"
-                  : "Sign in to your workspace"}
+              {mode === "reset" ? "Reset your password" : "Sign in to your workspace"}
             </h2>
             <p>
-              {mode === "register"
-                ? "Register a new firm and initial Firm Administrator account."
-                : mode === "reset"
-                  ? "Enter your firm domain and registered email to request a reset token."
-                  : "Sign in with your firm account. Your role and permissions are loaded automatically."}
+              {mode === "reset"
+                ? "Enter your firm domain and registered email to request a reset token."
+                : "Sign in with your firm account. Your role and permissions are loaded automatically."}
             </p>
           </div>
 
@@ -1445,46 +1399,6 @@ function LoginScreen({
               </button>
               <button type="button" className="button button-secondary auth-signin" onClick={() => { setMode("login"); setAuthError(""); setResetMessage(""); }}>
                 Back to sign in
-              </button>
-            </form>
-          )}
-
-          {mode === "register" && (
-            <form className="auth-form" onSubmit={(e) => { void submitRegister(e); }}>
-              <label className="auth-field">
-                <span>Company name</span>
-                <span className="auth-input-wrap">
-                  <Building2 size={17} aria-hidden="true" />
-                  <input type="text" value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Acme Lanka Pvt Ltd" required />
-                </span>
-              </label>
-              <label className="auth-field">
-                <span>Firm domain (slug)</span>
-                <span className="auth-input-wrap">
-                  <Building2 size={17} aria-hidden="true" />
-                  <input type="text" value={tenantDomain} onChange={(e) => setTenantDomain(e.target.value)} placeholder="acme" required />
-                </span>
-              </label>
-              <label className="auth-field">
-                <span>Admin email</span>
-                <span className="auth-input-wrap">
-                  <Mail size={17} aria-hidden="true" />
-                  <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="admin@acme.lk" autoComplete="email" required />
-                </span>
-              </label>
-              <label className="auth-field">
-                <span>Password</span>
-                <span className="auth-input-wrap">
-                  <LockKeyhole size={17} aria-hidden="true" />
-                  <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Min 8 chars, upper, lower, number, symbol" autoComplete="new-password" required />
-                </span>
-              </label>
-              {authError && <p className="form-error" role="alert">{authError}</p>}
-              <button type="submit" className="button button-primary auth-signin" disabled={submitting}>
-                {submitting ? "Creating firm..." : "Create firm & sign in"} <ArrowRight size={16} />
-              </button>
-              <button type="button" className="button button-secondary auth-signin" onClick={() => { setMode("login"); setAuthError(""); }}>
-                Already have a firm? Sign in
               </button>
             </form>
           )}
@@ -1520,10 +1434,7 @@ function LoginScreen({
               <button type="submit" className="button button-primary auth-signin" disabled={submitting}>
                 {submitting ? "Signing in..." : "Sign in"} <ArrowRight size={16} />
               </button>
-              <div className="auth-divider"><span>NEW TO BOOK-KEEPER?</span></div>
-              <button type="button" className="button button-secondary auth-signin" onClick={() => { setMode("register"); setAuthError(""); }}>
-                Register a new firm <ArrowRight size={16} />
-              </button>
+              <p className="auth-api-note">Need a firm workspace? Contact your Book-Keeper administrator.</p>
             </form>
           )}
         </section>

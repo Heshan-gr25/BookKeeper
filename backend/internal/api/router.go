@@ -74,9 +74,8 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 		r.Get("/health", healthHandler)
 
 		if deps != nil && deps.AuthHandler != nil && deps.JWTManager != nil {
-			// Auth endpoints
+			// Auth endpoints (public self-registration is disabled; Firms are onboarded by Product Owner at POST /api/v1/admin/firms)
 			r.Route("/auth", func(r chi.Router) {
-				r.Post("/register", deps.AuthHandler.Register)
 				r.Post("/login", deps.AuthHandler.Login)
 				r.Post("/refresh", deps.AuthHandler.Refresh)
 				r.Post("/logout", deps.AuthHandler.Logout)
@@ -113,9 +112,11 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 				r.With(middleware.RequirePermission(models.PermUsersManage)).
 					Patch("/users/{id}/role", deps.AuthHandler.UpdateUserRole)
 
-				// Product Owner Backoffice (platform-wide monitoring)
+				// Product Owner Backoffice (platform-wide firm onboarding & user monitoring)
 				r.With(middleware.RequirePermission(models.PermFirmsManage)).
 					Get("/admin/firms", deps.AuthHandler.AdminListFirms)
+				r.With(middleware.RequirePermission(models.PermFirmsManage)).
+					Post("/admin/firms", deps.AuthHandler.AdminCreateFirm)
 				r.With(middleware.RequirePermission(models.PermFirmsManage)).
 					Get("/admin/users", deps.AuthHandler.AdminListUsers)
 

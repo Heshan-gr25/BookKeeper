@@ -526,3 +526,51 @@ func (s *AuthService) issueTokens(ctx context.Context, tenant *models.Tenant, us
 		Tenant:       tenant,
 	}, nil
 }
+
+// BootstrapProductOwner ensures the initial Product Owner account exists when configured.
+func (s *AuthService) BootstrapProductOwner(ctx context.Context, domain, email, password string) error {
+	domain = strings.ToLower(strings.TrimSpace(domain))
+	email = strings.ToLower(strings.TrimSpace(email))
+	if domain == "" || email == "" || password == "" {
+		return nil
+	}
+	if err := utils.ValidatePasswordStrength(password); err != nil {
+		return err
+	}
+	hash, err := utils.HashPassword(password)
+	if err != nil {
+		return err
+	}
+	return s.repo.EnsureProductOwner(ctx, domain, email, hash)
+}
+
+// AdminCreateFirm creates a new Firm tenant and its initial firm_admin user (Product Owner only).
+func (s *AuthService) AdminCreateFirm(ctx context.Context, actorID uuid.UUID, actorEmail, actorRole string, in RegisterInput) (*models.Tenant, *models.User, error) {
+	in.CompanyName = strings.TrimSpace(in.CompanyName)
+	in.Domain = strings.ToLower(strings.TrimSpace(in.Domain))
+	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
+
+	if in.CompanyName == "" || in.Domain == "" || !strings.Contains(in.Email, "@") {
+		return nil, nil, ErrInvalidInput
+	}
+	if err := utils.ValidatePasswordStrength(in.Password); err != nil {
+		return nil, nil, err
+	}
+
+	hash, err := utils.HashPassword(in.Password)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	tenant, user, err := s.repo.RegisterFirmAndAdmin(ctx, in.CompanyName, in.Domain, in.Email, hash)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	s.logAudit(ctx, tenant.ID, &actorID, actorEmail, actorRole, "DATA.FIRM_CREATE", "tenants", tenant.ID.String(), "CREATE", "success", map[string]any{
+		"firm_name":   tenant.Name,
+		"domain":      in.Domain,
+		"admin_email": user.Email,
+	})
+	return tenant, user, nil
+}

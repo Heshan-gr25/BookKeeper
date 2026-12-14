@@ -114,15 +114,43 @@ export function loginWithPassword(
   });
 }
 
-export function registerFirmAccount(
+export function adminListFirms(accessToken: string): Promise<{ firms: AuthTenant[] }> {
+  return apiFetch<{ firms: AuthTenant[] }>("/api/v1/admin/firms", {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cache: "no-store",
+  });
+}
+
+export function adminCreateFirm(
+  accessToken: string,
   companyName: string,
   domain: string,
   email: string,
   password: string
-): Promise<AuthTokensResponse> {
-  return apiFetch<AuthTokensResponse>("/api/v1/auth/register", {
+): Promise<{ tenant: AuthTenant; user: AuthUser }> {
+  return apiFetch<{ tenant: AuthTenant; user: AuthUser }>("/api/v1/admin/firms", {
     method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
     body: JSON.stringify({ company_name: companyName, domain, email, password }),
+  });
+}
+
+export function adminListUsers(accessToken: string): Promise<{ users: AuthUser[] }> {
+  return apiFetch<{ users: AuthUser[] }>("/api/v1/admin/users", {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cache: "no-store",
+  });
+}
+
+export function adminUpdateTenantStatus(
+  accessToken: string,
+  tenantId: string,
+  status: "active" | "inactive" | "suspended"
+): Promise<AuthTenant> {
+  return apiFetch<AuthTenant>(`/api/v1/tenants/${tenantId}/status`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ status }),
   });
 }
 

@@ -634,3 +634,36 @@ func (r *AuthRepository) ListAllPlatformUsers(ctx context.Context) ([]*models.Us
 	}
 	return users, rows.Err()
 }
+
+// EnsureProductOwner idempotently creates the platform 'owner' tenant and initial product_owner account.
+func (r *AuthRepository) EnsureProductOwner(ctx context.Context, domain, email, passwordHash string) error {
+	tx, err := r.db.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var ownerTenantID uuid.UUID
+	err = tx.QueryRow(ctx, `SELECT id FROM tenants WHERE type = 'owner' LIMIT 1`).Scan(&ownerTenantID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = tx.QueryRow(ctx, `
+			INSERT INTO tenants (type, name, domain, status)
+			VALUES ('owner', 'Book-Keeper Platform', $1, 'active')
+			RETURNING id
+		`, domain).Scan(&ownerTenantID)
+	}
+	if err != nil {
+		return fmt.Errorf("ensure owner tenant: %w", err)
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO users (tenant_id, email, password_hash, role, status)
+		VALUES ($1, $2, $3, $4, 'active')
+		ON CONFLICT (tenant_id, email) DO NOTHING
+	`, ownerTenantID, email, passwordHash, models.RoleProductOwner)
+	if err != nil {
+		return fmt.Errorf("ensure product owner user: %w", err)
+	}
+
+	return tx.Commit(ctx)
+}
