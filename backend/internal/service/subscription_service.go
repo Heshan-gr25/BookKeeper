@@ -186,3 +186,17 @@ func (s *SubscriptionService) logAudit(ctx context.Context, tenantID, actorID uu
 		Metadata:     meta,
 	})
 }
+
+// ListPayments returns manual subscription payment history for actorTenantID or a verified child branch.
+func (s *SubscriptionService) ListPayments(ctx context.Context, actorTenantID uuid.UUID, targetTenantID *uuid.UUID) ([]*models.SubscriptionPayment, error) {
+	effectiveTenant, err := s.resolveTenant(ctx, actorTenantID, targetTenantID)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.ListPayments(ctx, effectiveTenant)
+}
+
+// ListExpiringSoon returns subscriptions expiring within `withinDays` (or already non-active) for admin alerts.
+func (s *SubscriptionService) ListExpiringSoon(ctx context.Context, withinDays int) ([]*models.Subscription, error) {
+	return s.repo.ListExpiringSoon(ctx, withinDays)
+}

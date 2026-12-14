@@ -98,6 +98,10 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 				r.Get("/tenants", deps.AuthHandler.ListTenants)
 				r.With(middleware.RequirePermission(models.PermBusinessesManage)).
 					Post("/tenants", deps.AuthHandler.CreateTenant)
+				r.With(middleware.RequirePermission(models.PermBusinessesManage)).
+					Patch("/tenants/{id}", deps.AuthHandler.UpdateTenant)
+				r.With(middleware.RequirePermission(models.PermBusinessesManage)).
+					Patch("/tenants/{id}/status", deps.AuthHandler.UpdateTenantStatus)
 
 				r.With(middleware.RequirePermission(models.PermUsersManage)).
 					Get("/users", deps.AuthHandler.ListUsers)
@@ -105,8 +109,16 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 					Post("/users", deps.AuthHandler.CreateUser)
 				r.With(middleware.RequirePermission(models.PermUsersManage)).
 					Patch("/users/{id}/status", deps.AuthHandler.UpdateUserStatus)
+				r.With(middleware.RequirePermission(models.PermUsersManage)).
+					Patch("/users/{id}/role", deps.AuthHandler.UpdateUserRole)
 
-				// Audit Logs (read-only compliance trail)
+				// Product Owner Backoffice (platform-wide monitoring)
+				r.With(middleware.RequirePermission(models.PermFirmsManage)).
+					Get("/admin/firms", deps.AuthHandler.AdminListFirms)
+				r.With(middleware.RequirePermission(models.PermFirmsManage)).
+					Get("/admin/users", deps.AuthHandler.AdminListUsers)
+
+				// Audit Logs (read-only compliance trail; supports ?format=csv)
 				if deps.AuditHandler != nil {
 					r.With(middleware.RequirePermission(models.PermAuditView)).
 						Get("/audit-logs", deps.AuditHandler.List)
@@ -115,6 +127,9 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 				// Branch Subscriptions (always accessible even when expired so admins can renew)
 				if deps.SubscriptionHandler != nil {
 					r.Get("/subscriptions/current", deps.SubscriptionHandler.GetCurrent)
+					r.Get("/subscriptions/payments", deps.SubscriptionHandler.ListPayments)
+					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
+						Get("/subscriptions/expiring", deps.SubscriptionHandler.ListExpiring)
 					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
 						Put("/subscriptions", deps.SubscriptionHandler.UpsertPlan)
 					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
@@ -130,6 +145,7 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 							r.Use(middleware.RequireActiveSubscription(deps.SubscriptionChecker))
 						}
 						r.Get("/approvals", deps.ApprovalHandler.List)
+						r.Get("/approvals/{id}", deps.ApprovalHandler.GetByID)
 						r.With(middleware.RequirePermission(models.PermJournalWrite)).
 							Post("/approvals", deps.ApprovalHandler.Submit)
 						r.With(middleware.RequirePermission(models.PermJournalApprove)).
@@ -140,6 +156,8 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 							Post("/approvals/{id}/post", deps.ApprovalHandler.Post)
 						r.With(middleware.RequirePermission(models.PermJournalWrite)).
 							Post("/approvals/{id}/cancel", deps.ApprovalHandler.Cancel)
+						r.With(middleware.RequirePermission(models.PermJournalWrite)).
+							Post("/approvals/{id}/resubmit", deps.ApprovalHandler.Resubmit)
 					})
 				}
 			})

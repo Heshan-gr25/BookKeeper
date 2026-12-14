@@ -14,6 +14,7 @@ import (
 
 var (
 	ErrInvalidTransition = errors.New("invalid approval state transition")
+	ErrSelfApproval      = errors.New("submitter cannot approve their own request")
 )
 
 // ApprovalService enforces the accounting approval state machine and writes an audit event on every transition.
@@ -66,11 +67,20 @@ func (s *ApprovalService) List(ctx context.Context, tenantID uuid.UUID, state st
 	return s.repo.List(ctx, tenantID, strings.ToLower(strings.TrimSpace(state)))
 }
 
-// Approve transitions a pending_approval request to approved and logs BUS.APPROVE.
+// GetByID returns a single approval request by ID within tenantID.
+func (s *ApprovalService) GetByID(ctx context.Context, tenantID, approvalID uuid.UUID) (*models.ApprovalRequest, error) {
+	return s.repo.FindByID(ctx, tenantID, approvalID)
+}
+
+// Approve transitions a pending_approval request to approved, enforcing separation of duties and logging BUS.APPROVE.
 func (s *ApprovalService) Approve(ctx context.Context, actorID, tenantID uuid.UUID, actorEmail, actorRole string, approvalID uuid.UUID) (*models.ApprovalRequest, error) {
 	current, err := s.repo.FindByID(ctx, tenantID, approvalID)
 	if err != nil {
 		return nil, err
+	}
+	// Separation of duties: staff cannot approve their own submission (firm_admin & product_owner may override).
+	if current.SubmittedBy == actorID && actorRole != models.RoleFirmAdmin && actorRole != models.RoleProductOwner {
+		return nil, ErrSelfApproval
 	}
 	if !models.CanTransitionApproval(current.State, models.ApprovalStateApproved) {
 		return nil, ErrInvalidTransition
@@ -153,6 +163,26 @@ func (s *ApprovalService) Cancel(ctx context.Context, actorID, tenantID uuid.UUI
 
 	s.logAudit(ctx, tenantID, actorID, actorEmail, actorRole, "BUS.CANCEL", updated.EntityType, updated.EntityID.String(), "CANCEL", map[string]any{
 		"approval_id": updated.ID.String(),
+	})
+	return updated, nil
+}
+
+// Resubmit transitions a rejected approval request back to pending_approval after corrections.
+func (s *ApprovalService) Resubmit(ctx context.Context, actorID, tenantID uuid.UUID, actorEmail, actorRole string, approvalID uuid.UUID) (*models.ApprovalRequest, error) {
+	current, err := s.repo.FindByID(ctx, tenantID, approvalID)
+	if err != nil {
+		return nil, err
+	}
+	if !models.CanTransitionApproval(current.State, models.ApprovalStatePendingApproval) {
+		return nil, ErrInvalidTransition
+	}
+	updated, err := s.repo.Transition(ctx, tenantID, approvalID, models.ApprovalStatePendingApproval, nil, nil, "")
+	if err != nil {
+		return nil, err
+	}
+	s.logAudit(ctx, tenantID, actorID, actorEmail, actorRole, "BUS.SUBMIT", updated.EntityType, updated.EntityID.String(), "SUBMIT", map[string]any{
+		"approval_id": updated.ID.String(),
+		"resubmitted": true,
 	})
 	return updated, nil
 }

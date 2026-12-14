@@ -169,3 +169,69 @@ func (r *SubscriptionRepository) UpdateStatus(ctx context.Context, tenantID uuid
 	sub.ReadOnly = !sub.IsWriteAllowed(time.Now().UTC())
 	return sub, nil
 }
+
+// ListPayments returns manual subscription payment history for tenantID ordered newest-first.
+func (r *SubscriptionRepository) ListPayments(ctx context.Context, tenantID uuid.UUID) ([]*models.SubscriptionPayment, error) {
+	var payments []*models.SubscriptionPayment
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT id, subscription_id, tenant_id, amount_lkr, payment_method,
+			       reference_number, receipt_url, period_months, recorded_by, paid_at, created_at
+			FROM subscription_payments
+			ORDER BY paid_at DESC
+			LIMIT 100
+		`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			p := &models.SubscriptionPayment{}
+			if err := rows.Scan(
+				&p.ID, &p.SubscriptionID, &p.TenantID, &p.AmountLKR, &p.PaymentMethod,
+				&p.ReferenceNumber, &p.ReceiptURL, &p.PeriodMonths, &p.RecordedBy, &p.PaidAt, &p.CreatedAt,
+			); err != nil {
+				return err
+			}
+			payments = append(payments, p)
+		}
+		return rows.Err()
+	})
+	return payments, err
+}
+
+// ListExpiringSoon returns subscriptions expiring within `withinDays` (or already expired) for admin alerts.
+func (r *SubscriptionRepository) ListExpiringSoon(ctx context.Context, withinDays int) ([]*models.Subscription, error) {
+	if withinDays <= 0 || withinDays > 90 {
+		withinDays = 7
+	}
+	rows, err := r.db.Pool.Query(ctx, `
+		SELECT id, tenant_id, plan, status, monthly_price_lkr,
+		       current_period_start, current_period_end, created_at, updated_at
+		FROM subscriptions
+		WHERE current_period_end <= NOW() + ($1 * INTERVAL '1 day')
+		   OR status <> 'active'
+		ORDER BY current_period_end ASC
+		LIMIT 100
+	`, withinDays)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	now := time.Now().UTC()
+	var subs []*models.Subscription
+	for rows.Next() {
+		s := &models.Subscription{}
+		if err := rows.Scan(
+			&s.ID, &s.TenantID, &s.Plan, &s.Status, &s.MonthlyPriceLKR,
+			&s.CurrentPeriodStart, &s.CurrentPeriodEnd, &s.CreatedAt, &s.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		s.ReadOnly = !s.IsWriteAllowed(now)
+		subs = append(subs, s)
+	}
+	return subs, rows.Err()
+}

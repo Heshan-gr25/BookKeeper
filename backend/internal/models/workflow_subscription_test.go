@@ -15,6 +15,8 @@ func TestApprovalStateMachine(t *testing.T) {
 		{ApprovalStateDraft, ApprovalStatePosted, false},
 		{ApprovalStatePendingApproval, ApprovalStateApproved, true},
 		{ApprovalStatePendingApproval, ApprovalStateRejected, true},
+		{ApprovalStateRejected, ApprovalStatePendingApproval, true},
+		{ApprovalStateRejected, ApprovalStateApproved, false},
 		{ApprovalStatePendingApproval, ApprovalStatePosted, false},
 		{ApprovalStateApproved, ApprovalStatePosted, true},
 		{ApprovalStateApproved, ApprovalStateCancelled, true},
