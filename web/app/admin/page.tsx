@@ -599,25 +599,25 @@ export default function ProductOwnerAdminPage() {
       </aside>
 
       {/* Main Content */}
-      <div className="workspace-main">
+      <main className="main-panel">
         <header className="topbar">
-          <div className="topbar-left" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div className="topbar-left">
             <button
               type="button"
-              className="icon-button mobile-menu-button"
+              className="icon-button mobile-menu"
               aria-label="Open navigation"
               onClick={() => setMobileNavOpen(true)}
             >
-              <Menu size={18} />
+              <Menu size={20} />
             </button>
             <div className="breadcrumb">
               <span>Backoffice</span>
-              <span>/</span>
+              <span className="breadcrumb-divider">/</span>
               <strong>{meta.breadcrumb}</strong>
             </div>
           </div>
 
-          <div className="topbar-actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div className="topbar-actions">
             <button
               type="button"
               onClick={() => { void loadBackofficeData(accessToken); }}
@@ -641,7 +641,7 @@ export default function ProductOwnerAdminPage() {
             </button>
             <button
               type="button"
-              className="signout-pill"
+              className="role-switch-trigger"
               onClick={() => { void handleSignOut(); }}
             >
               <span className="profile-avatar small">{initialsFromEmail(user.email)}</span>
@@ -1221,7 +1221,7 @@ export default function ProductOwnerAdminPage() {
             />
           )}
         </div>
-      </div>
+      </main>
     </div>
   );
 }
