@@ -1,3 +1,4 @@
+import { ApiStatusBadge } from "@/components/api-status-badge";
 import { appConfig } from "@/lib/config";
 
 export default function HomePage() {
@@ -28,10 +29,7 @@ export default function HomePage() {
     <main className="mx-auto flex min-h-screen max-w-5xl flex-col justify-center px-6 py-16">
       <div className="mb-10 flex items-center justify-between gap-4">
         <div>
-          <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-[#16181F] px-3 py-1 text-xs font-medium text-emerald-400">
-            <span className="h-2 w-2 rounded-full bg-emerald-400" />
-            Development Environment Ready
-          </span>
+          <ApiStatusBadge />
           <h1 className="mt-4 text-3xl font-semibold tracking-tight text-white">
             Book-Keeper Workspace
           </h1>

@@ -33,6 +33,7 @@ type Dependencies struct {
 	AuditHandler        *handler.AuditHandler
 	SubscriptionHandler *handler.SubscriptionHandler
 	ApprovalHandler     *handler.ApprovalHandler
+	JournalHandler      *handler.JournalHandler
 }
 
 // NewRouter builds the Chi HTTP router with logging, recovery, CORS, health, and /api/v1 routes.
@@ -158,6 +159,26 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 							Post("/approvals/{id}/cancel", deps.ApprovalHandler.Cancel)
 						r.With(middleware.RequirePermission(models.PermJournalWrite)).
 							Post("/approvals/{id}/resubmit", deps.ApprovalHandler.Resubmit)
+					})
+				}
+
+				// Core Accounting Journals (wired to Heshan's JournalService; enforces RBAC + active subscription)
+				if deps.JournalHandler != nil {
+					r.Group(func(r chi.Router) {
+						if deps.SubscriptionChecker != nil {
+							r.Use(middleware.RequireActiveSubscription(deps.SubscriptionChecker))
+						}
+						r.Get("/journals/{id}", deps.JournalHandler.GetByID)
+						r.With(middleware.RequirePermission(models.PermJournalWrite)).
+							Post("/journals", deps.JournalHandler.Create)
+						r.With(middleware.RequirePermission(models.PermJournalWrite)).
+							Post("/journals/{id}/submit", deps.JournalHandler.Submit)
+						r.With(middleware.RequirePermission(models.PermJournalApprove)).
+							Post("/journals/{id}/approve", deps.JournalHandler.Approve)
+						r.With(middleware.RequirePermission(models.PermJournalPost)).
+							Post("/journals/{id}/post", deps.JournalHandler.Post)
+						r.With(middleware.RequirePermission(models.PermJournalWrite)).
+							Post("/journals/{id}/cancel", deps.JournalHandler.Cancel)
 					})
 				}
 			})

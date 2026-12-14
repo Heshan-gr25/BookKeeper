@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/middleware"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/repository"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/service"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/utils"
@@ -414,7 +415,11 @@ func HandleServiceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, service.ErrInvalidInput),
 		errors.Is(err, utils.ErrWeakPassword),
-		errors.Is(err, utils.ErrPasswordTooLong):
+		errors.Is(err, utils.ErrPasswordTooLong),
+		errors.Is(err, models.ErrInvalidJournalEntry),
+		errors.Is(err, models.ErrInvalidCustomer),
+		errors.Is(err, models.ErrInvalidInvoice),
+		errors.Is(err, models.ErrInvalidTransaction):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 	case errors.Is(err, service.ErrInvalidCredentials):
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
@@ -422,13 +427,15 @@ func HandleServiceError(w http.ResponseWriter, err error) {
 		errors.Is(err, service.ErrUserInactive),
 		errors.Is(err, service.ErrForbiddenRole),
 		errors.Is(err, service.ErrForbiddenTenant),
-		errors.Is(err, service.ErrSelfApproval):
+		errors.Is(err, service.ErrSelfApproval),
+		errors.Is(err, service.ErrAccountingForbidden):
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 	case errors.Is(err, repository.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 	case errors.Is(err, repository.ErrConflict):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "resource already exists"})
-	case errors.Is(err, service.ErrInvalidTransition):
+	case errors.Is(err, service.ErrInvalidTransition),
+		errors.Is(err, service.ErrInvalidJournalState):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case errors.Is(err, service.ErrAccountLocked):
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
