@@ -6,13 +6,25 @@ Thumbs.db
 .idea/
 *.swp
 
-# Environment files
+# Environment files & secrets
 .env
 .env.local
 .env.*.local
 backend/.env
 web/.env
 web/.env.local
+*.pem
+*.key
+.claude/
+.agent/
+.agents/
+*.log
+
+# Local meeting notes & personal dev folders
+team-walkthrough.md
+*-walkthrough.md
+speaker-notes*.md
+SahanDev/
 
 # Go / Backend
 backend/bin/
@@ -29,6 +41,7 @@ web/.next/
 web/out/
 web/build/
 web/coverage/
+web/next-env.d.ts
 *.tsbuildinfo
 .turbo/
 npm-debug.log*

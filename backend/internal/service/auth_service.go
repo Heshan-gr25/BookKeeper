@@ -1,0 +1,528 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"log"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/repository"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/utils"
+)
+
+const (
+	maxFailedLoginAttempts = 5
+	loginLockoutDuration   = 15 * time.Minute
+	passwordResetTTL       = 30 * time.Minute
+)
+
+var (
+	ErrInvalidInput       = errors.New("invalid input")
+	ErrInvalidCredentials = errors.New("invalid credentials")
+	ErrTenantInactive     = errors.New("tenant is inactive")
+	ErrUserInactive       = errors.New("user is inactive")
+	ErrAccountLocked      = errors.New("too many failed login attempts; please try again in 15 minutes")
+	ErrForbiddenRole      = errors.New("cannot assign a role equal to or higher than your own")
+	ErrForbiddenTenant    = errors.New("target tenant is outside your hierarchy")
+)
+
+type RegisterInput struct {
+	CompanyName string `json:"company_name"`
+	Domain      string `json:"domain"`
+	Email       string `json:"email"`
+	Password    string `json:"password"`
+}
+
+type LoginInput struct {
+	TenantDomain string `json:"tenant_domain"`
+	Email        string `json:"email"`
+	Password     string `json:"password"`
+}
+
+type CreateUserInput struct {
+	Email          string     `json:"email"`
+	Password       string     `json:"password"`
+	Role           string     `json:"role"`
+	TargetTenantID *uuid.UUID `json:"tenant_id,omitempty"`
+}
+
+type AuthTokensResponse struct {
+	AccessToken  string         `json:"access_token"`
+	RefreshToken string         `json:"refresh_token"`
+	TokenType    string         `json:"token_type"`
+	ExpiresIn    int64          `json:"expires_in"`
+	User         *models.User   `json:"user"`
+	Tenant       *models.Tenant `json:"tenant"`
+}
+
+// AuthService coordinates authentication, token rotation, lockout, audit logging, and tenant/user management rules.
+type AuthService struct {
+	repo       *repository.AuthRepository
+	jwtMgr     *utils.JWTManager
+	audit      *AuditService
+	refreshTTL time.Duration
+	appEnv     string
+}
+
+func NewAuthService(repo *repository.AuthRepository, jwtMgr *utils.JWTManager, audit *AuditService, refreshDays int, appEnv string) *AuthService {
+	return &AuthService{
+		repo:       repo,
+		jwtMgr:     jwtMgr,
+		audit:      audit,
+		refreshTTL: time.Duration(refreshDays) * 24 * time.Hour,
+		appEnv:     appEnv,
+	}
+}
+
+// Register creates a new Firm tenant and initial firm_admin user, then issues a token pair.
+func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*AuthTokensResponse, error) {
+	// Step 1: Normalize and validate firm name, unique domain slug, email, and password strength.
+	in.CompanyName = strings.TrimSpace(in.CompanyName)
+	in.Domain = strings.ToLower(strings.TrimSpace(in.Domain))
+	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
+
+	if in.CompanyName == "" || in.Domain == "" || !strings.Contains(in.Email, "@") {
+		return nil, ErrInvalidInput
+	}
+	if err := utils.ValidatePasswordStrength(in.Password); err != nil {
+		return nil, err
+	}
+
+	// Step 2: Hash password with bcrypt (cost 12); plaintext is never stored or logged.
+	hash, err := utils.HashPassword(in.Password)
+	if err != nil {
+		return nil, err
+	}
+
+	// Step 3: Atomically create the Firm tenant and its initial firm_admin user in one SQL tx.
+	tenant, user, err := s.repo.RegisterFirmAndAdmin(ctx, in.CompanyName, in.Domain, in.Email, hash)
+	if err != nil {
+		return nil, err
+	}
+
+	// Step 4: Log registration audit event and issue RS256 access token + 30-day rotating refresh token.
+	s.logAudit(ctx, tenant.ID, &user.ID, user.Email, user.Role, "AUTH.REGISTER", "tenants", tenant.ID.String(), "CREATE", "success", map[string]any{
+		"domain": in.Domain,
+	})
+	return s.issueTokens(ctx, tenant, user)
+}
+
+// Login authenticates a user across the firm's tenant hierarchy, enforcing active status and 5-attempt lockout.
+func (s *AuthService) Login(ctx context.Context, in LoginInput) (*AuthTokensResponse, error) {
+	domain := strings.ToLower(strings.TrimSpace(in.TenantDomain))
+	email := strings.ToLower(strings.TrimSpace(in.Email))
+	if domain == "" || email == "" || in.Password == "" {
+		return nil, ErrInvalidInput
+	}
+
+	// Step 1: Resolve the Firm tenant by domain; return generic ErrInvalidCredentials if missing.
+	rootTenant, err := s.repo.FindTenantByDomain(ctx, domain)
+	if err != nil {
+		return nil, ErrInvalidCredentials
+	}
+	if rootTenant.Status != "active" {
+		return nil, ErrTenantInactive
+	}
+
+	// Step 2: Search for the user across the Firm AND all child Businesses/Branches (recursive CTE),
+	// because branch users belong to a branch tenant_id that has no domain of its own.
+	user, err := s.repo.FindUserByEmailInHierarchy(ctx, rootTenant.ID, email)
+	if err != nil {
+		return nil, ErrInvalidCredentials
+	}
+	// Step 3: If the user belongs to a child branch, verify that branch is also active.
+	userTenant := rootTenant
+	if user.TenantID != rootTenant.ID {
+		userTenant, err = s.repo.FindTenantByID(ctx, user.TenantID)
+		if err != nil || userTenant.Status != "active" {
+			return nil, ErrTenantInactive
+		}
+	}
+	if user.Status != "active" {
+		return nil, ErrUserInactive
+	}
+	// Step 4: Reject login if the account is temporarily locked after 5 failed attempts.
+	if user.LockedUntil != nil && user.LockedUntil.After(time.Now().UTC()) {
+		return nil, ErrAccountLocked
+	}
+	// Step 5: Verify bcrypt password; record failed attempt and audit log on mismatch to enforce lockout.
+	if !utils.VerifyPassword(user.PasswordHash, in.Password) {
+		_ = s.repo.RecordFailedLogin(ctx, user.TenantID, user.ID, maxFailedLoginAttempts, loginLockoutDuration)
+		s.logAudit(ctx, user.TenantID, &user.ID, user.Email, user.Role, "AUTH.LOGIN_FAILED", "users", user.ID.String(), "LOGIN", "failed", nil)
+		return nil, ErrInvalidCredentials
+	}
+
+	// Step 6: Clear any previous failure count, stamp last_login_at, log AUTH.LOGIN, and issue new tokens.
+	_ = s.repo.ResetLoginFailuresAndTouchLastLogin(ctx, user.TenantID, user.ID)
+	s.logAudit(ctx, user.TenantID, &user.ID, user.Email, user.Role, "AUTH.LOGIN", "users", user.ID.String(), "LOGIN", "success", nil)
+	return s.issueTokens(ctx, userTenant, user)
+}
+
+// Refresh consumes a one-time refresh token and issues a fresh access + refresh token pair.
+func (s *AuthService) Refresh(ctx context.Context, rawRefreshToken string) (*AuthTokensResponse, error) {
+	rawRefreshToken = strings.TrimSpace(rawRefreshToken)
+	if rawRefreshToken == "" {
+		return nil, ErrInvalidCredentials
+	}
+
+	rt, err := s.repo.ConsumeRefreshToken(ctx, utils.HashToken(rawRefreshToken))
+	if err != nil {
+		return nil, ErrInvalidCredentials
+	}
+
+	tenant, err := s.repo.FindTenantByID(ctx, rt.TenantID)
+	if err != nil || tenant.Status != "active" {
+		return nil, ErrTenantInactive
+	}
+
+	user, err := s.repo.FindUserByID(ctx, rt.TenantID, rt.UserID)
+	if err != nil || user.Status != "active" {
+		return nil, ErrUserInactive
+	}
+
+	return s.issueTokens(ctx, tenant, user)
+}
+
+// Logout revokes the supplied refresh token (no-op if empty).
+func (s *AuthService) Logout(ctx context.Context, rawRefreshToken string) error {
+	if strings.TrimSpace(rawRefreshToken) == "" {
+		return nil
+	}
+	return s.repo.RevokeRefreshToken(ctx, utils.HashToken(rawRefreshToken))
+}
+
+// ChangePassword verifies currentPassword, updates the bcrypt hash, and revokes all active refresh tokens.
+func (s *AuthService) ChangePassword(ctx context.Context, tenantID, userID uuid.UUID, currentPassword, newPassword string) error {
+	if currentPassword == "" || newPassword == "" {
+		return ErrInvalidInput
+	}
+	if err := utils.ValidatePasswordStrength(newPassword); err != nil {
+		return err
+	}
+
+	user, err := s.repo.FindUserByID(ctx, tenantID, userID)
+	if err != nil {
+		return err
+	}
+	if !utils.VerifyPassword(user.PasswordHash, currentPassword) {
+		return ErrInvalidCredentials
+	}
+
+	newHash, err := utils.HashPassword(newPassword)
+	if err != nil {
+		return err
+	}
+	if err := s.repo.UpdatePasswordHashAndRevokeTokens(ctx, tenantID, userID, newHash); err != nil {
+		return err
+	}
+	s.logAudit(ctx, tenantID, &userID, user.Email, user.Role, "AUTH.PASSWORD_CHANGE", "users", userID.String(), "UPDATE", "success", nil)
+	return nil
+}
+
+// RequestPasswordReset generates a one-time reset token. In development it returns the raw token for testing.
+func (s *AuthService) RequestPasswordReset(ctx context.Context, tenantDomain, email string) (devToken string, err error) {
+	domain := strings.ToLower(strings.TrimSpace(tenantDomain))
+	email = strings.ToLower(strings.TrimSpace(email))
+	if domain == "" || !strings.Contains(email, "@") {
+		return "", ErrInvalidInput
+	}
+
+	tenant, err := s.repo.FindTenantByDomain(ctx, domain)
+	if err != nil {
+		return "", nil // Avoid user enumeration
+	}
+	user, err := s.repo.FindUserByEmailInHierarchy(ctx, tenant.ID, email)
+	if err != nil {
+		return "", nil // Avoid user enumeration
+	}
+
+	raw, hash, err := utils.GenerateRefreshToken()
+	if err != nil {
+		return "", err
+	}
+	if err := s.repo.SavePasswordResetToken(ctx, user.TenantID, user.ID, hash, time.Now().UTC().Add(passwordResetTTL)); err != nil {
+		return "", err
+	}
+
+	if s.appEnv == "development" {
+		log.Printf("[DEV] Password reset token for %s (%s): %s", email, domain, raw)
+		return raw, nil
+	}
+	return "", nil
+}
+
+// ResetPassword consumes a one-time reset token, validates password strength, and revokes existing sessions.
+func (s *AuthService) ResetPassword(ctx context.Context, rawToken, newPassword string) error {
+	rawToken = strings.TrimSpace(rawToken)
+	if rawToken == "" {
+		return ErrInvalidCredentials
+	}
+	if err := utils.ValidatePasswordStrength(newPassword); err != nil {
+		return err
+	}
+
+	prt, err := s.repo.ConsumePasswordResetToken(ctx, utils.HashToken(rawToken))
+	if err != nil {
+		return ErrInvalidCredentials
+	}
+
+	newHash, err := utils.HashPassword(newPassword)
+	if err != nil {
+		return err
+	}
+	return s.repo.UpdatePasswordHashAndRevokeTokens(ctx, prt.TenantID, prt.UserID, newHash)
+}
+
+// GetProfile loads the authenticated user and their tenant details for /api/v1/auth/me.
+func (s *AuthService) GetProfile(ctx context.Context, tenantID, userID uuid.UUID) (*models.User, *models.Tenant, error) {
+	user, err := s.repo.FindUserByID(ctx, tenantID, userID)
+	if err != nil {
+		return nil, nil, err
+	}
+	tenant, err := s.repo.FindTenantByID(ctx, tenantID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return user, tenant, nil
+}
+
+// ListTenants returns the caller's tenant and all descendant businesses/branches.
+func (s *AuthService) ListTenants(ctx context.Context, rootTenantID uuid.UUID) ([]*models.Tenant, error) {
+	return s.repo.ListTenantsInHierarchy(ctx, rootTenantID)
+}
+
+// CreateChildTenant creates a business or branch under actorTenantID or a verified descendant parentID.
+func (s *AuthService) CreateChildTenant(ctx context.Context, actorTenantID uuid.UUID, parentID *uuid.UUID, tenantType, name string) (*models.Tenant, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || (tenantType != models.TenantTypeBusiness && tenantType != models.TenantTypeBranch) {
+		return nil, ErrInvalidInput
+	}
+
+	effectiveParent := actorTenantID
+	if parentID != nil {
+		allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, *parentID)
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			return nil, ErrForbiddenTenant
+		}
+		effectiveParent = *parentID
+	}
+
+	return s.repo.CreateChildTenant(ctx, effectiveParent, tenantType, name)
+}
+
+// ListUsers lists users in actorTenantID or a verified descendant targetTenantID.
+func (s *AuthService) ListUsers(ctx context.Context, actorTenantID uuid.UUID, targetTenantID *uuid.UUID) ([]*models.User, error) {
+	effectiveTenant := actorTenantID
+	if targetTenantID != nil {
+		allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, *targetTenantID)
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			return nil, ErrForbiddenTenant
+		}
+		effectiveTenant = *targetTenantID
+	}
+	return s.repo.ListUsers(ctx, effectiveTenant)
+}
+
+// CreateUser creates a new user inside actorTenantID (or a verified child branch) while preventing role escalation.
+func (s *AuthService) CreateUser(ctx context.Context, actorRole string, actorTenantID uuid.UUID, in CreateUserInput) (*models.User, error) {
+	// Step 1: Enforce strict role-rank hierarchy (e.g., branch_admin cannot create firm_admin).
+	email := strings.ToLower(strings.TrimSpace(in.Email))
+	if !strings.Contains(email, "@") || !models.IsValidRole(in.Role) {
+		return nil, ErrInvalidInput
+	}
+	if !models.CanManageRole(actorRole, in.Role) {
+		return nil, ErrForbiddenRole
+	}
+	if err := utils.ValidatePasswordStrength(in.Password); err != nil {
+		return nil, err
+	}
+
+	// Step 2: Default to the caller's tenant, or verify that a requested child branch belongs to their hierarchy.
+	targetTenant := actorTenantID
+	if in.TargetTenantID != nil {
+		allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, *in.TargetTenantID)
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			return nil, ErrForbiddenTenant
+		}
+		targetTenant = *in.TargetTenantID
+	}
+
+	// Step 3: Hash password and persist the user inside the target tenant.
+	hash, err := utils.HashPassword(in.Password)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.CreateUser(ctx, targetTenant, email, hash, in.Role)
+}
+
+// UpdateUserStatus toggles a descendant user's status and revokes refresh tokens when deactivated.
+func (s *AuthService) UpdateUserStatus(ctx context.Context, actorRole string, actorTenantID, targetUserID uuid.UUID, status string) (*models.User, error) {
+	if status != "active" && status != "inactive" {
+		return nil, ErrInvalidInput
+	}
+
+	target, err := s.repo.FindUserByIDInHierarchy(ctx, actorTenantID, targetUserID)
+	if err != nil {
+		return nil, err
+	}
+	if !models.CanManageRole(actorRole, target.Role) {
+		return nil, ErrForbiddenRole
+	}
+
+	updated, err := s.repo.UpdateUserStatus(ctx, target.TenantID, targetUserID, status)
+	if err != nil {
+		return nil, err
+	}
+	s.logAudit(ctx, target.TenantID, nil, "", actorRole, "DATA.USER_STATUS_CHANGE", "users", targetUserID.String(), "UPDATE", "success", map[string]any{
+		"status": status,
+	})
+	return updated, nil
+}
+
+// UpdateUserRole reassigns a descendant user's role while enforcing strict role-rank hierarchy.
+func (s *AuthService) UpdateUserRole(ctx context.Context, actorID uuid.UUID, actorEmail, actorRole string, actorTenantID, targetUserID uuid.UUID, newRole string) (*models.User, error) {
+	if !models.IsValidRole(newRole) {
+		return nil, ErrInvalidInput
+	}
+	if !models.CanManageRole(actorRole, newRole) {
+		return nil, ErrForbiddenRole
+	}
+
+	target, err := s.repo.FindUserByIDInHierarchy(ctx, actorTenantID, targetUserID)
+	if err != nil {
+		return nil, err
+	}
+	if !models.CanManageRole(actorRole, target.Role) {
+		return nil, ErrForbiddenRole
+	}
+
+	updated, err := s.repo.UpdateUserRole(ctx, target.TenantID, targetUserID, newRole)
+	if err != nil {
+		return nil, err
+	}
+	s.logAudit(ctx, target.TenantID, &actorID, actorEmail, actorRole, "DATA.USER_ROLE_CHANGE", "users", targetUserID.String(), "UPDATE", "success", map[string]any{
+		"from_role": target.Role,
+		"to_role":   newRole,
+	})
+	return updated, nil
+}
+
+// UpdateTenant updates a tenant's name and/or metadata (verified inside actor's hierarchy, or any tenant for product_owner).
+func (s *AuthService) UpdateTenant(ctx context.Context, actorID uuid.UUID, actorEmail, actorRole string, actorTenantID, targetTenantID uuid.UUID, name string, metadata map[string]any) (*models.Tenant, error) {
+	name = strings.TrimSpace(name)
+	if name == "" && len(metadata) == 0 {
+		return nil, ErrInvalidInput
+	}
+	if actorRole != models.RoleProductOwner {
+		allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, targetTenantID)
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			return nil, ErrForbiddenTenant
+		}
+	}
+	updated, err := s.repo.UpdateTenant(ctx, targetTenantID, name, metadata)
+	if err != nil {
+		return nil, err
+	}
+	s.logAudit(ctx, targetTenantID, &actorID, actorEmail, actorRole, "DATA.TENANT_UPDATE", "tenants", targetTenantID.String(), "UPDATE", "success", map[string]any{
+		"name": updated.Name,
+	})
+	return updated, nil
+}
+
+// UpdateTenantStatus activates, deactivates, or suspends a tenant (product_owner can manage any firm; firm_admin manages descendants).
+func (s *AuthService) UpdateTenantStatus(ctx context.Context, actorID uuid.UUID, actorEmail, actorRole string, actorTenantID, targetTenantID uuid.UUID, status string) (*models.Tenant, error) {
+	status = strings.ToLower(strings.TrimSpace(status))
+	if status != "active" && status != "inactive" && status != "suspended" {
+		return nil, ErrInvalidInput
+	}
+	if actorRole != models.RoleProductOwner {
+		if targetTenantID == actorTenantID {
+			return nil, ErrForbiddenTenant
+		}
+		allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, targetTenantID)
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			return nil, ErrForbiddenTenant
+		}
+	}
+	updated, err := s.repo.UpdateTenantStatus(ctx, targetTenantID, status)
+	if err != nil {
+		return nil, err
+	}
+	s.logAudit(ctx, targetTenantID, &actorID, actorEmail, actorRole, "DATA.TENANT_STATUS_CHANGE", "tenants", targetTenantID.String(), "UPDATE", "success", map[string]any{
+		"status": status,
+	})
+	return updated, nil
+}
+
+// ListAllFirms returns all Firm tenants across the platform (Product Owner only).
+func (s *AuthService) ListAllFirms(ctx context.Context) ([]*models.Tenant, error) {
+	return s.repo.ListAllFirms(ctx)
+}
+
+// ListAllPlatformUsers returns all users across all firms for Product Owner monitoring.
+func (s *AuthService) ListAllPlatformUsers(ctx context.Context) ([]*models.User, error) {
+	return s.repo.ListAllPlatformUsers(ctx)
+}
+
+func (s *AuthService) logAudit(ctx context.Context, tenantID uuid.UUID, actorID *uuid.UUID, email, role, eventType, resourceType, resourceID, action, status string, meta map[string]any) {
+	if s.audit == nil {
+		return
+	}
+	_ = s.audit.Log(ctx, &models.AuditLog{
+		TenantID:     tenantID,
+		EventType:    eventType,
+		ActorID:      actorID,
+		ActorEmail:   email,
+		ActorRole:    role,
+		ResourceType: resourceType,
+		ResourceID:   resourceID,
+		Action:       action,
+		Status:       status,
+		Metadata:     meta,
+	})
+}
+
+func (s *AuthService) issueTokens(ctx context.Context, tenant *models.Tenant, user *models.User) (*AuthTokensResponse, error) {
+	perms := models.PermissionsForRole(user.Role)
+	accessToken, err := s.jwtMgr.SignAccessToken(user.ID, tenant.ID, user.Email, user.Role, perms)
+	if err != nil {
+		return nil, err
+	}
+
+	rawRefresh, refreshHash, err := utils.GenerateRefreshToken()
+	if err != nil {
+		return nil, err
+	}
+
+	if err := s.repo.SaveRefreshToken(ctx, tenant.ID, user.ID, refreshHash, time.Now().UTC().Add(s.refreshTTL)); err != nil {
+		return nil, err
+	}
+
+	return &AuthTokensResponse{
+		AccessToken:  accessToken,
+		RefreshToken: rawRefresh,
+		TokenType:    "Bearer",
+		ExpiresIn:    int64(s.jwtMgr.AccessTTL().Seconds()),
+		User:         user,
+		Tenant:       tenant,
+	}, nil
+}

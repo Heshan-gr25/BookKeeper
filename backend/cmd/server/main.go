@@ -1,0 +1,119 @@
+// Package main boots the Book-Keeper HTTP API server, configures structured logging,
+// applies embedded SQL migrations, wires dependencies, and handles graceful shutdown.
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/api"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/api/handler"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/config"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/database"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/repository"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/service"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/utils"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	// 1. Load runtime configuration and initialize structured logger (JSON in production, text in dev).
+	cfg := config.Load()
+
+	var logHandler slog.Handler
+	if cfg.AppEnv == "production" {
+		logHandler = slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})
+	} else {
+		logHandler = slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug})
+	}
+	logger := slog.New(logHandler)
+	slog.SetDefault(logger)
+
+	// 2. Connect to PostgreSQL and apply embedded SQL migrations in lexical order.
+	db, err := database.Connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		logger.Error("database connection failed", slog.Any("error", err))
+		os.Exit(1)
+	}
+	defer db.Close()
+
+	if err := db.RunMigrations(ctx); err != nil {
+		logger.Error("database migrations failed", slog.Any("error", err))
+		os.Exit(1)
+	}
+
+	// 3. Initialize RS256 JWT manager (loads PEM keys from env or generates a dev keypair).
+	jwtMgr, err := utils.NewJWTManager(
+		cfg.JWTPrivateKeyPEM,
+		cfg.JWTPublicKeyPEM,
+		time.Duration(cfg.JWTAccessTTLMinutes)*time.Minute,
+	)
+	if err != nil {
+		logger.Error("jwt manager init failed", slog.Any("error", err))
+		os.Exit(1)
+	}
+
+	// 4. Wire clean-architecture layers: Repository -> Service -> Handler -> Chi Router.
+	authRepo := repository.NewAuthRepository(db)
+	auditRepo := repository.NewAuditRepository(db)
+	subRepo := repository.NewSubscriptionRepository(db)
+	approvalRepo := repository.NewApprovalRepository(db)
+	journalRepo := repository.NewJournalRepository(db)
+
+	auditSvc := service.NewAuditService(auditRepo)
+	authSvc := service.NewAuthService(authRepo, jwtMgr, auditSvc, cfg.JWTRefreshTTLDays, cfg.AppEnv)
+	subSvc := service.NewSubscriptionService(subRepo, authRepo, auditSvc)
+	approvalSvc := service.NewApprovalService(approvalRepo, auditSvc)
+	journalSvc := service.NewJournalService(journalRepo, auditSvc)
+
+	authHandler := handler.NewAuthHandler(authSvc)
+	auditHandler := handler.NewAuditHandler(auditSvc)
+	subHandler := handler.NewSubscriptionHandler(subSvc)
+	approvalHandler := handler.NewApprovalHandler(approvalSvc)
+	journalHandler := handler.NewJournalHandler(journalSvc)
+
+	router := api.NewRouter(cfg, &api.Dependencies{
+		JWTManager:          jwtMgr,
+		SubscriptionChecker: subSvc,
+		AuthHandler:         authHandler,
+		AuditHandler:        auditHandler,
+		SubscriptionHandler: subHandler,
+		ApprovalHandler:     approvalHandler,
+		JournalHandler:      journalHandler,
+	})
+
+	srv := &http.Server{
+		Addr:         ":" + cfg.Port,
+		Handler:      router,
+		ReadTimeout:  15 * time.Second,
+		WriteTimeout: 15 * time.Second,
+		IdleTimeout:  60 * time.Second,
+	}
+
+	go func() {
+		logger.Info("Book-Keeper API listening", slog.String("addr", "http://localhost:"+cfg.Port), slog.String("env", cfg.AppEnv))
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("server failed", slog.Any("error", err))
+			os.Exit(1)
+		}
+	}()
+
+	<-ctx.Done()
+	logger.Info("Shutting down Book-Keeper API")
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		logger.Error("graceful shutdown failed", slog.Any("error", err))
+		os.Exit(1)
+	}
+}

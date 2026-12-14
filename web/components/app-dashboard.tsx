@@ -37,6 +37,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { ApiStatusBadge } from "@/components/api-status-badge";
 import { getVatRatePercent } from "@/lib/config";
 
 type ActivityItem = {
@@ -2530,6 +2531,7 @@ export default function AppDashboard() {
                 </div>
               )}
             </div>
+            <ApiStatusBadge />
             <div className="topbar-divider" />
             <div className="topbar-profile">
               <div className="profile-avatar small">{profile.initials}</div>
