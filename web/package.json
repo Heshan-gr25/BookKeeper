@@ -6,24 +6,31 @@
     "dev": "next dev -p 3000",
     "build": "next build",
     "start": "next start -p 3000",
-    "lint": "next lint",
+    "lint": "biome lint app components hooks lib",
+    "format": "biome format --write app components hooks lib",
+    "test": "vitest run",
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "@opennextjs/cloudflare": "^1.21.0",
+    "@tanstack/react-query": "^5.108.7",
+    "@tanstack/react-table": "^9.3.1",
     "lucide-react": "^0.460.0",
     "next": "^16.5.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-hook-form": "^7.93.0",
     "zod": "^3.23.8"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^22.0.0",
-    "@types/react": "^18.3.12",
-    "@types/react-dom": "^18.3.1",
-    "autoprefixer": "^10.4.20",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "postcss": "^8.4.49",
-    "tailwindcss": "^3.4.15",
-    "typescript": "^5.6.3"
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.6.3",
+    "vitest": "^5.1.2"
   }
 }

@@ -37,6 +37,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { getVatRatePercent } from "@/lib/config";
 
 type ActivityItem = {
   id: string;
@@ -258,6 +259,7 @@ const branchAdminNavigation: NavigationSection[] = [
       { label: "Cash book", icon: Wallet },
       { label: "Sales journal", icon: BookOpen },
       { label: "Journal entries", icon: BookOpen },
+      { label: "Approval queue", icon: ShieldCheck },
       { label: "Chart of accounts", icon: Activity },
       { label: "Bank book", icon: Building2 },
       { label: "Bank reconciliation", icon: Building2 },
@@ -297,13 +299,13 @@ const roleNavigation: Record<UserRole, NavigationSection[]> = {
   "Branch Admin": branchAdminNavigation,
   Accountant: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
-    { title: "Accounting", items: [{ label: "Cash book", icon: Wallet }, { label: "Journal entries", icon: BookOpen }, { label: "Chart of accounts", icon: Activity }, { label: "Bank book", icon: Building2 }, { label: "Bank reconciliation", icon: Building2 }, { label: "Petty cash", icon: CreditCard }] },
+    { title: "Accounting", items: [{ label: "Cash book", icon: Wallet }, { label: "Journal entries", icon: BookOpen }, { label: "Approval queue", icon: ShieldCheck }, { label: "Chart of accounts", icon: Activity }, { label: "Bank book", icon: Building2 }, { label: "Bank reconciliation", icon: Building2 }, { label: "Petty cash", icon: CreditCard }] },
     { title: "Business", items: [{ label: "Sales journal", icon: BookOpen }, { label: "Invoices", icon: FileText }, { label: "Customers", icon: UsersRound }, { label: "Suppliers", icon: UsersRound }, { label: "Customer statements", icon: FileText }, { label: "Supplier statements", icon: FileText }, { label: "Bills & expenses", icon: ShoppingBag }] },
     { title: "Insights", items: [{ label: "Reports", icon: FileBarChart }, { label: "Daily summary", icon: CalendarDays }, { label: "Audit log", icon: ShieldCheck }, { label: "Month-end close", icon: CalendarDays }] },
   ],
   Cashier: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
-    { title: "Cash operations", items: [{ label: "Cash book", icon: Wallet }, { label: "Daily summary", icon: FileBarChart }] },
+    { title: "Cash operations", items: [{ label: "Cash book", icon: Wallet }, { label: "Invoices", icon: FileText }, { label: "Daily summary", icon: FileBarChart }] },
   ],
   Salesperson: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
@@ -408,6 +410,7 @@ const weekBars = [
 
 const pageDescriptions: Record<string, string> = {
   "Journal entries": "Review drafts, approvals and posted entries for this branch.",
+  "Approval queue": "Approve pending journal entries and track pending account decisions.",
   "Chart of accounts": "Keep your branch accounts organized and easy to reconcile.",
   "Bank reconciliation": "Match imported statement activity against your bank book.",
   Invoices: "Create invoices and keep track of what customers owe.",
@@ -444,6 +447,13 @@ const moduleRows: Record<string, { columns: string[]; rows: string[][] }> = {
       ["JE-2026-1048", "Customer payment · Nimal Stores", "13 Dec 2026", "Posted", "LKR 125,000.00"],
       ["JE-2026-1047", "Office supplies · Metro Stationery", "13 Dec 2026", "Pending approval", "LKR 18,750.00"],
       ["JE-2026-1045", "Cash deposit to Sampath Bank", "12 Dec 2026", "Posted", "LKR 85,000.00"],
+    ],
+  },
+  "Approval queue": {
+    columns: ["Reference", "Description", "Submitted", "Decision", "Amount"],
+    rows: [
+      ["JE-2026-1047", "Office supplies · Metro Stationery", "13 Dec 2026", "Pending approval", "LKR 18,750.00"],
+      ["JE-2026-1044", "VAT adjustment · December", "12 Dec 2026", "Pending approval", "LKR 9,450.00"],
     ],
   },
   "Chart of accounts": {
@@ -1061,6 +1071,7 @@ const pageActionDefinitions: Record<string, { label: string; action: WorkflowAct
     { label: "Reverse posted entry", action: "reverse-entry" },
     { label: "Adjustment entry", action: "adjustment-entry" },
   ],
+  "Approval queue": [],
   "Chart of accounts": [
     { label: "Add account", action: "chart-account" },
     { label: "Import opening balances", action: "opening-import" },
@@ -1149,7 +1160,7 @@ const workflowRoles: Record<WorkflowAction, UserRole[]> = {
 };
 
 function canUseAction(role: UserRole, action: WorkflowAction | ActionKind) {
-  if (action === "invoice") return role === "Branch Admin" || role === "Salesperson";
+  if (action === "invoice") return role === "Branch Admin" || role === "Salesperson" || role === "Cashier";
   if (action === "sale") return role === "Branch Admin" || role === "Salesperson";
   if (action === "expense") return role === "Branch Admin";
   return workflowRoles[action].includes(role);
@@ -1160,17 +1171,24 @@ function getPageActions(page: string, role: UserRole) {
 }
 
 function rowActionText(page: string, row: string[], roleTitle: string) {
+  if (page === "Approval queue") {
+    if (row[3]?.toLowerCase().includes("pending")) return "Approve";
+    return "View decision";
+  }
   if (page === "Journal entries") {
     const state = row[3]?.toLowerCase() ?? "";
     if (state.includes("draft")) return "Submit for approval";
     if (state.includes("pending")) return "Approve";
-    if (state.includes("approved") && roleTitle === "Branch administrator") return "Post";
+    if (state.includes("approved") && ["Branch administrator", "Accountant"].includes(roleTitle)) return "Post";
+    if (state.includes("draft") || state.includes("approved")) return "Cancel";
     return "View details";
   }
   if (page === "Month-end close") return row[2] === "Completed" ? "Complete" : "Mark complete";
   if (page === "Bank reconciliation" && row[3] !== "Matched") return "Match transaction";
   if (page === "Invoices") {
-    if (row[4]?.toLowerCase() !== "paid" && ["Branch administrator", "Accountant", "Salesperson"].includes(roleTitle)) return "Record payment";
+    const status = row[4]?.toLowerCase() ?? "";
+    if (status === "draft") return "Send invoice";
+    if (status !== "paid" && ["Branch administrator", "Accountant", "Salesperson", "Cashier"].includes(roleTitle)) return "Record payment";
     return "Print invoice";
   }
   if (page === "Bills & expenses" && row[3]?.toLowerCase() !== "paid" && roleTitle === "Branch administrator") return "Record payment";
@@ -1182,7 +1200,11 @@ function rowActionText(page: string, row: string[], roleTitle: string) {
     || (page === "Businesses" || page === "Branches") && ["Product owner", "Firm administrator"].includes(roleTitle)
     || page === "Users" && roleTitle === "Firm administrator";
   if (canManageStatus && row[3]) return row[3].toLowerCase() === "active" ? "Deactivate" : "Activate";
-  if (page === "Cash book" && roleTitle === "Cashier") return "Print receipt";
+  if (page === "Cash book" && roleTitle === "Cashier") {
+    if (row[2]?.toLowerCase() === "receipt") return "Print receipt";
+    if (row[2]?.toLowerCase() === "payment") return "View payment";
+    return "View closing";
+  }
   return "View details";
 }
 
@@ -1237,6 +1259,30 @@ function LoginScreen({
   onPreview: () => void;
 }) {
   const selectedProfile = roleProfiles[selectedRole];
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [resetMode, setResetMode] = useState(false);
+  const [resetSent, setResetSent] = useState(false);
+
+  function submitAuth(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAuthError("");
+    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setAuthError("Enter a valid email address.");
+      return;
+    }
+    if (password.length < 8 || !/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/\d/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
+      setAuthError("Password must be 8+ characters and include uppercase, lowercase, number and special character.");
+      return;
+    }
+    onPreview();
+  }
+
+  function requestReset(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setResetSent(true);
+  }
 
   return (
     <div className="auth-page">
@@ -1281,30 +1327,50 @@ function LoginScreen({
             <p>Use your firm account to access your books securely.</p>
           </div>
 
-          <form className="auth-form" onSubmit={(event) => event.preventDefault()}>
-            <label className="auth-field">
-              <span>Email address</span>
-              <span className="auth-input-wrap">
-                <Mail size={17} aria-hidden="true" />
-                <input type="email" placeholder="name@company.lk" autoComplete="off" disabled aria-label="Email address (not connected)" />
-              </span>
-            </label>
-            <label className="auth-field">
-              <span>Password</span>
-              <span className="auth-input-wrap">
-                <LockKeyhole size={17} aria-hidden="true" />
-                <input type="password" placeholder="Enter your password" autoComplete="new-password" disabled aria-label="Password (not connected)" />
-              </span>
-            </label>
-            <div className="auth-form-meta">
-              <span><ShieldCheck size={14} /> Passwords stay private</span>
-              <button type="button" disabled>Forgot password?</button>
-            </div>
-            <button type="submit" className="button button-primary auth-signin" disabled>
-              Sign in <ArrowRight size={16} />
-            </button>
-            <p className="auth-api-note">Live authentication isn’t connected yet. Don’t enter real account credentials in this preview.</p>
-          </form>
+          {resetMode ? (
+            <form className="auth-form" onSubmit={requestReset}>
+              <label className="auth-field">
+                <span>Email address</span>
+                <span className="auth-input-wrap">
+                  <Mail size={17} aria-hidden="true" />
+                  <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@company.lk" autoComplete="email" aria-label="Email address" required />
+                </span>
+              </label>
+              {resetSent ? (
+                <p className="auth-api-note" role="status">If this email is registered, reset instructions have been sent. This preview does not send email.</p>
+              ) : (
+                <p className="auth-api-note">Enter your registered email to request a secure reset link.</p>
+              )}
+              <button type="submit" className="button button-primary auth-signin">Request reset <ArrowRight size={16} /></button>
+              <button type="button" className="button button-secondary auth-signin" onClick={() => { setResetMode(false); setResetSent(false); }}>Back to sign in</button>
+            </form>
+          ) : (
+            <form className="auth-form" onSubmit={submitAuth}>
+              <label className="auth-field">
+                <span>Email address</span>
+                <span className="auth-input-wrap">
+                  <Mail size={17} aria-hidden="true" />
+                  <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@company.lk" autoComplete="email" aria-label="Email address" required />
+                </span>
+              </label>
+              <label className="auth-field">
+                <span>Password</span>
+                <span className="auth-input-wrap">
+                  <LockKeyhole size={17} aria-hidden="true" />
+                  <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Enter your password" autoComplete="current-password" aria-label="Password" required />
+                </span>
+              </label>
+              <div className="auth-form-meta">
+                <span><ShieldCheck size={14} /> Passwords stay private</span>
+                <button type="button" onClick={() => { setResetMode(true); setAuthError(""); }}>Forgot password?</button>
+              </div>
+              {authError && <p className="form-error" role="alert">{authError}</p>}
+              <button type="submit" className="button button-primary auth-signin">
+                Sign in <ArrowRight size={16} />
+              </button>
+              <p className="auth-api-note">Preview sign-in validates the password locally; no credentials are stored or sent.</p>
+            </form>
+          )}
 
           <div className="auth-divider"><span>EXPLORE A ROLE PREVIEW</span></div>
           <div className="auth-preview-heading">
@@ -1425,8 +1491,9 @@ export default function AppDashboard() {
     return Object.entries(previewModules)
       .filter(([page]) => rolePages.includes(page))
       .flatMap(([page, data]) => data.rows
-        .filter((row) => row.join(" ").toLowerCase().includes(query))
-        .map((row) => ({ page, row })))
+        .flatMap((row, rowIndex) => row.join(" ").toLowerCase().includes(query)
+          ? [{ page, row, rowIndex }]
+          : []))
       .slice(0, 6);
   }, [previewModules, rolePages, search]);
   const isPlatformRole = role === "Product Owner" || role === "Firm Administrator";
@@ -1444,7 +1511,10 @@ export default function AppDashboard() {
 
   const activeTitle = activePage === "Dashboard" ? "Overview" : activePage;
   const chartData = period === "This month" ? weekBars : period === "This year" ? yearBars : monthBars;
-  const invoiceTotal = Math.max(Number(amount) * Number(quantity) - Number(discount), 0);
+  const invoiceVatRate = getVatRatePercent() ?? 18;
+  const invoiceSubtotal = Math.max(Number(amount) * Number(quantity) - Number(discount), 0);
+  const invoiceVat = Math.round((invoiceSubtotal * invoiceVatRate / 100 + Number.EPSILON) * 100) / 100;
+  const invoiceTotal = Math.round((invoiceSubtotal + invoiceVat + Number.EPSILON) * 100) / 100;
 
   function showPage(label: string) {
     if (!rolePages.includes(label)) {
@@ -1457,7 +1527,7 @@ export default function AppDashboard() {
 
   function openAction(kind: ActionKind) {
     const allowed = kind === "invoice" || kind === "sale"
-      ? role === "Branch Admin" || role === "Salesperson"
+      ? role === "Branch Admin" || role === "Salesperson" || role === "Cashier"
       : role === "Branch Admin";
     if (!allowed) {
       setToast(`${role} preview does not have access to that action.`);
@@ -1940,6 +2010,29 @@ export default function AppDashboard() {
 
   function handleRowAction(row: string[]) {
     const actionLabel = rowActionText(activePage, row, profile.title);
+    if (activePage === "Approval queue" && actionLabel === "Approve") {
+      setPreviewModules((current) => ({
+        ...current,
+        "Approval queue": {
+          ...current["Approval queue"],
+          rows: current["Approval queue"].rows.map((entry) => entry[0] === row[0]
+            ? entry.map((cell, index) => index === 3 ? "Approved" : cell)
+            : entry),
+        },
+        "Journal entries": {
+          ...current["Journal entries"],
+          rows: current["Journal entries"].rows.map((entry) => entry[0] === row[0]
+            ? entry.map((cell, index) => index === 3 ? "Approved" : cell)
+            : entry),
+        },
+        "Audit log": {
+          ...current["Audit log"],
+          rows: [[new Date().toLocaleDateString("en-GB"), `Journal approved · ${row[0]}`, profile.name, profile.scope, "Completed"], ...current["Audit log"].rows],
+        },
+      }));
+      setToast(`${row[0]} approved in this preview.`);
+      return;
+    }
     if (actionLabel === "Deactivate" || actionLabel === "Activate") {
       const statusIndex = previewModules[activePage].columns.findIndex((column) => column.toLowerCase().includes("status"));
       setPreviewModules((current) => ({
@@ -2003,7 +2096,30 @@ export default function AppDashboard() {
       setWorkflowDialog("invoice-payment");
       return;
     }
-    if (activePage === "Cash book" && role === "Cashier") {
+    if (activePage === "Invoices" && actionLabel === "Send invoice") {
+      setPreviewModules((current) => ({
+        ...current,
+        Invoices: {
+          ...current.Invoices,
+          rows: current.Invoices.rows.map((entry) => entry[0] === row[0]
+            ? entry.map((cell, index) => index === 4 ? "Awaiting payment" : cell)
+            : entry),
+        },
+        "Sales journal": {
+          ...current["Sales journal"],
+          rows: current["Sales journal"].rows.map((entry) => entry[0] === row[0]
+            ? entry.map((cell, index) => index === 3 ? "Awaiting payment" : cell)
+            : entry),
+        },
+        "Audit log": {
+          ...current["Audit log"],
+          rows: [[new Date().toLocaleDateString("en-GB"), `Invoice sent · ${row[0]}`, profile.name, profile.scope, "Completed"], ...current["Audit log"].rows],
+        },
+      }));
+      setToast(`${row[0]} marked as sent in this preview.`);
+      return;
+    }
+    if (activePage === "Cash book" && role === "Cashier" && actionLabel === "Print receipt") {
       window.print();
       setToast(`Print view opened for ${row[0]}.`);
       return;
@@ -2019,7 +2135,7 @@ export default function AppDashboard() {
         ? "Pending approval"
         : currentStatus.includes("pending")
           ? "Approved"
-          : currentStatus.includes("approved") && role === "Branch Admin"
+          : currentStatus.includes("approved") && (role === "Branch Admin" || role === "Accountant")
             ? "Posted"
             : "";
       if (!nextStatus) {
@@ -2070,7 +2186,9 @@ export default function AppDashboard() {
     const unitPrice = Number(amount);
     const numericQuantity = Number(quantity);
     const discountAmount = Number(discount);
-    const numericAmount = dialog === "invoice" ? unitPrice * numericQuantity - discountAmount : unitPrice;
+    const lineSubtotal = Math.max(unitPrice * numericQuantity - discountAmount, 0);
+    const lineVat = Math.round((lineSubtotal * (getVatRatePercent() ?? 18) / 100 + Number.EPSILON) * 100) / 100;
+    const numericAmount = dialog === "invoice" ? Math.round((lineSubtotal + lineVat + Number.EPSILON) * 100) / 100 : unitPrice;
     if (!description.trim() || description.trim().length > 150) {
       setFormError("Add a description of 1–150 characters.");
       return;
@@ -2287,6 +2405,7 @@ export default function AppDashboard() {
                   <Icon size={18} strokeWidth={1.8} />
                   <span>{label}</span>
                   {label === "Journal entries" && <span className="nav-count">3</span>}
+                  {label === "Approval queue" && <span className="nav-count">2</span>}
                 </button>
               ))}
             </div>
@@ -2363,11 +2482,11 @@ export default function AppDashboard() {
               </label>
               {searchOpen && search.trim() && (
                 <div id="global-search-results" className="global-search-results" role="listbox" aria-label="Search results">
-                  {searchResults.length ? searchResults.map(({ page, row }) => (
+                  {searchResults.length ? searchResults.map(({ page, row, rowIndex }) => (
                     <button
                       type="button"
                       role="option"
-                      key={`${page}-${row[0]}`}
+                      key={`${page}-${rowIndex}`}
                       onClick={() => {
                         showPage(page);
                         setSearch("");
@@ -2738,7 +2857,7 @@ export default function AppDashboard() {
             </div>
             <p className="modal-description">
               {dialog === "invoice"
-                ? "Add a draft invoice to this preview. Tax rules are not enabled in the MVP sample."
+                ? `Add a draft invoice to this preview. VAT is calculated at ${invoiceVatRate}% per line.`
                 : "Capture a draft entry for the selected branch."}
             </p>
             <form onSubmit={savePreviewItem}>
@@ -2805,8 +2924,9 @@ export default function AppDashboard() {
                     </label>
                   )}
                   <p className="invoice-total-preview">
-                    Line total: <strong>{money(invoiceTotal)}</strong>
-                    <span>Tax is not calculated in this preview; rates are configurable in the product requirements.</span>
+                    Subtotal: <strong>{money(invoiceSubtotal)}</strong>
+                    <span>VAT ({invoiceVatRate}% per line): {money(invoiceVat)}</span>
+                    <span>Invoice total: <strong>{money(invoiceTotal)}</strong></span>
                   </p>
                 </>
               )}
@@ -3289,17 +3409,26 @@ function ModulePage({
 }) {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("All statuses");
+  const [actorFilter, setActorFilter] = useState("All users");
   const [sortColumn, setSortColumn] = useState<number | null>(null);
   const [sortAscending, setSortAscending] = useState(true);
+  const statusIndex = data?.columns.findIndex((column) =>
+    /status|state|decision/i.test(column),
+  ) ?? -1;
+  const actorIndex = title === "Audit log"
+    ? data?.columns.findIndex((column) => /actor|user/i.test(column)) ?? -1
+    : -1;
+  const actors = actorIndex < 0
+    ? []
+    : Array.from(new Set(data?.rows.map((row) => row[actorIndex]).filter(Boolean) ?? []));
   const statuses = Array.from(new Set(data?.rows.map((row) => {
-    const statusIndex = data.columns.findIndex((column) => column.toLowerCase().includes("status") || column.toLowerCase().includes("state"));
     return statusIndex >= 0 ? row[statusIndex] : "";
   }).filter(Boolean) ?? []));
   const filteredRows = (data?.rows.filter((row) => {
-    const statusIndex = data.columns.findIndex((column) => column.toLowerCase().includes("status") || column.toLowerCase().includes("state"));
     const matchesText = row.join(" ").toLowerCase().includes(query.trim().toLowerCase());
     const matchesStatus = statusFilter === "All statuses" || statusIndex < 0 || row[statusIndex] === statusFilter;
-    return matchesText && matchesStatus;
+    const matchesActor = actorFilter === "All users" || actorIndex < 0 || row[actorIndex] === actorFilter;
+    return matchesText && matchesStatus && matchesActor;
   }) ?? []).sort((left, right) => {
     if (sortColumn === null) return 0;
     const result = left[sortColumn].localeCompare(right[sortColumn], undefined, { numeric: true, sensitivity: "base" });
@@ -3314,8 +3443,64 @@ function ModulePage({
     }
   }
 
+  const rows = data?.rows ?? [];
+  const countStatuses = (pattern: RegExp) => rows.filter((row) =>
+    statusIndex >= 0 && pattern.test(row[statusIndex]),
+  ).length;
+  const amountIndex = data?.columns.findIndex((column) => /amount|total|value/i.test(column)) ?? -1;
+  const reviewAmount = amountIndex < 0 ? 0 : rows
+    .filter((row) => statusIndex >= 0 && /pending|review|awaiting|due/i.test(row[statusIndex]))
+    .reduce((total, row) => total + Number(row[amountIndex]?.replace(/[^\d.-]/g, "") || 0), 0);
+  const summary = title === "Approval queue"
+    ? [
+      { label: "Pending decisions", value: String(countStatuses(/pending|review|awaiting/i)), detail: "Require an authorized reviewer" },
+      { label: "Value under review", value: money(reviewAmount), detail: "Sample queue value" },
+      { label: "Visible requests", value: String(rows.length), detail: "Across this workspace" },
+    ]
+    : title === "Audit log"
+      ? [
+          { label: "Events captured", value: String(rows.length), detail: "Visible in this view" },
+          { label: "Completed events", value: String(countStatuses(/completed/i)), detail: "Recorded successfully" },
+          { label: "Workspace", value: workspaceName, detail: roleTitle },
+        ]
+      : title === "Subscriptions"
+        ? [
+            { label: "Active subscriptions", value: String(countStatuses(/active/i)), detail: "In good standing" },
+            { label: "Needs attention", value: String(countStatuses(/review|pending|awaiting|due|expired/i)), detail: "Review payment or renewal" },
+            { label: "Subscriptions", value: String(rows.length), detail: "Across available branches" },
+          ]
+        : title === "Cash book"
+          ? [
+              { label: "Cash entries", value: String(rows.length), detail: `In ${workspaceName}` },
+              { label: "Pending review", value: String(countStatuses(/pending|review|awaiting/i)), detail: "Require cashier or reviewer follow-up" },
+              { label: "Completed", value: String(countStatuses(/completed|posted|matched/i)), detail: "Recorded in this preview" },
+            ]
+          : title === "Journal entries"
+            ? [
+                { label: "Journal entries", value: String(rows.length), detail: `In ${workspaceName}` },
+                { label: "Awaiting approval", value: String(countStatuses(/pending|review|awaiting/i)), detail: "Require an authorized reviewer" },
+                { label: "Posted", value: String(countStatuses(/posted|completed/i)), detail: "Recorded in this preview" },
+              ]
+            : ["Firms", "Businesses", "Branches", "Users", "System users", "Customers", "Suppliers", "Chart of accounts", "Subscription plans"].includes(title)
+              ? [
+                  { label: "Total records", value: String(rows.length), detail: `In ${workspaceName}` },
+                  { label: "Active", value: String(countStatuses(/active/i)), detail: "Currently enabled" },
+                  { label: "Needs attention", value: String(countStatuses(/review|pending|awaiting|due|expired/i)), detail: "Review recommended" },
+                ]
+              : statusIndex >= 0
+                ? [
+                    { label: "Total records", value: String(rows.length), detail: `In ${workspaceName}` },
+                    { label: "Open items", value: String(countStatuses(/pending|review|awaiting|due|partially paid|draft|overdue|expired/i)), detail: "Still in progress" },
+                    { label: "Completed", value: String(countStatuses(/completed|posted|matched|^paid$|^approved$/i)), detail: "Settled or recorded" },
+                  ]
+                : [
+                    { label: "Total records", value: String(rows.length), detail: `In ${workspaceName}` },
+                    { label: "Status tracking", value: "Not available", detail: "This list has no status column" },
+                    { label: "Workspace", value: workspaceName, detail: roleTitle },
+                  ];
+
   return (
-    <section className="module-page">
+    <section className={`module-page module-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}>
       <div className="page-heading module-heading">
         <div>
           <div className="eyebrow"><span className="live-dot" /> {workspaceName.toUpperCase()}</div>
@@ -3333,13 +3518,21 @@ function ModulePage({
         </div>
       </div>
       <div className="module-summary-grid">
-        <div className="module-summary-card"><span>Workspace</span><strong>{workspaceName}</strong><small>{roleTitle} view</small></div>
-        <div className="module-summary-card"><span>Data source</span><strong>Preview records</strong><small>Not live accounting data</small></div>
-        <div className="module-summary-card"><span>Access</span><strong>{roleTitle}</strong><small>Role-aware preview</small></div>
+        {summary.map((item, index) => (
+          <div className={`module-summary-card summary-tone-${index + 1}`} key={item.label}>
+            <span>{item.label}</span>
+            <strong>{item.value}</strong>
+            <small>{item.detail}</small>
+          </div>
+        ))}
       </div>
       <article className="card module-table-card">
         <div className="activity-heading">
-          <div><span className="section-kicker">{workspaceName.toUpperCase()}</span><h2>{title}</h2></div>
+          <div>
+            <span className="section-kicker">{workspaceName.toUpperCase()}</span>
+            <h2>{title}</h2>
+            <p className="table-result-count">Showing {filteredRows.length} of {rows.length} records</p>
+          </div>
           <div className="module-tools">
             <label className="table-search">
               <Search size={15} />
@@ -3351,11 +3544,17 @@ function ModulePage({
                 {statuses.map((status) => <option key={status}>{status}</option>)}
               </select>
             )}
+            {actors.length > 0 && (
+              <select aria-label="Filter audit log by user" value={actorFilter} onChange={(event) => setActorFilter(event.target.value)}>
+                <option>All users</option>
+                {actors.map((actor) => <option key={actor}>{actor}</option>)}
+              </select>
+            )}
           </div>
         </div>
         {data ? (
           <div className="table-scroll">
-            <table className="module-table">
+            <table className="module-table has-row-actions">
               <thead><tr>{data.columns.map((column, index) => (
                 <th key={column} scope="col" aria-sort={sortColumn === index ? (sortAscending ? "ascending" : "descending") : "none"}>
                   <button type="button" className="table-sort" onClick={() => sortBy(index)}>{column}<span>{sortColumn === index ? sortAscending ? "↑" : "↓" : "↕"}</span></button>
@@ -3366,7 +3565,7 @@ function ModulePage({
                   <tr key={`${row[0]}-${row[1]}`}>
                     {row.map((cell, index) => {
                       const column = data.columns[index].toLowerCase();
-                      const isStatus = column.includes("status") || column.includes("state");
+                      const isStatus = /status|state|decision/i.test(column);
                       return <td key={`${row[0]}-${index}`}>{isStatus ? <StatusBadge status={cell} /> : cell}</td>;
                     })}
                     <td><button type="button" className="row-action" onClick={() => onRowAction(row)}>{rowActionText(title, row, roleTitle)}</button></td>
@@ -3396,6 +3595,8 @@ function ReportsPage({
 }) {
   const [selectedReport, setSelectedReport] = useState<(typeof reportCatalog)[number] | null>(null);
   const [period, setPeriod] = useState("This month");
+  const [catalogFilter, setCatalogFilter] = useState("All reports");
+  const [catalogSearch, setCatalogSearch] = useState("");
   const [scope, setScope] = useState(role === "Product Owner" ? "Platform" : role === "Firm Administrator" ? "Firm" : "Colombo · Main");
   const [query, setQuery] = useState("");
   const [fromDate, setFromDate] = useState(() => {
@@ -3410,6 +3611,17 @@ function ReportsPage({
     : role === "Firm Administrator"
       ? ["Serendib Holdings", "Serendib Traders", "Serendib Wholesale"]
       : ["Colombo · Main"];
+  const reportCategories = ["All reports", "Financial statements", "Books & transactions", "Customer & supplier"];
+  const visibleReports = reportCatalog.filter((report) => {
+    const title = report.title.toLowerCase();
+    const category = /trial balance|profit|balance sheet|cash flow/.test(title)
+      ? "Financial statements"
+      : /customer|supplier|receivable|payable/.test(title)
+        ? "Customer & supplier"
+        : "Books & transactions";
+    return (catalogFilter === "All reports" || category === catalogFilter)
+      && `${report.title} ${report.desc}`.toLowerCase().includes(catalogSearch.trim().toLowerCase());
+  });
   const reportData = selectedReport ? dataByModule[selectedReport.source] : undefined;
   const today = new Date();
   const [rangeStart, rangeEnd] = getReportDateRange(period, today, fromDate, toDate);
@@ -3471,18 +3683,58 @@ function ReportsPage({
         </div>
       </div>
       {period === "Custom dates" && fromDate > toDate && <p className="form-error" role="alert">Start date must be on or before end date.</p>}
-      <div className="report-grid">
-        {reportCatalog.map((report) => {
-          const Icon = report.icon;
-          return (
-          <article className={`card report-card${selectedReport?.title === report.title ? " selected" : ""}`} key={report.title}>
-            <span className="report-icon"><Icon size={19} /></span>
-            <div className="report-copy"><span>{scope} · {period}</span><h2>{report.title}</h2><p>{report.desc}</p></div>
-            <button className="report-open" type="button" onClick={() => { setSelectedReport(report); setQuery(""); }} aria-label={`Open ${report.title} report`}><ArrowRight size={17} /></button>
-          </article>
-          );
-        })}
-      </div>
+      <section className="report-catalog" aria-label="Report catalogue">
+        <div className="report-catalog-heading">
+          <div>
+            <span className="section-kicker">REPORT LIBRARY</span>
+            <h2>Choose a report</h2>
+            <p>Start with a standard statement or browse activity by book.</p>
+          </div>
+          <label className="table-search report-catalog-search">
+            <Search size={16} />
+            <input value={catalogSearch} onChange={(event) => setCatalogSearch(event.target.value)} placeholder="Find a report" aria-label="Search reports" />
+          </label>
+        </div>
+        <div className="report-category-tabs" role="group" aria-label="Filter report categories">
+          {reportCategories.map((category) => (
+            <button
+              type="button"
+              key={category}
+              className={`report-category-tab${catalogFilter === category ? " active" : ""}`}
+              aria-pressed={catalogFilter === category}
+              onClick={() => setCatalogFilter(category)}
+            >
+              {category}
+            </button>
+          ))}
+          <span className="report-catalog-count">{visibleReports.length} reports</span>
+        </div>
+        <div className="report-grid">
+          {visibleReports.map((report) => {
+            const Icon = report.icon;
+            return (
+              <button
+                type="button"
+                className={`card report-card${selectedReport?.title === report.title ? " selected" : ""}`}
+                key={report.title}
+                onClick={() => { setSelectedReport(report); setQuery(""); }}
+                aria-pressed={selectedReport?.title === report.title}
+              >
+                <span className="report-icon"><Icon size={19} /></span>
+                <div className="report-copy"><span>{scope} · {period}</span><h2>{report.title}</h2><p>{report.desc}</p></div>
+                <span className="report-open" aria-hidden="true"><ArrowRight size={17} /></span>
+              </button>
+            );
+          })}
+          {visibleReports.length === 0 && (
+            <div className="report-empty">
+              <Search size={18} />
+              <strong>No reports match your search</strong>
+              <span>Try a different name or category.</span>
+            </div>
+          )}
+        </div>
+      </section>
       {selectedReport && reportData && (
         <article className="card report-detail">
           <div className="activity-heading">
