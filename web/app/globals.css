@@ -3892,6 +3892,12 @@ button:disabled {
   box-shadow: 0 0 0 3px rgba(22, 131, 93, 0.08);
 }
 
+.auth-input-wrap input:focus,
+.auth-input-wrap input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
 .role-choice {
   min-height: 60px;
 }
