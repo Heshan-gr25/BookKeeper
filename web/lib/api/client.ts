@@ -51,6 +51,8 @@ export interface MeResponse {
 
 const ACCESS_TOKEN_KEY = "bookkeeper_access_token";
 const REFRESH_TOKEN_KEY = "bookkeeper_refresh_token";
+const ADMIN_ACCESS_TOKEN_KEY = "bookkeeper_admin_access_token";
+const ADMIN_REFRESH_TOKEN_KEY = "bookkeeper_admin_refresh_token";
 
 export function getStoredTokens(): { accessToken: string | null; refreshToken: string | null } {
   if (typeof window === "undefined") {
@@ -72,6 +74,28 @@ export function clearStoredTokens(): void {
   if (typeof window === "undefined") return;
   window.localStorage.removeItem(ACCESS_TOKEN_KEY);
   window.localStorage.removeItem(REFRESH_TOKEN_KEY);
+}
+
+export function getStoredAdminTokens(): { accessToken: string | null; refreshToken: string | null } {
+  if (typeof window === "undefined") {
+    return { accessToken: null, refreshToken: null };
+  }
+  return {
+    accessToken: window.localStorage.getItem(ADMIN_ACCESS_TOKEN_KEY),
+    refreshToken: window.localStorage.getItem(ADMIN_REFRESH_TOKEN_KEY),
+  };
+}
+
+export function saveStoredAdminTokens(accessToken: string, refreshToken: string): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(ADMIN_ACCESS_TOKEN_KEY, accessToken);
+  window.localStorage.setItem(ADMIN_REFRESH_TOKEN_KEY, refreshToken);
+}
+
+export function clearStoredAdminTokens(): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.removeItem(ADMIN_ACCESS_TOKEN_KEY);
+  window.localStorage.removeItem(ADMIN_REFRESH_TOKEN_KEY);
 }
 
 // apiFetch is the shared typed HTTP wrapper pointing to NEXT_PUBLIC_API_URL.

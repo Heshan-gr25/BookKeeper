@@ -1293,6 +1293,10 @@ function LoginScreen({
     setSubmitting(true);
     try {
       const resp = await loginWithPassword(tenantDomain.trim().toLowerCase(), email.trim(), password);
+      if (resp.user.role === "product_owner") {
+        setAuthError("Product Owner accounts must sign in at the /admin backoffice.");
+        return;
+      }
       saveStoredTokens(resp.access_token, resp.refresh_token);
       onAuthenticated(resp);
     } catch (err) {
@@ -1479,6 +1483,10 @@ export default function AppDashboard() {
       try {
         if (accessToken) {
           const me = await fetchCurrentUser(accessToken);
+          if (me.user.role === "product_owner") {
+            clearStoredTokens();
+            return;
+          }
           if (active) {
             setAuthUser(me.user);
             setAuthTenant(me.tenant);
@@ -1491,6 +1499,10 @@ export default function AppDashboard() {
       if (refreshToken) {
         try {
           const refreshed = await refreshAuthTokens(refreshToken);
+          if (refreshed.user.role === "product_owner") {
+            clearStoredTokens();
+            return;
+          }
           saveStoredTokens(refreshed.access_token, refreshed.refresh_token);
           if (active) {
             setAuthUser(refreshed.user);
@@ -2619,14 +2631,6 @@ export default function AppDashboard() {
         </header>
 
         <div className="page-content">
-          <div className="preview-notice">
-            <Sparkles size={15} />
-            <span><strong>Role preview</strong> · sample data only; no authentication or accounting API is connected</span>
-            <button type="button" aria-label="Dismiss preview notice" onClick={(event) => event.currentTarget.parentElement?.remove()}>
-              <X size={15} />
-            </button>
-          </div>
-
           {activePage === "Dashboard" && isPlatformRole ? (
             <ManagementDashboard role={role} onNavigate={showPage} />
           ) : activePage === "Dashboard" ? (
