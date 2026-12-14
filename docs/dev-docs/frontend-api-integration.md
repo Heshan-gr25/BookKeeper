@@ -28,9 +28,10 @@
 
 ## 2. Authentication & Session Flow
 
-### Register Firm + Initial Admin — `POST /api/v1/auth/register`
+### Onboard Firm + Initial Admin (Product Owner Only) — `POST /api/v1/admin/firms`
+*(Public self-registration is disabled. Product Owner signs in at `/admin` — local dev default: domain `platform`, `owner@bookkeeper.lk` / `Owner#2026!` — and calls `POST /api/v1/admin/firms` with Bearer token.)*
 ```json
-// Request
+// Request (Authorization: Bearer <product_owner_token>)
 {
   "company_name": "Acme Lanka Pvt Ltd",
   "domain": "acme",
@@ -40,18 +41,6 @@
 
 // Response (201 Created)
 {
-  "access_token": "eyJhbGciOiJSUzI1NiIs...",
-  "refresh_token": "opaque-base64url-token",
-  "token_type": "Bearer",
-  "expires_in": 900,
-  "user": {
-    "id": "uuid",
-    "tenant_id": "uuid",
-    "email": "admin@acme.lk",
-    "role": "firm_admin",
-    "status": "active",
-    "permissions": ["businesses:manage", "branches:manage", "users:manage", "journal:approve", "reports:view", "audit:view", "subscription:manage"]
-  },
   "tenant": {
     "id": "uuid",
     "type": "firm",
@@ -59,6 +48,13 @@
     "domain": "acme",
     "status": "active",
     "metadata": { "currency": "LKR", "vat_rate": 15.0 }
+  },
+  "user": {
+    "id": "uuid",
+    "tenant_id": "uuid",
+    "email": "admin@acme.lk",
+    "role": "firm_admin",
+    "status": "active"
   }
 }
 ```

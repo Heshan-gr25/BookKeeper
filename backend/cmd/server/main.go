@@ -74,6 +74,11 @@ func main() {
 	approvalSvc := service.NewApprovalService(approvalRepo, auditSvc)
 	journalSvc := service.NewJournalService(journalRepo, auditSvc)
 
+	if err := authSvc.BootstrapProductOwner(ctx, cfg.ProductOwnerDomain, cfg.ProductOwnerEmail, cfg.ProductOwnerPassword); err != nil {
+		logger.Error("product owner bootstrap failed", slog.Any("error", err))
+		os.Exit(1)
+	}
+
 	authHandler := handler.NewAuthHandler(authSvc)
 	auditHandler := handler.NewAuditHandler(auditSvc)
 	subHandler := handler.NewSubscriptionHandler(subSvc)
