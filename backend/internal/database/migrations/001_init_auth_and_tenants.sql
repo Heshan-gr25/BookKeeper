@@ -1,3 +1,4 @@
+-- +goose Up
 -- 001_init_auth_and_tenants.sql
 -- Phase 1: Multi-tenant hierarchy, users, refresh tokens, and RLS policies.
 
@@ -77,3 +78,10 @@ CREATE POLICY refresh_tokens_tenant_isolation ON refresh_tokens
         OR current_setting('app.tenant_id', true) = ''
         OR tenant_id::text = current_setting('app.tenant_id', true)
     );
+
+-- +goose Down
+DROP POLICY IF EXISTS refresh_tokens_tenant_isolation ON refresh_tokens;
+DROP POLICY IF EXISTS users_tenant_isolation ON users;
+DROP TABLE IF EXISTS refresh_tokens;
+DROP TABLE IF EXISTS users;
+DROP TABLE IF EXISTS tenants;

@@ -2,10 +2,12 @@ package handler
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/google/uuid"
 
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/middleware"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/service"
 )
 
@@ -114,4 +116,45 @@ func (h *SubscriptionHandler) UpdateStatus(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, sub)
+}
+
+// ListPayments handles GET /api/v1/subscriptions/payments?tenant_id=...
+func (h *SubscriptionHandler) ListPayments(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	var targetTenantID *uuid.UUID
+	if raw := r.URL.Query().Get("tenant_id"); raw != "" {
+		parsed, err := uuid.Parse(raw)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid tenant_id"})
+			return
+		}
+		targetTenantID = &parsed
+	}
+	payments, err := h.subService.ListPayments(r.Context(), ac.TenantID, targetTenantID)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	if payments == nil {
+		payments = []*models.SubscriptionPayment{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"payments": payments})
+}
+
+// ListExpiring handles GET /api/v1/subscriptions/expiring?days=7 for Product Owner / Firm Admin renewal alerts.
+func (h *SubscriptionHandler) ListExpiring(w http.ResponseWriter, r *http.Request) {
+	days, _ := strconv.Atoi(r.URL.Query().Get("days"))
+	subs, err := h.subService.ListExpiringSoon(r.Context(), days)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	if subs == nil {
+		subs = []*models.Subscription{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"subscriptions": subs})
 }

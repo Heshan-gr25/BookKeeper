@@ -59,18 +59,20 @@ type AuthTokensResponse struct {
 	Tenant       *models.Tenant `json:"tenant"`
 }
 
-// AuthService coordinates authentication, token rotation, lockout, and tenant/user management rules.
+// AuthService coordinates authentication, token rotation, lockout, audit logging, and tenant/user management rules.
 type AuthService struct {
 	repo       *repository.AuthRepository
 	jwtMgr     *utils.JWTManager
+	audit      *AuditService
 	refreshTTL time.Duration
 	appEnv     string
 }
 
-func NewAuthService(repo *repository.AuthRepository, jwtMgr *utils.JWTManager, refreshDays int, appEnv string) *AuthService {
+func NewAuthService(repo *repository.AuthRepository, jwtMgr *utils.JWTManager, audit *AuditService, refreshDays int, appEnv string) *AuthService {
 	return &AuthService{
 		repo:       repo,
 		jwtMgr:     jwtMgr,
+		audit:      audit,
 		refreshTTL: time.Duration(refreshDays) * 24 * time.Hour,
 		appEnv:     appEnv,
 	}
@@ -102,7 +104,10 @@ func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*AuthToke
 		return nil, err
 	}
 
-	// Step 4: Issue RS256 access token + 30-day rotating refresh token.
+	// Step 4: Log registration audit event and issue RS256 access token + 30-day rotating refresh token.
+	s.logAudit(ctx, tenant.ID, &user.ID, user.Email, user.Role, "AUTH.REGISTER", "tenants", tenant.ID.String(), "CREATE", "success", map[string]any{
+		"domain": in.Domain,
+	})
 	return s.issueTokens(ctx, tenant, user)
 }
 
@@ -144,14 +149,16 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*AuthTokensResp
 	if user.LockedUntil != nil && user.LockedUntil.After(time.Now().UTC()) {
 		return nil, ErrAccountLocked
 	}
-	// Step 5: Verify bcrypt password; record failed attempt on mismatch to enforce lockout.
+	// Step 5: Verify bcrypt password; record failed attempt and audit log on mismatch to enforce lockout.
 	if !utils.VerifyPassword(user.PasswordHash, in.Password) {
 		_ = s.repo.RecordFailedLogin(ctx, user.TenantID, user.ID, maxFailedLoginAttempts, loginLockoutDuration)
+		s.logAudit(ctx, user.TenantID, &user.ID, user.Email, user.Role, "AUTH.LOGIN_FAILED", "users", user.ID.String(), "LOGIN", "failed", nil)
 		return nil, ErrInvalidCredentials
 	}
 
-	// Step 6: Clear any previous failure count, stamp last_login_at, and issue new tokens.
+	// Step 6: Clear any previous failure count, stamp last_login_at, log AUTH.LOGIN, and issue new tokens.
 	_ = s.repo.ResetLoginFailuresAndTouchLastLogin(ctx, user.TenantID, user.ID)
+	s.logAudit(ctx, user.TenantID, &user.ID, user.Email, user.Role, "AUTH.LOGIN", "users", user.ID.String(), "LOGIN", "success", nil)
 	return s.issueTokens(ctx, userTenant, user)
 }
 
@@ -209,7 +216,11 @@ func (s *AuthService) ChangePassword(ctx context.Context, tenantID, userID uuid.
 	if err != nil {
 		return err
 	}
-	return s.repo.UpdatePasswordHashAndRevokeTokens(ctx, tenantID, userID, newHash)
+	if err := s.repo.UpdatePasswordHashAndRevokeTokens(ctx, tenantID, userID, newHash); err != nil {
+		return err
+	}
+	s.logAudit(ctx, tenantID, &userID, user.Email, user.Role, "AUTH.PASSWORD_CHANGE", "users", userID.String(), "UPDATE", "success", nil)
+	return nil
 }
 
 // RequestPasswordReset generates a one-time reset token. In development it returns the raw token for testing.
@@ -371,7 +382,123 @@ func (s *AuthService) UpdateUserStatus(ctx context.Context, actorRole string, ac
 		return nil, ErrForbiddenRole
 	}
 
-	return s.repo.UpdateUserStatus(ctx, target.TenantID, targetUserID, status)
+	updated, err := s.repo.UpdateUserStatus(ctx, target.TenantID, targetUserID, status)
+	if err != nil {
+		return nil, err
+	}
+	s.logAudit(ctx, target.TenantID, nil, "", actorRole, "DATA.USER_STATUS_CHANGE", "users", targetUserID.String(), "UPDATE", "success", map[string]any{
+		"status": status,
+	})
+	return updated, nil
+}
+
+// UpdateUserRole reassigns a descendant user's role while enforcing strict role-rank hierarchy.
+func (s *AuthService) UpdateUserRole(ctx context.Context, actorID uuid.UUID, actorEmail, actorRole string, actorTenantID, targetUserID uuid.UUID, newRole string) (*models.User, error) {
+	if !models.IsValidRole(newRole) {
+		return nil, ErrInvalidInput
+	}
+	if !models.CanManageRole(actorRole, newRole) {
+		return nil, ErrForbiddenRole
+	}
+
+	target, err := s.repo.FindUserByIDInHierarchy(ctx, actorTenantID, targetUserID)
+	if err != nil {
+		return nil, err
+	}
+	if !models.CanManageRole(actorRole, target.Role) {
+		return nil, ErrForbiddenRole
+	}
+
+	updated, err := s.repo.UpdateUserRole(ctx, target.TenantID, targetUserID, newRole)
+	if err != nil {
+		return nil, err
+	}
+	s.logAudit(ctx, target.TenantID, &actorID, actorEmail, actorRole, "DATA.USER_ROLE_CHANGE", "users", targetUserID.String(), "UPDATE", "success", map[string]any{
+		"from_role": target.Role,
+		"to_role":   newRole,
+	})
+	return updated, nil
+}
+
+// UpdateTenant updates a tenant's name and/or metadata (verified inside actor's hierarchy, or any tenant for product_owner).
+func (s *AuthService) UpdateTenant(ctx context.Context, actorID uuid.UUID, actorEmail, actorRole string, actorTenantID, targetTenantID uuid.UUID, name string, metadata map[string]any) (*models.Tenant, error) {
+	name = strings.TrimSpace(name)
+	if name == "" && len(metadata) == 0 {
+		return nil, ErrInvalidInput
+	}
+	if actorRole != models.RoleProductOwner {
+		allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, targetTenantID)
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			return nil, ErrForbiddenTenant
+		}
+	}
+	updated, err := s.repo.UpdateTenant(ctx, targetTenantID, name, metadata)
+	if err != nil {
+		return nil, err
+	}
+	s.logAudit(ctx, targetTenantID, &actorID, actorEmail, actorRole, "DATA.TENANT_UPDATE", "tenants", targetTenantID.String(), "UPDATE", "success", map[string]any{
+		"name": updated.Name,
+	})
+	return updated, nil
+}
+
+// UpdateTenantStatus activates, deactivates, or suspends a tenant (product_owner can manage any firm; firm_admin manages descendants).
+func (s *AuthService) UpdateTenantStatus(ctx context.Context, actorID uuid.UUID, actorEmail, actorRole string, actorTenantID, targetTenantID uuid.UUID, status string) (*models.Tenant, error) {
+	status = strings.ToLower(strings.TrimSpace(status))
+	if status != "active" && status != "inactive" && status != "suspended" {
+		return nil, ErrInvalidInput
+	}
+	if actorRole != models.RoleProductOwner {
+		if targetTenantID == actorTenantID {
+			return nil, ErrForbiddenTenant
+		}
+		allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, targetTenantID)
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			return nil, ErrForbiddenTenant
+		}
+	}
+	updated, err := s.repo.UpdateTenantStatus(ctx, targetTenantID, status)
+	if err != nil {
+		return nil, err
+	}
+	s.logAudit(ctx, targetTenantID, &actorID, actorEmail, actorRole, "DATA.TENANT_STATUS_CHANGE", "tenants", targetTenantID.String(), "UPDATE", "success", map[string]any{
+		"status": status,
+	})
+	return updated, nil
+}
+
+// ListAllFirms returns all Firm tenants across the platform (Product Owner only).
+func (s *AuthService) ListAllFirms(ctx context.Context) ([]*models.Tenant, error) {
+	return s.repo.ListAllFirms(ctx)
+}
+
+// ListAllPlatformUsers returns all users across all firms for Product Owner monitoring.
+func (s *AuthService) ListAllPlatformUsers(ctx context.Context) ([]*models.User, error) {
+	return s.repo.ListAllPlatformUsers(ctx)
+}
+
+func (s *AuthService) logAudit(ctx context.Context, tenantID uuid.UUID, actorID *uuid.UUID, email, role, eventType, resourceType, resourceID, action, status string, meta map[string]any) {
+	if s.audit == nil {
+		return
+	}
+	_ = s.audit.Log(ctx, &models.AuditLog{
+		TenantID:     tenantID,
+		EventType:    eventType,
+		ActorID:      actorID,
+		ActorEmail:   email,
+		ActorRole:    role,
+		ResourceType: resourceType,
+		ResourceID:   resourceID,
+		Action:       action,
+		Status:       status,
+		Metadata:     meta,
+	})
 }
 
 func (s *AuthService) issueTokens(ctx context.Context, tenant *models.Tenant, user *models.User) (*AuthTokensResponse, error) {

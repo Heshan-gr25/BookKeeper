@@ -491,3 +491,146 @@ func (r *AuthRepository) CreateUser(ctx context.Context, tenantID uuid.UUID, ema
 	user.Permissions = models.PermissionsForRole(user.Role)
 	return user, nil
 }
+
+// UpdateUserRole changes a user's RBAC role and revokes active refresh tokens so new permissions take effect immediately.
+func (r *AuthRepository) UpdateUserRole(ctx context.Context, tenantID, userID uuid.UUID, newRole string) (*models.User, error) {
+	user := &models.User{}
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `
+			UPDATE users
+			SET role = $2
+			WHERE id = $1
+			RETURNING id, tenant_id, email, password_hash, role, status, failed_login_attempts, locked_until, created_at, last_login_at
+		`, userID, newRole).Scan(
+			&user.ID, &user.TenantID, &user.Email, &user.PasswordHash,
+			&user.Role, &user.Status, &user.FailedLoginAttempts, &user.LockedUntil,
+			&user.CreatedAt, &user.LastLoginAt,
+		); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE refresh_tokens SET revoked_at = NOW()
+			WHERE user_id = $1 AND revoked_at IS NULL
+		`, userID)
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	user.Permissions = models.PermissionsForRole(user.Role)
+	return user, nil
+}
+
+// UpdateTenant updates a tenant's display name and/or JSONB metadata (e.g., VAT rate, branch settings).
+func (r *AuthRepository) UpdateTenant(ctx context.Context, tenantID uuid.UUID, name string, metadata map[string]any) (*models.Tenant, error) {
+	var metaBytes []byte
+	if metadata != nil {
+		metaBytes, _ = json.Marshal(metadata)
+	}
+	tenant := &models.Tenant{}
+	var outMeta []byte
+	err := r.db.Pool.QueryRow(ctx, `
+		UPDATE tenants
+		SET name = CASE WHEN $2 <> '' THEN $2 ELSE name END,
+		    metadata = CASE WHEN $3::jsonb IS NOT NULL THEN metadata || $3::jsonb ELSE metadata END,
+		    updated_at = NOW()
+		WHERE id = $1
+		RETURNING id, type, name, parent_id, domain, status, metadata, created_at, updated_at
+	`, tenantID, name, metaBytes).Scan(
+		&tenant.ID, &tenant.Type, &tenant.Name, &tenant.ParentID,
+		&tenant.Domain, &tenant.Status, &outMeta, &tenant.CreatedAt, &tenant.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal(outMeta, &tenant.Metadata)
+	return tenant, nil
+}
+
+// UpdateTenantStatus updates a tenant's status (active, inactive, suspended).
+func (r *AuthRepository) UpdateTenantStatus(ctx context.Context, tenantID uuid.UUID, status string) (*models.Tenant, error) {
+	tenant := &models.Tenant{}
+	var outMeta []byte
+	err := r.db.Pool.QueryRow(ctx, `
+		UPDATE tenants
+		SET status = $2, updated_at = NOW()
+		WHERE id = $1
+		RETURNING id, type, name, parent_id, domain, status, metadata, created_at, updated_at
+	`, tenantID, status).Scan(
+		&tenant.ID, &tenant.Type, &tenant.Name, &tenant.ParentID,
+		&tenant.Domain, &tenant.Status, &outMeta, &tenant.CreatedAt, &tenant.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal(outMeta, &tenant.Metadata)
+	return tenant, nil
+}
+
+// ListAllFirms returns all Firm-level tenants across the platform (Product Owner backoffice).
+func (r *AuthRepository) ListAllFirms(ctx context.Context) ([]*models.Tenant, error) {
+	rows, err := r.db.Pool.Query(ctx, `
+		SELECT id, type, name, parent_id, domain, status, metadata, created_at, updated_at
+		FROM tenants
+		WHERE type = 'firm'
+		ORDER BY created_at DESC
+		LIMIT 200
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var firms []*models.Tenant
+	for rows.Next() {
+		t := &models.Tenant{}
+		var metaBytes []byte
+		if err := rows.Scan(
+			&t.ID, &t.Type, &t.Name, &t.ParentID,
+			&t.Domain, &t.Status, &metaBytes, &t.CreatedAt, &t.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(metaBytes, &t.Metadata)
+		firms = append(firms, t)
+	}
+	return firms, rows.Err()
+}
+
+// ListAllPlatformUsers returns users across all tenants for Product Owner monitoring (password hashes omitted in JSON).
+func (r *AuthRepository) ListAllPlatformUsers(ctx context.Context) ([]*models.User, error) {
+	rows, err := r.db.Pool.Query(ctx, `
+		SELECT id, tenant_id, email, password_hash, role, status, failed_login_attempts, locked_until, created_at, last_login_at
+		FROM users
+		ORDER BY created_at DESC
+		LIMIT 200
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var users []*models.User
+	for rows.Next() {
+		u := &models.User{}
+		if err := rows.Scan(
+			&u.ID, &u.TenantID, &u.Email, &u.PasswordHash,
+			&u.Role, &u.Status, &u.FailedLoginAttempts, &u.LockedUntil,
+			&u.CreatedAt, &u.LastLoginAt,
+		); err != nil {
+			return nil, err
+		}
+		u.Permissions = models.PermissionsForRole(u.Role)
+		users = append(users, u)
+	}
+	return users, rows.Err()
+}

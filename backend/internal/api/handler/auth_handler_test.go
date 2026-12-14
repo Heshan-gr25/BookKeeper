@@ -24,15 +24,17 @@ func TestHandleServiceErrorStatusMapping(t *testing.T) {
 		{service.ErrForbiddenRole, http.StatusForbidden},
 		{service.ErrForbiddenTenant, http.StatusForbidden},
 		{service.ErrTenantInactive, http.StatusForbidden},
+		{service.ErrSelfApproval, http.StatusForbidden},
 		{repository.ErrNotFound, http.StatusNotFound},
 		{repository.ErrConflict, http.StatusConflict},
+		{service.ErrInvalidTransition, http.StatusConflict},
 		{service.ErrAccountLocked, http.StatusTooManyRequests},
 		{errors.New("unexpected"), http.StatusInternalServerError},
 	}
 
 	for _, tc := range cases {
 		rec := httptest.NewRecorder()
-		handleServiceError(rec, tc.err)
+		HandleServiceError(rec, tc.err)
 		if rec.Code != tc.wantStatus {
 			t.Errorf("handleServiceError(%v) = %d, want %d", tc.err, rec.Code, tc.wantStatus)
 		}
@@ -40,12 +42,12 @@ func TestHandleServiceErrorStatusMapping(t *testing.T) {
 }
 
 func TestDecodeJSONRejectsOversizedBody(t *testing.T) {
-	oversized := bytes.Repeat([]byte("a"), maxRequestBodyBytes+1024)
+	oversized := bytes.Repeat([]byte("a"), MaxRequestBodyBytes+1024)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader(oversized))
 	rec := httptest.NewRecorder()
 
 	var dst map[string]any
-	if err := decodeJSON(rec, req, &dst); err == nil {
+	if err := DecodeJSON(rec, req, &dst); err == nil {
 		t.Fatal("expected error for body larger than 1 MiB")
 	}
 }

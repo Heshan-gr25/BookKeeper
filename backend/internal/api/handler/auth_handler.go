@@ -300,6 +300,116 @@ func (h *AuthHandler) UpdateUserStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, user)
 }
 
+// UpdateUserRole handles PATCH /api/v1/users/{id}/role to reassign a staff member's RBAC role.
+func (h *AuthHandler) UpdateUserRole(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	userID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid user id"})
+		return
+	}
+	var body struct {
+		Role string `json:"role"`
+	}
+	if err := DecodeJSON(w, r, &body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
+		return
+	}
+	user, err := h.authService.UpdateUserRole(r.Context(), ac.UserID, ac.Email, ac.Role, ac.TenantID, userID, body.Role)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, user)
+}
+
+// UpdateTenant handles PATCH /api/v1/tenants/{id} to update a tenant's name or settings metadata.
+func (h *AuthHandler) UpdateTenant(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	tenantID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid tenant id"})
+		return
+	}
+	var body struct {
+		Name     string         `json:"name"`
+		Metadata map[string]any `json:"metadata,omitempty"`
+	}
+	if err := DecodeJSON(w, r, &body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
+		return
+	}
+	tenant, err := h.authService.UpdateTenant(r.Context(), ac.UserID, ac.Email, ac.Role, ac.TenantID, tenantID, body.Name, body.Metadata)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, tenant)
+}
+
+// UpdateTenantStatus handles PATCH /api/v1/tenants/{id}/status to activate, deactivate, or suspend a tenant.
+func (h *AuthHandler) UpdateTenantStatus(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	tenantID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid tenant id"})
+		return
+	}
+	var body struct {
+		Status string `json:"status"`
+	}
+	if err := DecodeJSON(w, r, &body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
+		return
+	}
+	tenant, err := h.authService.UpdateTenantStatus(r.Context(), ac.UserID, ac.Email, ac.Role, ac.TenantID, tenantID, body.Status)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, tenant)
+}
+
+// AdminListFirms handles GET /api/v1/admin/firms for Product Owner platform overview.
+func (h *AuthHandler) AdminListFirms(w http.ResponseWriter, r *http.Request) {
+	firms, err := h.authService.ListAllFirms(r.Context())
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	if firms == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"firms": []any{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"firms": firms})
+}
+
+// AdminListUsers handles GET /api/v1/admin/users for Product Owner user status monitoring.
+func (h *AuthHandler) AdminListUsers(w http.ResponseWriter, r *http.Request) {
+	users, err := h.authService.ListAllPlatformUsers(r.Context())
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	if users == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"users": []any{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"users": users})
+}
+
 func HandleServiceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, service.ErrInvalidInput),
@@ -311,7 +421,8 @@ func HandleServiceError(w http.ResponseWriter, err error) {
 	case errors.Is(err, service.ErrTenantInactive),
 		errors.Is(err, service.ErrUserInactive),
 		errors.Is(err, service.ErrForbiddenRole),
-		errors.Is(err, service.ErrForbiddenTenant):
+		errors.Is(err, service.ErrForbiddenTenant),
+		errors.Is(err, service.ErrSelfApproval):
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 	case errors.Is(err, repository.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
