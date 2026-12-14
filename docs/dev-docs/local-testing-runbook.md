@@ -1,0 +1,124 @@
+# Local Testing & Demo Smoke-Test Runbook
+
+**Audience:** All 4 developers (Sahan, Heshan, Kavishaka, Shehan)
+
+---
+
+## 1. Automated Verification (No Docker Required)
+
+Run these before every Pull Request:
+
+```powershell
+# Backend static checks, unit tests (backend/tests/), and compile check
+cd backend
+go vet ./...
+go test -v -count=1 ./tests/...
+go build ./cmd/server
+
+# Frontend TypeScript check
+cd ..\web
+pnpm install
+pnpm type-check
+```
+
+---
+
+## 2. Boot Full Local Stack (Requires Docker Desktop)
+
+```powershell
+# 1. Start PostgreSQL 15 & Redis 7
+docker compose up -d
+docker compose ps
+
+# 2. Start Go API (auto-applies Goose migrations 001–006 on startup)
+cd backend
+go run ./cmd/server
+
+# 3. In a second terminal, start Next.js frontend
+cd web
+pnpm dev
+```
+
+- Backend health: `http://localhost:8080/api/v1/health`
+- Frontend app: `http://localhost:3000`
+
+---
+
+## 3. 5-Minute End-to-End Smoke Test (`curl` / PowerShell)
+
+### Step 1 — Register a Firm + Admin
+```bash
+curl -s -X POST http://localhost:8080/api/v1/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"company_name":"Acme Lanka","domain":"acme","email":"admin@acme.lk","password":"BookKeeper#2026"}'
+```
+Copy `access_token` as `ADMIN_TOKEN`.
+
+### Step 2 — Create a Child Branch
+```bash
+curl -s -X POST http://localhost:8080/api/v1/tenants \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"type":"branch","name":"Colombo Main Branch"}'
+```
+Copy the returned branch `id` as `BRANCH_ID`.
+
+### Step 3 — Create a Branch Admin & Accountant
+```bash
+curl -s -X POST http://localhost:8080/api/v1/users \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"email\":\"branchadmin@acme.lk\",\"password\":\"BookKeeper#2026\",\"role\":\"branch_admin\",\"tenant_id\":\"$BRANCH_ID\"}"
+
+curl -s -X POST http://localhost:8080/api/v1/users \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"email\":\"accountant@acme.lk\",\"password\":\"BookKeeper#2026\",\"role\":\"accountant\",\"tenant_id\":\"$BRANCH_ID\"}"
+```
+
+### Step 4 — Verify Branch User Login (Recursive Hierarchy Lookup)
+```bash
+curl -s -X POST http://localhost:8080/api/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"tenant_domain":"acme","email":"accountant@acme.lk","password":"BookKeeper#2026"}'
+```
+Copy `access_token` as `ACC_TOKEN`.
+
+### Step 5 — Test Approval Workflow & RBAC (`accountant` submits, `branch_admin` approves & posts)
+```bash
+# Accountant submits an approval request
+curl -s -X POST http://localhost:8080/api/v1/approvals \
+  -H "Authorization: Bearer $ACC_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"entity_type":"journal_entry","entity_id":"11111111-1111-1111-1111-111111111111","summary":"Office Rent","amount_lkr":"50000.00"}'
+```
+- Trying to self-approve with `ACC_TOKEN` → expect **`403 Forbidden`** (`submitter cannot approve their own request`).
+- Trying to post with `ACC_TOKEN` → expect **`403 Forbidden`** (`missing required permission: journal:post`).
+- Logging in as `branchadmin@acme.lk` → `POST /api/v1/approvals/{id}/approve` → `POST /api/v1/approvals/{id}/post` → expect **`200 OK`**.
+
+### Step 6 — Test Audit Logs & CSV Export
+```bash
+curl -s http://localhost:8080/api/v1/audit-logs \
+  -H "Authorization: Bearer $ADMIN_TOKEN"
+
+curl -s "http://localhost:8080/api/v1/audit-logs?format=csv" \
+  -H "Authorization: Bearer $ADMIN_TOKEN"
+```
+
+### Step 7 — Test Read-Only Lockout on Expired Subscription (`402`)
+```bash
+# Set branch subscription to expired
+curl -s -X PUT http://localhost:8080/api/v1/subscriptions \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"tenant_id\":\"$BRANCH_ID\",\"plan\":\"starter\",\"status\":\"expired\"}"
+
+# GET still succeeds (200 OK - read-only mode)
+curl -i http://localhost:8080/api/v1/approvals -H "Authorization: Bearer $ACC_TOKEN"
+
+# POST returns 402 Payment Required
+curl -i -X POST http://localhost:8080/api/v1/approvals \
+  -H "Authorization: Bearer $ACC_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"entity_type":"journal_entry","entity_id":"22222222-2222-2222-2222-222222222222","summary":"Blocked","amount_lkr":"100.00"}'
+```
