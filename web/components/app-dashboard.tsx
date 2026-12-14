@@ -38,6 +38,21 @@ import {
 } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ApiStatusBadge } from "@/components/api-status-badge";
+import {
+  type ApiRole,
+  type AuthTenant,
+  type AuthTokensResponse,
+  type AuthUser,
+  clearStoredTokens,
+  fetchCurrentUser,
+  getStoredTokens,
+  loginWithPassword,
+  logoutSession,
+  refreshAuthTokens,
+  registerFirmAccount,
+  requestPasswordReset,
+  saveStoredTokens,
+} from "@/lib/api/client";
 import { getVatRatePercent } from "@/lib/config";
 
 type ActivityItem = {
@@ -1217,72 +1232,136 @@ function money(amount: number) {
   }).format(amount);
 }
 
-function RoleChoices({
-  selectedRole,
-  onSelectRole,
-}: {
-  selectedRole: UserRole;
-  onSelectRole: (role: UserRole) => void;
-}) {
-  return (
-    <div className="role-choice-grid" role="group" aria-label="Choose a role to preview">
-      {userRoles.map((role) => {
-        const profile = roleProfiles[role];
-        const Icon = profile.icon;
-        return (
-          <button
-            type="button"
-            className={`role-choice${selectedRole === role ? " selected" : ""}`}
-            key={role}
-            aria-pressed={selectedRole === role}
-            onClick={() => onSelectRole(role)}
-          >
-            <span className="role-choice-icon"><Icon size={17} /></span>
-            <span className="role-choice-copy">
-              <strong>{role}</strong>
-              <small>{profile.scope}</small>
-            </span>
-            <span className="role-choice-indicator" aria-hidden="true" />
-          </button>
-        );
-      })}
-    </div>
-  );
+function mapApiRoleToUserRole(apiRole: ApiRole): UserRole {
+  switch (apiRole) {
+    case "product_owner":
+      return "Product Owner";
+    case "firm_admin":
+      return "Firm Administrator";
+    case "branch_admin":
+      return "Branch Admin";
+    case "accountant":
+      return "Accountant";
+    case "cashier":
+      return "Cashier";
+    case "salesperson":
+      return "Salesperson";
+    case "viewer":
+      return "Viewer";
+    default:
+      return "Viewer";
+  }
+}
+
+function initialsFromEmail(email: string): string {
+  const local = email.split("@")[0] ?? "BK";
+  const parts = local.split(/[._-]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
+  return local.slice(0, 2).toUpperCase() || "BK";
 }
 
 function LoginScreen({
-  selectedRole,
-  onSelectRole,
-  onPreview,
+  onAuthenticated,
 }: {
-  selectedRole: UserRole;
-  onSelectRole: (role: UserRole) => void;
-  onPreview: () => void;
+  onAuthenticated: (resp: AuthTokensResponse) => void;
 }) {
-  const selectedProfile = roleProfiles[selectedRole];
+  const [mode, setMode] = useState<"login" | "register" | "reset">("login");
+  const [companyName, setCompanyName] = useState("");
+  const [tenantDomain, setTenantDomain] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [authError, setAuthError] = useState("");
-  const [resetMode, setResetMode] = useState(false);
-  const [resetSent, setResetSent] = useState(false);
+  const [resetMessage, setResetMessage] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
-  function submitAuth(event: FormEvent<HTMLFormElement>) {
+  async function submitLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setAuthError("");
+    if (!tenantDomain.trim()) {
+      setAuthError("Enter your firm domain (e.g. acme).");
+      return;
+    }
     if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       setAuthError("Enter a valid email address.");
       return;
     }
-    if (password.length < 8 || !/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/\d/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
-      setAuthError("Password must be 8+ characters and include uppercase, lowercase, number and special character.");
+    if (!password) {
+      setAuthError("Enter your password.");
       return;
     }
-    onPreview();
+    setSubmitting(true);
+    try {
+      const resp = await loginWithPassword(tenantDomain.trim().toLowerCase(), email.trim(), password);
+      saveStoredTokens(resp.access_token, resp.refresh_token);
+      onAuthenticated(resp);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "Sign in failed. Verify the Go API is running.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
-  function requestReset(event: FormEvent<HTMLFormElement>) {
+  async function submitRegister(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setResetSent(true);
+    setAuthError("");
+    if (!companyName.trim() || !tenantDomain.trim()) {
+      setAuthError("Company name and firm domain are required.");
+      return;
+    }
+    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setAuthError("Enter a valid email address.");
+      return;
+    }
+    if (
+      password.length < 8 ||
+      !/[A-Z]/.test(password) ||
+      !/[a-z]/.test(password) ||
+      !/\d/.test(password) ||
+      !/[^A-Za-z0-9]/.test(password)
+    ) {
+      setAuthError("Password must be 8+ characters and include uppercase, lowercase, number, and special character.");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const resp = await registerFirmAccount(
+        companyName.trim(),
+        tenantDomain.trim().toLowerCase(),
+        email.trim(),
+        password
+      );
+      saveStoredTokens(resp.access_token, resp.refresh_token);
+      onAuthenticated(resp);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "Registration failed.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function submitReset(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAuthError("");
+    setResetMessage("");
+    if (!tenantDomain.trim() || !email.trim()) {
+      setAuthError("Enter your firm domain and email address.");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await requestPasswordReset(tenantDomain.trim().toLowerCase(), email.trim());
+      setResetMessage(
+        res.dev_reset_token
+          ? `${res.message} (Dev token: ${res.dev_reset_token})`
+          : res.message
+      );
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "Could not request password reset.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -1302,13 +1381,13 @@ function LoginScreen({
           <div className="auth-story-card">
             <div className="auth-story-card-top">
               <span className="auth-story-icon"><ShieldCheck size={18} /></span>
-              <span><strong>Built around your team</strong><small>Workspaces adapt to what each role needs.</small></span>
+              <span><strong>Built around your team</strong><small>Workspaces automatically adapt to your authenticated RBAC role.</small></span>
             </div>
             <div className="auth-role-stack" aria-hidden="true">
-              {userRoles.slice(0, 5).map((role) => (
-                <span key={role}>{roleProfiles[role].initials}</span>
+              {userRoles.slice(0, 5).map((r) => (
+                <span key={r}>{roleProfiles[r].initials}</span>
               ))}
-              <small>Role-aware by design</small>
+              <small>RS256 JWT · PostgreSQL RLS</small>
             </div>
           </div>
         </div>
@@ -1323,66 +1402,130 @@ function LoginScreen({
       <main className="auth-main">
         <section className="auth-card" aria-labelledby="login-title">
           <div className="auth-heading">
-            <span className="auth-kicker">WELCOME TO BOOK-KEEPER</span>
-            <h2 id="login-title">Sign in to your workspace</h2>
-            <p>Use your firm account to access your books securely.</p>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+              <span className="auth-kicker">WELCOME TO BOOK-KEEPER</span>
+              <ApiStatusBadge />
+            </div>
+            <h2 id="login-title">
+              {mode === "register"
+                ? "Create your firm workspace"
+                : mode === "reset"
+                  ? "Reset your password"
+                  : "Sign in to your workspace"}
+            </h2>
+            <p>
+              {mode === "register"
+                ? "Register a new firm and initial Firm Administrator account."
+                : mode === "reset"
+                  ? "Enter your firm domain and registered email to request a reset token."
+                  : "Sign in with your firm account. Your role and permissions are loaded automatically."}
+            </p>
           </div>
 
-          {resetMode ? (
-            <form className="auth-form" onSubmit={requestReset}>
+          {mode === "reset" && (
+            <form className="auth-form" onSubmit={(e) => { void submitReset(e); }}>
               <label className="auth-field">
-                <span>Email address</span>
+                <span>Firm domain</span>
                 <span className="auth-input-wrap">
-                  <Mail size={17} aria-hidden="true" />
-                  <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@company.lk" autoComplete="email" aria-label="Email address" required />
+                  <Building2 size={17} aria-hidden="true" />
+                  <input type="text" value={tenantDomain} onChange={(e) => setTenantDomain(e.target.value)} placeholder="acme" required />
                 </span>
               </label>
-              {resetSent ? (
-                <p className="auth-api-note" role="status">If this email is registered, reset instructions have been sent. This preview does not send email.</p>
-              ) : (
-                <p className="auth-api-note">Enter your registered email to request a secure reset link.</p>
-              )}
-              <button type="submit" className="button button-primary auth-signin">Request reset <ArrowRight size={16} /></button>
-              <button type="button" className="button button-secondary auth-signin" onClick={() => { setResetMode(false); setResetSent(false); }}>Back to sign in</button>
-            </form>
-          ) : (
-            <form className="auth-form" onSubmit={submitAuth}>
               <label className="auth-field">
                 <span>Email address</span>
                 <span className="auth-input-wrap">
                   <Mail size={17} aria-hidden="true" />
-                  <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@company.lk" autoComplete="email" aria-label="Email address" required />
+                  <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.lk" autoComplete="email" required />
+                </span>
+              </label>
+              {authError && <p className="form-error" role="alert">{authError}</p>}
+              {resetMessage && <p className="auth-api-note" role="status">{resetMessage}</p>}
+              <button type="submit" className="button button-primary auth-signin" disabled={submitting}>
+                {submitting ? "Requesting..." : "Request reset"} <ArrowRight size={16} />
+              </button>
+              <button type="button" className="button button-secondary auth-signin" onClick={() => { setMode("login"); setAuthError(""); setResetMessage(""); }}>
+                Back to sign in
+              </button>
+            </form>
+          )}
+
+          {mode === "register" && (
+            <form className="auth-form" onSubmit={(e) => { void submitRegister(e); }}>
+              <label className="auth-field">
+                <span>Company name</span>
+                <span className="auth-input-wrap">
+                  <Building2 size={17} aria-hidden="true" />
+                  <input type="text" value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Acme Lanka Pvt Ltd" required />
+                </span>
+              </label>
+              <label className="auth-field">
+                <span>Firm domain (slug)</span>
+                <span className="auth-input-wrap">
+                  <Building2 size={17} aria-hidden="true" />
+                  <input type="text" value={tenantDomain} onChange={(e) => setTenantDomain(e.target.value)} placeholder="acme" required />
+                </span>
+              </label>
+              <label className="auth-field">
+                <span>Admin email</span>
+                <span className="auth-input-wrap">
+                  <Mail size={17} aria-hidden="true" />
+                  <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="admin@acme.lk" autoComplete="email" required />
                 </span>
               </label>
               <label className="auth-field">
                 <span>Password</span>
                 <span className="auth-input-wrap">
                   <LockKeyhole size={17} aria-hidden="true" />
-                  <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Enter your password" autoComplete="current-password" aria-label="Password" required />
+                  <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Min 8 chars, upper, lower, number, symbol" autoComplete="new-password" required />
                 </span>
               </label>
-              <div className="auth-form-meta">
-                <span><ShieldCheck size={14} /> Passwords stay private</span>
-                <button type="button" onClick={() => { setResetMode(true); setAuthError(""); }}>Forgot password?</button>
-              </div>
               {authError && <p className="form-error" role="alert">{authError}</p>}
-              <button type="submit" className="button button-primary auth-signin">
-                Sign in <ArrowRight size={16} />
+              <button type="submit" className="button button-primary auth-signin" disabled={submitting}>
+                {submitting ? "Creating firm..." : "Create firm & sign in"} <ArrowRight size={16} />
               </button>
-              <p className="auth-api-note">Preview sign-in validates the password locally; no credentials are stored or sent.</p>
+              <button type="button" className="button button-secondary auth-signin" onClick={() => { setMode("login"); setAuthError(""); }}>
+                Already have a firm? Sign in
+              </button>
             </form>
           )}
 
-          <div className="auth-divider"><span>EXPLORE A ROLE PREVIEW</span></div>
-          <div className="auth-preview-heading">
-            <strong>Choose a workspace to explore</strong>
-            <span>Preview only · no sign-in required</span>
-          </div>
-          <RoleChoices selectedRole={selectedRole} onSelectRole={onSelectRole} />
-          <button type="button" className="button button-primary auth-preview-button" onClick={onPreview}>
-            Preview as {selectedRole} <ArrowRight size={16} />
-          </button>
-          <p className="auth-preview-note">Sample data only. Role selection here does not grant or change real permissions.</p>
+          {mode === "login" && (
+            <form className="auth-form" onSubmit={(e) => { void submitLogin(e); }}>
+              <label className="auth-field">
+                <span>Firm domain</span>
+                <span className="auth-input-wrap">
+                  <Building2 size={17} aria-hidden="true" />
+                  <input type="text" value={tenantDomain} onChange={(e) => setTenantDomain(e.target.value)} placeholder="acme" required />
+                </span>
+              </label>
+              <label className="auth-field">
+                <span>Email address</span>
+                <span className="auth-input-wrap">
+                  <Mail size={17} aria-hidden="true" />
+                  <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="admin@acme.lk" autoComplete="email" required />
+                </span>
+              </label>
+              <label className="auth-field">
+                <span>Password</span>
+                <span className="auth-input-wrap">
+                  <LockKeyhole size={17} aria-hidden="true" />
+                  <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter your password" autoComplete="current-password" required />
+                </span>
+              </label>
+              <div className="auth-form-meta">
+                <span><ShieldCheck size={14} /> Verified via RS256 JWT</span>
+                <button type="button" onClick={() => { setMode("reset"); setAuthError(""); }}>Forgot password?</button>
+              </div>
+              {authError && <p className="form-error" role="alert">{authError}</p>}
+              <button type="submit" className="button button-primary auth-signin" disabled={submitting}>
+                {submitting ? "Signing in..." : "Sign in"} <ArrowRight size={16} />
+              </button>
+              <div className="auth-divider"><span>NEW TO BOOK-KEEPER?</span></div>
+              <button type="button" className="button button-secondary auth-signin" onClick={() => { setMode("register"); setAuthError(""); }}>
+                Register a new firm <ArrowRight size={16} />
+              </button>
+            </form>
+          )}
         </section>
         <footer className="auth-main-footer">© 2026 Book-Keeper <span>•</span> Secure finance, in good order</footer>
       </main>
@@ -1390,48 +1533,54 @@ function LoginScreen({
   );
 }
 
-function RoleSwitchDialog({
-  selectedRole,
-  onSelectRole,
-  onApply,
-  onSignOut,
-  onClose,
-}: {
-  selectedRole: UserRole;
-  onSelectRole: (role: UserRole) => void;
-  onApply: () => void;
-  onSignOut: () => void;
-  onClose: () => void;
-}) {
-  return (
-    <div className="role-switch-backdrop" role="presentation" onMouseDown={(event) => {
-      if (event.target === event.currentTarget) onClose();
-    }}>
-      <section className="role-switch-dialog" role="dialog" aria-modal="true" aria-labelledby="role-switch-title">
-        <div className="role-switch-heading">
-          <div>
-            <span className="auth-kicker">PREVIEW ACCESS</span>
-            <h2 id="role-switch-title">Switch workspace role</h2>
-            <p>Choose a role to preview its navigation and available actions.</p>
-          </div>
-          <button type="button" className="icon-button" aria-label="Close role switcher" onClick={onClose}><X size={18} /></button>
-        </div>
-        <RoleChoices selectedRole={selectedRole} onSelectRole={onSelectRole} />
-        <div className="role-switch-actions">
-          <button type="button" className="role-signout" onClick={onSignOut}><LogOut size={15} /> Return to sign in</button>
-          <button type="button" className="button button-primary" onClick={onApply}>Apply preview role <ArrowRight size={16} /></button>
-        </div>
-        <p className="auth-preview-note">Role switching is a local design preview only. Production access must come from the authenticated account.</p>
-      </section>
-    </div>
-  );
-}
-
 export default function AppDashboard() {
-  const [signedIn, setSignedIn] = useState(false);
-  const [role, setRole] = useState<UserRole>("Branch Admin");
-  const [draftRole, setDraftRole] = useState<UserRole>("Branch Admin");
-  const [roleSwitchOpen, setRoleSwitchOpen] = useState(false);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authTenant, setAuthTenant] = useState<AuthTenant | null>(null);
+  const [checkingSession, setCheckingSession] = useState(true);
+  const signedIn = authUser !== null;
+  const role: UserRole = authUser ? mapApiRoleToUserRole(authUser.role) : "Viewer";
+
+  useEffect(() => {
+    let active = true;
+    async function restoreSession() {
+      const { accessToken, refreshToken } = getStoredTokens();
+      if (!accessToken && !refreshToken) {
+        if (active) setCheckingSession(false);
+        return;
+      }
+      try {
+        if (accessToken) {
+          const me = await fetchCurrentUser(accessToken);
+          if (active) {
+            setAuthUser(me.user);
+            setAuthTenant(me.tenant);
+          }
+          return;
+        }
+      } catch {
+        // Access token may be expired (15m); fall through to refresh token rotation.
+      }
+      if (refreshToken) {
+        try {
+          const refreshed = await refreshAuthTokens(refreshToken);
+          saveStoredTokens(refreshed.access_token, refreshed.refresh_token);
+          if (active) {
+            setAuthUser(refreshed.user);
+            setAuthTenant(refreshed.tenant);
+          }
+          return;
+        } catch {
+          clearStoredTokens();
+        }
+      }
+    }
+    void restoreSession().finally(() => {
+      if (active) setCheckingSession(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [activePage, setActivePage] = useState("Dashboard");
   const [activity, setActivity] = useState(initialActivity);
   const [previewModules, setPreviewModules] = useState(moduleRows);
@@ -2301,13 +2450,11 @@ export default function AppDashboard() {
     setToast(`${page} preview CSV downloaded. It contains sample data only.`);
   }
 
-  function applyPreviewRole() {
-    setRole(draftRole);
+  function handleAuthenticated(resp: AuthTokensResponse) {
+    setAuthUser(resp.user);
+    setAuthTenant(resp.tenant);
     setActivePage("Dashboard");
     setSearch("");
-    setActivity(initialActivity);
-    setPreviewModules(moduleRows);
-    setPettyCashBalance(35400);
     setMobileNavOpen(false);
     setSearchOpen(false);
     setNotificationsOpen(false);
@@ -2315,13 +2462,21 @@ export default function AppDashboard() {
     setWorkflowDialog(null);
     setEditingRecord(null);
     setBillPaymentKey(null);
-    setToast("");
-    setRoleSwitchOpen(false);
+    setToast(`Signed in as ${resp.user.email} (${mapApiRoleToUserRole(resp.user.role)})`);
   }
 
-  function signOutPreview() {
-    setRoleSwitchOpen(false);
-    setSignedIn(false);
+  async function handleSignOut() {
+    const { refreshToken } = getStoredTokens();
+    clearStoredTokens();
+    if (refreshToken) {
+      try {
+        await logoutSession(refreshToken);
+      } catch {
+        // Local tokens are already cleared even if backend is unreachable.
+      }
+    }
+    setAuthUser(null);
+    setAuthTenant(null);
     setActivePage("Dashboard");
     setSearch("");
     setActivity(initialActivity);
@@ -2339,17 +2494,16 @@ export default function AppDashboard() {
 
   const pageData = previewModules[activePage];
 
-  if (!signedIn) {
+  if (checkingSession) {
     return (
-      <LoginScreen
-        selectedRole={role}
-        onSelectRole={setRole}
-        onPreview={() => {
-          setActivePage("Dashboard");
-          setSignedIn(true);
-        }}
-      />
+      <div className="auth-page" style={{ alignItems: "center", justifyContent: "center" }}>
+        <p className="auth-api-note">Verifying session...</p>
+      </div>
     );
+  }
+
+  if (!signedIn) {
+    return <LoginScreen onAuthenticated={handleAuthenticated} />;
   }
 
   return (
@@ -2383,10 +2537,10 @@ export default function AppDashboard() {
         </div>
 
         <div className="workspace-picker">
-          <div className="workspace-avatar">{profile.initials.slice(0, 1)}</div>
+          <div className="workspace-avatar">{(authTenant?.name ?? profile.workspace).slice(0, 1).toUpperCase()}</div>
           <div className="workspace-details">
-            <strong>{profile.workspace}</strong>
-            <span>{profile.scope}</span>
+            <strong>{authTenant?.name ?? profile.workspace}</strong>
+            <span>{role} · {authTenant?.type ?? "tenant"}</span>
           </div>
           <ChevronDown size={16} />
         </div>
@@ -2425,18 +2579,15 @@ export default function AppDashboard() {
           <button
             className="profile-button"
             type="button"
-            aria-label={`Switch preview role. Signed in as ${profile.title}`}
-            onClick={() => {
-              setDraftRole(role);
-              setRoleSwitchOpen(true);
-            }}
+            aria-label={`Sign out. Signed in as ${authUser?.email ?? profile.name}`}
+            onClick={() => { void handleSignOut(); }}
           >
-            <div className="profile-avatar">{profile.initials}</div>
+            <div className="profile-avatar">{authUser ? initialsFromEmail(authUser.email) : profile.initials}</div>
             <div className="profile-copy">
-              <strong>{profile.name}</strong>
-              <span>{profile.title}</span>
+              <strong>{authUser?.email ?? profile.name}</strong>
+              <span>{role}</span>
             </div>
-            <ChevronDown size={17} />
+            <LogOut size={16} />
           </button>
         </div>
       </aside>
@@ -2504,14 +2655,11 @@ export default function AppDashboard() {
             <button
               type="button"
               className="role-switch-trigger"
-              onClick={() => {
-                setDraftRole(role);
-                setRoleSwitchOpen(true);
-              }}
+              onClick={() => { void handleSignOut(); }}
             >
-              <span className="profile-avatar small">{profile.initials}</span>
-              <span>Switch role</span>
-              <ChevronDown size={14} />
+              <span className="profile-avatar small">{authUser ? initialsFromEmail(authUser.email) : profile.initials}</span>
+              <span>Sign out</span>
+              <LogOut size={14} />
             </button>
             <div className="notification-wrap">
               <button
@@ -2959,16 +3107,6 @@ export default function AppDashboard() {
             setBillPaymentKey(null);
           }}
           onSubmit={(values, file) => { void saveWorkflowAction(values, file); }}
-        />
-      )}
-
-      {roleSwitchOpen && (
-        <RoleSwitchDialog
-          selectedRole={draftRole}
-          onSelectRole={setDraftRole}
-          onApply={applyPreviewRole}
-          onSignOut={signOutPreview}
-          onClose={() => setRoleSwitchOpen(false)}
         />
       )}
 
