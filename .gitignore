@@ -21,6 +21,7 @@ web/.env.local
 *.log
 
 # Local meeting notes & personal dev folders
+*.local.md
 team-walkthrough.md
 *-walkthrough.md
 speaker-notes*.md
