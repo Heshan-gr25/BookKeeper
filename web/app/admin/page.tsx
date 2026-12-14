@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2, LogOut, Plus, ShieldCheck, UsersRound } from "lucide-react";
+import { Building2, Eye, EyeOff, LogOut, Plus, ShieldCheck, UsersRound } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import {
   type AuthTenant,
@@ -31,12 +31,14 @@ export default function ProductOwnerAdminPage() {
   // Login fields (domain is fixed to "platform" for Product Owner backoffice)
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
 
   // Create Firm fields
   const [firmName, setFirmName] = useState("");
   const [firmDomain, setFirmDomain] = useState("");
   const [adminEmail, setAdminEmail] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
+  const [showAdminPassword, setShowAdminPassword] = useState(false);
   const [creating, setCreating] = useState(false);
 
   const loadData = useCallback(async (accessToken: string) => {
@@ -188,13 +190,23 @@ export default function ProductOwnerAdminPage() {
             </label>
             <label className="block">
               <span className="text-xs font-medium text-white/70">Password</span>
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                className="mt-1.5 w-full rounded-lg border border-white/10 bg-[#0D0E12] px-3.5 py-2.5 text-sm text-white outline-none focus:border-emerald-500"
-              />
+              <div className="relative mt-1.5">
+                <input
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  className="w-full rounded-lg border border-white/10 bg-[#0D0E12] px-3.5 py-2.5 pr-10 text-sm text-white outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-white/55 hover:text-white"
+                >
+                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
             </label>
             {error && <p className="text-xs text-rose-400">{error}</p>}
             <button
@@ -266,14 +278,24 @@ export default function ProductOwnerAdminPage() {
               required
               className="rounded-lg border border-white/10 bg-[#0D0E12] px-3.5 py-2.5 text-sm text-white outline-none focus:border-emerald-500"
             />
-            <input
-              type="password"
-              value={adminPassword}
-              onChange={(e) => setAdminPassword(e.target.value)}
-              placeholder="Initial Password (8+ strong)"
-              required
-              className="rounded-lg border border-white/10 bg-[#0D0E12] px-3.5 py-2.5 text-sm text-white outline-none focus:border-emerald-500"
-            />
+            <div className="relative">
+              <input
+                type={showAdminPassword ? "text" : "password"}
+                value={adminPassword}
+                onChange={(e) => setAdminPassword(e.target.value)}
+                placeholder="Initial Password (8+ strong)"
+                required
+                className="w-full rounded-lg border border-white/10 bg-[#0D0E12] px-3.5 py-2.5 pr-10 text-sm text-white outline-none focus:border-emerald-500"
+              />
+              <button
+                type="button"
+                onClick={() => setShowAdminPassword((prev) => !prev)}
+                aria-label={showAdminPassword ? "Hide password" : "Show password"}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-white/55 hover:text-white"
+              >
+                {showAdminPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
             <div className="sm:col-span-2 lg:col-span-4 flex justify-end">
               <button
                 type="submit"

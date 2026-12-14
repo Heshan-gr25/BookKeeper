@@ -16,6 +16,7 @@ import {
   CircleHelp,
   CreditCard,
   Eye,
+  EyeOff,
   FileBarChart,
   FileText,
   LayoutDashboard,
@@ -1269,6 +1270,7 @@ function LoginScreen({
   const [tenantDomain, setTenantDomain] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState("");
   const [resetMessage, setResetMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -1423,7 +1425,22 @@ function LoginScreen({
                 <span>Password</span>
                 <span className="auth-input-wrap">
                   <LockKeyhole size={17} aria-hidden="true" />
-                  <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter your password" autoComplete="current-password" required />
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter your password"
+                    autoComplete="current-password"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    style={{ background: "transparent", border: 0, padding: 4, cursor: "pointer", display: "inline-flex", color: "inherit", opacity: 0.7 }}
+                  >
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
                 </span>
               </label>
               <div className="auth-form-meta">
