@@ -160,13 +160,10 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
                 {getInitials(firm.name)}
               </div>
               <div className="min-w-0">
-                <div className="flex items-center gap-1 font-semibold text-[#16261e] transition-colors group-hover:text-[#07865e]">
+                <div className="flex items-center gap-1.5 font-semibold text-[#16261e] transition-colors group-hover:text-[#07865e]">
                   <span className="truncate">{firm.name}</span>
                   <ArrowUpRight className="h-3.5 w-3.5 shrink-0 opacity-0 transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
                 </div>
-                <p className="m-0 text-[11.5px] text-[#829089]">
-                  Click to inspect businesses, branches &amp; activity
-                </p>
               </div>
             </Link>
           );
@@ -189,6 +186,7 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
       {
         id: "actions",
         header: "Actions",
+        align: "right",
         enableSorting: false,
         cell: ({ row }) => {
           const firm = row.original;
@@ -231,31 +229,33 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
           }
 
           return (
-            <div className="flex items-center justify-end gap-1.5">
+            <div className="inline-flex items-center justify-end gap-2">
               <Link
                 href={`/admin/firms/inspect?id=${firm.id}`}
-                className="inline-flex h-8 items-center gap-1 rounded-[10px] border border-[#cde8db] bg-[#effaf4] px-2.5 text-xs font-semibold text-[#056b4b] no-underline transition-all duration-150 hover:border-[#07865e] hover:bg-[#e3f5ec] active:scale-[0.97]"
+                className="inline-flex h-8 w-[84px] items-center justify-center gap-1 rounded-[9px] border border-[#b7e1cd] bg-[#e9f6ef] px-2.5 text-xs font-semibold text-[#056b4b] no-underline transition-all duration-150 hover:border-[#07865e] hover:bg-[#07865e] hover:text-white active:scale-[0.97]"
               >
                 Inspect
-                <ArrowUpRight className="h-3.5 w-3.5" />
+                <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
               </Link>
               <Link
                 href={`/admin/users?tenant=${firm.id}`}
-                className="inline-flex h-8 items-center gap-1.5 rounded-[10px] border border-[#dce5e0] bg-white px-2.5 text-xs font-medium text-[#1b2b25] no-underline transition-all duration-150 hover:bg-[#f5f8f6] active:scale-[0.97]"
+                className="inline-flex h-8 w-[76px] items-center justify-center gap-1.5 rounded-[9px] border border-[#d4dfd9] bg-white px-2.5 text-xs font-semibold text-[#16261e] no-underline transition-all duration-150 hover:border-[#07865e]/50 hover:bg-[#f5f8f6] active:scale-[0.97]"
               >
-                <Users className="h-3.5 w-3.5 text-[#07865e]" />
+                <Users className="h-3.5 w-3.5 shrink-0 text-[#07865e]" />
                 Users
               </Link>
               <Link
                 href={`/admin/subscriptions/manage?tenant=${firm.id}`}
-                className="inline-flex h-8 items-center gap-1.5 rounded-[10px] border border-[#dce5e0] bg-white px-2.5 text-xs font-medium text-[#1b2b25] no-underline transition-all duration-150 hover:bg-[#f5f8f6] active:scale-[0.97]"
+                className="inline-flex h-8 w-[80px] items-center justify-center gap-1.5 rounded-[9px] border border-[#d4dfd9] bg-white px-2.5 text-xs font-semibold text-[#16261e] no-underline transition-all duration-150 hover:border-[#07865e]/50 hover:bg-[#f5f8f6] active:scale-[0.97]"
               >
-                <CreditCard className="h-3.5 w-3.5 text-[#07865e]" />
+                <CreditCard className="h-3.5 w-3.5 shrink-0 text-[#07865e]" />
                 Billing
               </Link>
+              <span className="h-4 w-px bg-[#e4ece7]" aria-hidden="true" />
               <Button
                 size="sm"
                 variant={isSuspended ? "secondary" : "danger"}
+                className="w-[96px] justify-center"
                 disabled={updateStatus.isPending}
                 onClick={async () => {
                   if (!isSuspended) {

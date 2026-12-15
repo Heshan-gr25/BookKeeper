@@ -183,6 +183,7 @@ export function AdminSubscriptionsPanel({
       {
         id: "actions",
         header: "Action",
+        align: "right",
         enableSorting: false,
         cell: ({ row }) => (
           <Link
