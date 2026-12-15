@@ -437,3 +437,53 @@ func (r *SubscriptionRepository) UpsertPlanDefinition(ctx context.Context, p *mo
 	}
 	return out, nil
 }
+
+// ListAllFirmSubscriptions returns all firm tenants left-joined with their subscription and pending receipt counts.
+func (r *SubscriptionRepository) ListAllFirmSubscriptions(ctx context.Context) ([]*models.AdminSubscriptionSummary, error) {
+	rows, err := r.db.Pool.Query(ctx, `
+		SELECT
+			t.id,
+			t.name,
+			t.domain,
+			t.status,
+			s.id,
+			COALESCE(s.plan, 'unassigned'),
+			COALESCE(s.status, 'unassigned'),
+			COALESCE(s.monthly_price_lkr, 0.00),
+			s.current_period_end,
+			COALESCE((
+				SELECT COUNT(*)
+				FROM subscription_payments sp
+				WHERE sp.tenant_id = t.id AND sp.status = 'pending'
+			), 0) AS pending_payments_count
+		FROM tenants t
+		LEFT JOIN subscriptions s ON s.tenant_id = t.id
+		WHERE t.type = 'firm'
+		ORDER BY pending_payments_count DESC, t.name ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var result []*models.AdminSubscriptionSummary
+	for rows.Next() {
+		item := &models.AdminSubscriptionSummary{}
+		if err := rows.Scan(
+			&item.TenantID,
+			&item.FirmName,
+			&item.Domain,
+			&item.TenantStatus,
+			&item.SubscriptionID,
+			&item.Plan,
+			&item.Status,
+			&item.MonthlyPriceLKR,
+			&item.CurrentPeriodEnd,
+			&item.PendingPaymentsCount,
+		); err != nil {
+			return nil, err
+		}
+		result = append(result, item)
+	}
+	return result, rows.Err()
+}

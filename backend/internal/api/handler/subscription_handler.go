@@ -217,6 +217,19 @@ func (h *SubscriptionHandler) ListPayments(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]any{"payments": payments})
 }
 
+// ListAll handles GET /api/v1/subscriptions for the Product Owner subscriptions table.
+func (h *SubscriptionHandler) ListAll(w http.ResponseWriter, r *http.Request) {
+	items, err := h.subService.ListAllFirmSubscriptions(r.Context())
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	if items == nil {
+		items = []*models.AdminSubscriptionSummary{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"subscriptions": items})
+}
+
 // ListExpiring handles GET /api/v1/subscriptions/expiring?days=7 for Product Owner / Firm Admin renewal alerts.
 func (h *SubscriptionHandler) ListExpiring(w http.ResponseWriter, r *http.Request) {
 	days, _ := strconv.Atoi(r.URL.Query().Get("days"))

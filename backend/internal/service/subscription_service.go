@@ -55,6 +55,11 @@ func (s *SubscriptionService) ListPlans(ctx context.Context, includeInactive boo
 	return s.repo.ListPlans(ctx, includeInactive)
 }
 
+// ListAllFirmSubscriptions returns all firms joined with their subscription state and pending payment counts.
+func (s *SubscriptionService) ListAllFirmSubscriptions(ctx context.Context) ([]*models.AdminSubscriptionSummary, error) {
+	return s.repo.ListAllFirmSubscriptions(ctx)
+}
+
 type UpsertPlanDefinitionInput struct {
 	ID           string          `json:"id"`
 	Label        string          `json:"label"`

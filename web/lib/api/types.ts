@@ -115,6 +115,19 @@ export interface SubscriptionPlanItem {
   sort_order?: number;
 }
 
+export interface AdminSubscriptionSummary {
+  tenant_id: string;
+  firm_name: string;
+  domain: string;
+  tenant_status: string;
+  subscription_id?: string | null;
+  plan: string;
+  status: string;
+  monthly_price_lkr: string;
+  current_period_end?: string | null;
+  pending_payments_count: number;
+}
+
 export interface WorkspaceAccountItem {
   id: string;
   code: string;

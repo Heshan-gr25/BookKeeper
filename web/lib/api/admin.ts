@@ -1,6 +1,7 @@
 import { appConfig } from "../config";
 import { apiFetch } from "./http";
 import type {
+  AdminSubscriptionSummary,
   AuditLogItem,
   AuthTenant,
   AuthUser,
@@ -112,6 +113,16 @@ export function adminListExpiringSubscriptions(
       cache: "no-store",
     }
   );
+}
+
+export function adminListSubscriptions(
+  accessToken: string
+): Promise<{ subscriptions: AdminSubscriptionSummary[] }> {
+  return apiFetch<{ subscriptions: AdminSubscriptionSummary[] }>("/api/v1/subscriptions", {
+    accessToken,
+    authScope: "admin",
+    cache: "no-store",
+  });
 }
 
 export function adminGetSubscription(
