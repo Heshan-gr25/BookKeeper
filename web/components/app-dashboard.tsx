@@ -2416,7 +2416,6 @@ export default function AppDashboard() {
             <strong>{authTenant?.name ?? profile.workspace}</strong>
             <span>{role} · {authTenant?.type ?? "tenant"}</span>
           </div>
-          <ChevronDown size={16} />
         </div>
 
         <nav className="main-navigation" aria-label="Main navigation">
