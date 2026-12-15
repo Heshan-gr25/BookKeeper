@@ -64,10 +64,10 @@ export function SubscriptionDetailDrawer({
         adminGetSubscription(accessToken, firm.tenant_id),
         adminListSubscriptionPayments(accessToken, firm.tenant_id),
       ]);
-      setCurrentSub(subRes.subscription ?? null);
-      if (subRes.subscription) {
-        setPlan(subRes.subscription.plan);
-        setAmountLkr(subRes.subscription.monthly_price_lkr);
+      setCurrentSub(subRes ?? null);
+      if (subRes) {
+        setPlan(subRes.plan);
+        setAmountLkr(subRes.monthly_price_lkr);
       } else {
         setPlan(plans[0]?.id ?? "standard");
         setAmountLkr(plans[0]?.price_lkr ?? "3000");
@@ -141,8 +141,9 @@ export function SubscriptionDetailDrawer({
   }
 
   async function handleVerify(paymentId: string) {
+    if (!firm) return;
     try {
-      await adminVerifySubscriptionPayment(accessToken, paymentId);
+      await adminVerifySubscriptionPayment(accessToken, firm.tenant_id, paymentId);
       onNotify("Payment verified and subscription extended.");
       await loadFirmDetails();
       onChanged();
@@ -152,12 +153,13 @@ export function SubscriptionDetailDrawer({
   }
 
   async function handleReject(paymentId: string) {
+    if (!firm) return;
     if (!rejectionReason.trim()) {
       onNotify("Enter a rejection reason first.", true);
       return;
     }
     try {
-      await adminRejectSubscriptionPayment(accessToken, paymentId, rejectionReason.trim());
+      await adminRejectSubscriptionPayment(accessToken, firm.tenant_id, paymentId, rejectionReason.trim());
       onNotify("Payment rejected.");
       setRejectingId(null);
       setRejectionReason("");
@@ -172,10 +174,7 @@ export function SubscriptionDetailDrawer({
     if (!firm || !currentSub) return;
     const nextStatus = currentSub.status === "suspended" ? "active" : "suspended";
     try {
-      await adminUpdateSubscriptionStatus(accessToken, {
-        tenant_id: firm.tenant_id,
-        status: nextStatus,
-      });
+      await adminUpdateSubscriptionStatus(accessToken, firm.tenant_id, nextStatus);
       onNotify(
         nextStatus === "suspended"
           ? `${firm.firm_name} suspended (read-only mode).`
@@ -389,7 +388,7 @@ export function SubscriptionDetailDrawer({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-[#16261e]">{formatLKR(pay.amount_lkr)}</span>
-                    <StatusBadge status={pay.status} />
+                    <StatusBadge status={pay.status ?? "pending"} />
                   </div>
                   <div className="mt-1 text-[#6b7d73]">
                     {pay.payment_method.replace(/_/g, " ")} · Ref{" "}
