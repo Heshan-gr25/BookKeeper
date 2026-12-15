@@ -137,10 +137,10 @@ export function AdminShell({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const handleLogin = useCallback(async (email: string, password: string) => {
+  const handleLogin = useCallback(async (email: string, password: string, totpCode?: string) => {
     setAuthError("");
     try {
-      const resp = await loginWithPassword(PLATFORM_DOMAIN, email, password);
+      const resp = await loginWithPassword(PLATFORM_DOMAIN, email, password, totpCode);
       if (resp.user.role !== "product_owner") {
         setAuthError("Access denied. Only Product Owner accounts can sign in to the backoffice.");
         return;

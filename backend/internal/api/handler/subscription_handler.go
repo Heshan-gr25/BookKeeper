@@ -321,9 +321,18 @@ func (h *SubscriptionHandler) UploadReceipt(w http.ResponseWriter, r *http.Reque
 
 // ServeReceipt handles GET /api/v1/subscriptions/receipts/{filename}.
 func (h *SubscriptionHandler) ServeReceipt(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
 	filename := filepath.Base(chi.URLParam(r, "filename"))
 	if filename == "." || filename == "/" || strings.Contains(filename, "..") {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid filename"})
+		return
+	}
+	if err := h.subService.CanAccessReceipt(r.Context(), ac.Role, ac.TenantID, filename); err != nil {
+		HandleServiceError(w, err)
 		return
 	}
 	rc, err := h.store.Open(r.Context(), filename)

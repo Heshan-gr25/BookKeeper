@@ -124,6 +124,7 @@ export function AdminSecurityPanel({
   const [mfaBusy, setMfaBusy] = useState(false);
   const [copiedSecret, setCopiedSecret] = useState(false);
   const [confirmDisableMfa, setConfirmDisableMfa] = useState(false);
+  const [disableMfaPassword, setDisableMfaPassword] = useState("");
 
   // Active sessions state
   const [sessions, setSessions] = useState<ActiveSessionRow[]>([]);
@@ -259,16 +260,25 @@ export function AdminSecurityPanel({
   }
 
   async function handleDisableMFA() {
+    if (!disableMfaPassword.trim()) {
+      onNotify("Enter your current password to disable 2FA.", true);
+      return;
+    }
     setMfaBusy(true);
     try {
       const res = await fetch(`${appConfig.apiUrl}/api/v1/auth/mfa/disable`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${accessToken}` },
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
         credentials: "include",
+        body: JSON.stringify({ current_password: disableMfaPassword }),
       });
-      if (!res.ok) throw new Error("Could not disable 2FA.");
+      if (!res.ok) throw new Error("Incorrect password. Could not disable 2FA.");
       setMfaEnabled(false);
       setConfirmDisableMfa(false);
+      setDisableMfaPassword("");
       onNotify("Two-factor authentication has been disabled.");
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Failed to disable 2FA.", true);
@@ -693,20 +703,29 @@ export function AdminSecurityPanel({
               </div>
 
               {confirmDisableMfa && (
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-[#991b1b]">Confirm disable?</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input
+                    type="password"
+                    value={disableMfaPassword}
+                    onChange={(e) => setDisableMfaPassword(e.target.value)}
+                    placeholder="Current password"
+                    className="h-8 max-w-[180px] text-xs"
+                  />
                   <Button
                     size="sm"
                     variant="danger"
-                    disabled={mfaBusy}
+                    disabled={mfaBusy || !disableMfaPassword}
                     onClick={() => void handleDisableMFA()}
                   >
-                    Yes, Disable
+                    Confirm Disable
                   </Button>
                   <Button
                     size="sm"
                     variant="secondary"
-                    onClick={() => setConfirmDisableMfa(false)}
+                    onClick={() => {
+                      setConfirmDisableMfa(false);
+                      setDisableMfaPassword("");
+                    }}
                   >
                     Cancel
                   </Button>

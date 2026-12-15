@@ -1,0 +1,70 @@
+import { apiFetch } from "./http";
+import type { AuthTokensResponse, HealthResponse, MeResponse } from "./types";
+
+export function fetchHealth(): Promise<HealthResponse> {
+  return apiFetch<HealthResponse>("/api/v1/health", { cache: "no-store" });
+}
+
+export function loginWithPassword(
+  tenantDomain: string,
+  email: string,
+  password: string,
+  totpCode?: string
+): Promise<AuthTokensResponse> {
+  return apiFetch<AuthTokensResponse>("/api/v1/auth/login", {
+    method: "POST",
+    credentials: "include",
+    body: JSON.stringify({
+      tenant_domain: tenantDomain,
+      email,
+      password,
+      ...(totpCode ? { totp_code: totpCode } : {}),
+    }),
+  });
+}
+
+export function fetchCurrentUser(accessToken: string): Promise<MeResponse> {
+  return apiFetch<MeResponse>("/api/v1/auth/me", {
+    accessToken,
+    credentials: "include",
+    cache: "no-store",
+  });
+}
+
+export function refreshAuthTokens(refreshToken: string): Promise<AuthTokensResponse> {
+  return apiFetch<AuthTokensResponse>("/api/v1/auth/refresh", {
+    method: "POST",
+    credentials: "include",
+    body: JSON.stringify({ refresh_token: refreshToken }),
+  });
+}
+
+export function logoutSession(refreshToken: string): Promise<{ status: string }> {
+  return apiFetch<{ status: string }>("/api/v1/auth/logout", {
+    method: "POST",
+    credentials: "include",
+    body: JSON.stringify({ refresh_token: refreshToken }),
+  });
+}
+
+export function requestPasswordReset(
+  tenantDomain: string,
+  email: string
+): Promise<{ message: string; dev_reset_token?: string }> {
+  return apiFetch<{ message: string; dev_reset_token?: string }>("/api/v1/auth/forgot-password", {
+    method: "POST",
+    body: JSON.stringify({ tenant_domain: tenantDomain, email }),
+  });
+}
+
+export function changePassword(
+  accessToken: string,
+  currentPassword: string,
+  newPassword: string
+): Promise<{ status: string }> {
+  return apiFetch<{ status: string }>("/api/v1/auth/change-password", {
+    method: "POST",
+    accessToken,
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+  });
+}

@@ -250,12 +250,34 @@ func (s *SubscriptionService) SetStatus(ctx context.Context, actorID, actorTenan
 	return sub, nil
 }
 
-// IsWriteAllowed is called by RequireActiveSubscription middleware to enforce read-only mode on expired branches.
-// If no subscription record exists yet (fresh MVP tenant), writes are allowed by default.
+// CanAccessReceipt verifies that only a Product Owner or a user within the receipt's owning tenant hierarchy can download it.
+func (s *SubscriptionService) CanAccessReceipt(ctx context.Context, actorRole string, actorTenantID uuid.UUID, filename string) error {
+	if actorRole == models.RoleProductOwner {
+		return nil
+	}
+	ownerTenantID, err := s.repo.FindReceiptOwnerTenant(ctx, filename)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return ErrForbiddenTenant
+		}
+		return err
+	}
+	allowed, err := s.authRepo.IsTenantDescendantOrSelf(ctx, actorTenantID, ownerTenantID)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return ErrForbiddenTenant
+	}
+	return nil
+}
+
+// IsWriteAllowed is called by RequireActiveSubscription middleware to enforce read-only mode
+// on unassigned, suspended, or expired firms/branches.
 func (s *SubscriptionService) IsWriteAllowed(ctx context.Context, tenantID uuid.UUID) (bool, error) {
-	sub, err := s.repo.GetByTenant(ctx, tenantID)
+	sub, err := s.repo.GetEffectiveByTenant(ctx, tenantID)
 	if errors.Is(err, repository.ErrNotFound) {
-		return true, nil
+		return false, nil
 	}
 	if err != nil {
 		return false, err

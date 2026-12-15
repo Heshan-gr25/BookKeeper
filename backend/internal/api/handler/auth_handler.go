@@ -48,7 +48,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, resp)
 }
 
-// Login handles POST /api/v1/auth/login and returns an RS256 access token + refresh token.
+// Login handles POST /api/v1/auth/login and returns an RS256 access token + HttpOnly refresh cookie.
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	var in service.LoginInput
 	if err := DecodeJSON(w, r, &in); err != nil {
@@ -58,38 +58,58 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := h.authService.Login(r.Context(), in)
 	if err != nil {
+		if errors.Is(err, service.ErrMFARequired) {
+			writeJSON(w, http.StatusForbidden, map[string]any{
+				"error":        err.Error(),
+				"mfa_required": true,
+			})
+			return
+		}
 		HandleServiceError(w, err)
 		return
 	}
+	setRefreshCookie(w, r, resp.RefreshToken)
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// Refresh handles POST /api/v1/auth/refresh, rotating the one-time refresh token.
+// Refresh handles POST /api/v1/auth/refresh, rotating the one-time refresh token (body or HttpOnly cookie).
 func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		RefreshToken string `json:"refresh_token"`
 	}
-	if err := DecodeJSON(w, r, &body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
+	_ = DecodeJSON(w, r, &body)
+	rawToken := body.RefreshToken
+	if rawToken == "" {
+		rawToken = readRefreshCookie(r)
+	}
+	if rawToken == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing refresh token"})
 		return
 	}
 
-	resp, err := h.authService.Refresh(r.Context(), body.RefreshToken)
+	resp, err := h.authService.Refresh(r.Context(), rawToken)
 	if err != nil {
+		clearRefreshCookie(w, r)
 		HandleServiceError(w, err)
 		return
 	}
+	setRefreshCookie(w, r, resp.RefreshToken)
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// Logout handles POST /api/v1/auth/logout and revokes the provided refresh token.
+// Logout handles POST /api/v1/auth/logout and revokes the provided refresh token (body or HttpOnly cookie).
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		RefreshToken string `json:"refresh_token"`
 	}
 	_ = DecodeJSON(w, r, &body)
+	rawToken := body.RefreshToken
+	if rawToken == "" {
+		rawToken = readRefreshCookie(r)
+	}
 
-	if err := h.authService.Logout(r.Context(), body.RefreshToken); err != nil {
+	clearRefreshCookie(w, r)
+	if err := h.authService.Logout(r.Context(), rawToken); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to logout"})
 		return
 	}
@@ -215,7 +235,7 @@ func (h *AuthHandler) CreateTenant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tenant, err := h.authService.CreateChildTenant(r.Context(), ac.TenantID, body.ParentID, body.Type, body.Name)
+	tenant, err := h.authService.CreateChildTenant(r.Context(), ac.Role, ac.TenantID, body.ParentID, body.Type, body.Name)
 	if err != nil {
 		HandleServiceError(w, err)
 		return
@@ -263,7 +283,7 @@ func (h *AuthHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := h.authService.CreateUser(r.Context(), ac.Role, ac.TenantID, in)
+	user, err := h.authService.CreateUser(r.Context(), ac.UserID, ac.Email, ac.Role, ac.TenantID, in)
 	if err != nil {
 		HandleServiceError(w, err)
 		return
@@ -293,7 +313,7 @@ func (h *AuthHandler) UpdateUserStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := h.authService.UpdateUserStatus(r.Context(), ac.Role, ac.TenantID, userID, body.Status)
+	user, err := h.authService.UpdateUserStatus(r.Context(), ac.UserID, ac.Email, ac.Role, ac.TenantID, userID, body.Status)
 	if err != nil {
 		HandleServiceError(w, err)
 		return
@@ -554,6 +574,14 @@ func setRefreshCookie(w http.ResponseWriter, r *http.Request, token string) {
 	})
 }
 
+func readRefreshCookie(r *http.Request) string {
+	c, err := r.Cookie(refreshCookieName)
+	if err != nil {
+		return ""
+	}
+	return c.Value
+}
+
 func clearRefreshCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     refreshCookieName,
@@ -654,14 +682,21 @@ func (h *AuthHandler) EnableMFA(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "mfa_enabled"})
 }
 
-// DisableMFA handles POST /api/v1/auth/mfa/disable.
+// DisableMFA handles POST /api/v1/auth/mfa/disable (requires current_password verification).
 func (h *AuthHandler) DisableMFA(w http.ResponseWriter, r *http.Request) {
 	claims, ok := middleware.FromContext(r.Context())
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
-	if err := h.authService.DisableMFA(r.Context(), claims.TenantID, claims.UserID, claims.Email, claims.Role); err != nil {
+	var req struct {
+		CurrentPassword string `json:"current_password"`
+	}
+	if err := DecodeJSON(w, r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "current_password is required"})
+		return
+	}
+	if err := h.authService.DisableMFA(r.Context(), claims.TenantID, claims.UserID, claims.Email, claims.Role, req.CurrentPassword); err != nil {
 		HandleServiceError(w, err)
 		return
 	}

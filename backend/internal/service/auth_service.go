@@ -26,6 +26,7 @@ var (
 	ErrTenantInactive     = errors.New("tenant is inactive")
 	ErrUserInactive       = errors.New("user is inactive")
 	ErrAccountLocked      = errors.New("too many failed login attempts; please try again in 15 minutes")
+	ErrMFARequired        = errors.New("two-factor authentication code required")
 	ErrForbiddenRole      = errors.New("cannot assign a role equal to or higher than your own")
 	ErrForbiddenTenant    = errors.New("target tenant is outside your hierarchy")
 )
@@ -41,6 +42,7 @@ type LoginInput struct {
 	TenantDomain string `json:"tenant_domain"`
 	Email        string `json:"email"`
 	Password     string `json:"password"`
+	TOTPCode     string `json:"totp_code,omitempty"`
 }
 
 type CreateUserInput struct {
@@ -154,6 +156,20 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*AuthTokensResp
 		_ = s.repo.RecordFailedLogin(ctx, user.TenantID, user.ID, maxFailedLoginAttempts, loginLockoutDuration)
 		s.logAudit(ctx, user.TenantID, &user.ID, user.Email, user.Role, "AUTH.LOGIN_FAILED", "users", user.ID.String(), "LOGIN", "failed", nil)
 		return nil, ErrInvalidCredentials
+	}
+
+	// Step 5b: Enforce TOTP 2FA if enabled on the account.
+	if user.MFAEnabled {
+		code := strings.TrimSpace(in.TOTPCode)
+		if code == "" {
+			return nil, ErrMFARequired
+		}
+		_, secret, mfaErr := s.repo.GetMFAState(ctx, user.ID)
+		if mfaErr != nil || secret == "" || !utils.VerifyTOTPCode(secret, code, time.Now().UTC()) {
+			_ = s.repo.RecordFailedLogin(ctx, user.TenantID, user.ID, maxFailedLoginAttempts, loginLockoutDuration)
+			s.logAudit(ctx, user.TenantID, &user.ID, user.Email, user.Role, "AUTH.LOGIN_MFA_FAILED", "users", user.ID.String(), "LOGIN", "failed", nil)
+			return nil, ErrInvalidCredentials
+		}
 	}
 
 	// Step 6: Clear any previous failure count, stamp last_login_at, log AUTH.LOGIN, and issue new tokens.
@@ -296,10 +312,14 @@ func (s *AuthService) ListTenants(ctx context.Context, rootTenantID uuid.UUID) (
 }
 
 // CreateChildTenant creates a business or branch under actorTenantID or a verified descendant parentID.
-func (s *AuthService) CreateChildTenant(ctx context.Context, actorTenantID uuid.UUID, parentID *uuid.UUID, tenantType, name string) (*models.Tenant, error) {
+func (s *AuthService) CreateChildTenant(ctx context.Context, actorRole string, actorTenantID uuid.UUID, parentID *uuid.UUID, tenantType, name string) (*models.Tenant, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || (tenantType != models.TenantTypeBusiness && tenantType != models.TenantTypeBranch) {
 		return nil, ErrInvalidInput
+	}
+	// Business Owners can only create Branches inside their Business (never sibling Businesses).
+	if actorRole == models.RoleBusinessOwner && tenantType != models.TenantTypeBranch {
+		return nil, ErrForbiddenRole
 	}
 
 	effectiveParent := actorTenantID
@@ -333,7 +353,7 @@ func (s *AuthService) ListUsers(ctx context.Context, actorTenantID uuid.UUID, ta
 }
 
 // CreateUser creates a new user inside actorTenantID (or a verified child branch) while preventing role escalation.
-func (s *AuthService) CreateUser(ctx context.Context, actorRole string, actorTenantID uuid.UUID, in CreateUserInput) (*models.User, error) {
+func (s *AuthService) CreateUser(ctx context.Context, actorID uuid.UUID, actorEmail, actorRole string, actorTenantID uuid.UUID, in CreateUserInput) (*models.User, error) {
 	// Step 1: Enforce strict role-rank hierarchy (e.g., branch_admin cannot create firm_admin).
 	email := strings.ToLower(strings.TrimSpace(in.Email))
 	if !strings.Contains(email, "@") || !models.IsValidRole(in.Role) {
@@ -364,11 +384,19 @@ func (s *AuthService) CreateUser(ctx context.Context, actorRole string, actorTen
 	if err != nil {
 		return nil, err
 	}
-	return s.repo.CreateUser(ctx, targetTenant, email, hash, in.Role)
+	created, err := s.repo.CreateUser(ctx, targetTenant, email, hash, in.Role)
+	if err != nil {
+		return nil, err
+	}
+	s.logAudit(ctx, targetTenant, &actorID, actorEmail, actorRole, "DATA.USER_CREATE", "users", created.ID.String(), "CREATE", "success", map[string]any{
+		"email": created.Email,
+		"role":  created.Role,
+	})
+	return created, nil
 }
 
 // UpdateUserStatus toggles a descendant user's status and revokes refresh tokens when deactivated.
-func (s *AuthService) UpdateUserStatus(ctx context.Context, actorRole string, actorTenantID, targetUserID uuid.UUID, status string) (*models.User, error) {
+func (s *AuthService) UpdateUserStatus(ctx context.Context, actorID uuid.UUID, actorEmail, actorRole string, actorTenantID, targetUserID uuid.UUID, status string) (*models.User, error) {
 	if status != "active" && status != "inactive" {
 		return nil, ErrInvalidInput
 	}
@@ -389,7 +417,7 @@ func (s *AuthService) UpdateUserStatus(ctx context.Context, actorRole string, ac
 	if err != nil {
 		return nil, err
 	}
-	s.logAudit(ctx, target.TenantID, nil, "", actorRole, "DATA.USER_STATUS_CHANGE", "users", targetUserID.String(), "UPDATE", "success", map[string]any{
+	s.logAudit(ctx, target.TenantID, &actorID, actorEmail, actorRole, "DATA.USER_STATUS_CHANGE", "users", targetUserID.String(), "UPDATE", "success", map[string]any{
 		"status": status,
 	})
 	return updated, nil
@@ -660,8 +688,19 @@ func (s *AuthService) EnableMFA(ctx context.Context, tenantID, userID uuid.UUID,
 	return nil
 }
 
-// DisableMFA disables TOTP 2FA for the authenticated user.
-func (s *AuthService) DisableMFA(ctx context.Context, tenantID, userID uuid.UUID, email, role string) error {
+// DisableMFA disables TOTP 2FA for the authenticated user after verifying their current password.
+func (s *AuthService) DisableMFA(ctx context.Context, tenantID, userID uuid.UUID, email, role, currentPassword string) error {
+	if strings.TrimSpace(currentPassword) == "" {
+		return ErrInvalidCredentials
+	}
+	user, err := s.repo.FindUserByID(ctx, tenantID, userID)
+	if err != nil {
+		return err
+	}
+	if !utils.VerifyPassword(user.PasswordHash, currentPassword) {
+		s.logAudit(ctx, tenantID, &userID, email, role, "AUTH.MFA_DISABLE_FAILED", "users", userID.String(), "UPDATE", "failed", nil)
+		return ErrInvalidCredentials
+	}
 	if err := s.repo.SetMFASecret(ctx, userID, "", false); err != nil {
 		return err
 	}

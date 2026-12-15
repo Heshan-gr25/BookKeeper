@@ -51,3 +51,24 @@ func RequirePermission(permission string) func(http.Handler) http.Handler {
 		})
 	}
 }
+
+// RequireAnyPermission allows the request if the authenticated user's role grants at least one listed permission.
+// Must be chained after Authenticate.
+func RequireAnyPermission(permissions ...string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ac, ok := FromContext(r.Context())
+			if !ok {
+				writeAuthError(w, http.StatusUnauthorized, "authentication required")
+				return
+			}
+			for _, perm := range permissions {
+				if models.HasPermission(ac.Role, perm) {
+					next.ServeHTTP(w, r)
+					return
+				}
+			}
+			writeAuthError(w, http.StatusForbidden, "missing required permission")
+		})
+	}
+}
