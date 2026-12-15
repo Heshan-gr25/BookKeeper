@@ -145,6 +145,7 @@ type User struct {
 	Permissions         []string   `json:"permissions,omitempty"`
 	FailedLoginAttempts int        `json:"-"`
 	LockedUntil         *time.Time `json:"locked_until,omitempty"`
+	MustChangePassword  bool       `json:"must_change_password"`
 	CreatedAt           time.Time  `json:"created_at"`
 	LastLoginAt         *time.Time `json:"last_login_at,omitempty"`
 }

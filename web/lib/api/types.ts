@@ -25,6 +25,7 @@ export interface AuthUser {
   status: string;
   permissions?: string[];
   locked_until?: string | null;
+  must_change_password?: boolean;
   created_at?: string;
   last_login_at?: string | null;
 }
