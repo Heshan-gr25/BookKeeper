@@ -36,6 +36,7 @@ type Dependencies struct {
 	ApprovalHandler     *handler.ApprovalHandler
 	JournalHandler      *handler.JournalHandler
 	WorkspaceHandler    *handler.WorkspaceHandler
+	SystemAdminHandler  *handler.SystemAdminHandler
 }
 
 // NewRouter builds the Chi HTTP router with logging, recovery, CORS, health, and /api/v1 routes.
@@ -137,6 +138,18 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 					Post("/admin/users", deps.AuthHandler.AdminCreateUser)
 				r.With(middleware.RequirePermission(models.PermFirmsManage)).
 					Post("/admin/users/{id}/reset-password", deps.AuthHandler.AdminResetUserPassword)
+
+				if deps.SystemAdminHandler != nil {
+					r.Get("/system/banner", deps.SystemAdminHandler.GetBanner)
+					r.With(middleware.RequirePermission(models.PermFirmsManage)).
+						Get("/admin/system/health", deps.SystemAdminHandler.GetSystemHealth)
+					r.With(middleware.RequirePermission(models.PermFirmsManage)).
+						Get("/admin/security/alerts", deps.SystemAdminHandler.GetSecurityAlerts)
+					r.With(middleware.RequirePermission(models.PermFirmsManage)).
+						Get("/admin/settings", deps.SystemAdminHandler.GetSettings)
+					r.With(middleware.RequirePermission(models.PermFirmsManage)).
+						Put("/admin/settings", deps.SystemAdminHandler.UpdateSettings)
+				}
 
 				// Audit Logs (read-only compliance trail; supports ?format=csv)
 				if deps.AuditHandler != nil {

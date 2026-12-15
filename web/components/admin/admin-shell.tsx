@@ -10,6 +10,7 @@ import {
   Menu,
   RefreshCw,
   ScrollText,
+  Settings,
   ShieldCheck,
   Users,
   X,
@@ -61,6 +62,7 @@ const NAV_ITEMS = [
   { href: "/admin/subscriptions", label: "Subscriptions", icon: CreditCard },
   { href: "/admin/audit", label: "Audit log", icon: ScrollText },
   { href: "/admin/security", label: "Security", icon: ShieldCheck },
+  { href: "/admin/settings", label: "System & settings", icon: Settings },
 ];
 
 export function AdminShell({ children }: { children: ReactNode }) {

@@ -16,8 +16,10 @@ import (
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/api/handler"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/config"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/database"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/middleware"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/repository"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/service"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/storage"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/utils"
 )
 
@@ -45,9 +47,11 @@ func main() {
 	}
 	defer db.Close()
 
-	if err := db.RunMigrations(ctx); err != nil {
-		logger.Error("database migrations failed", slog.Any("error", err))
-		os.Exit(1)
+	if cfg.AutoMigrate {
+		if err := db.RunMigrations(ctx); err != nil {
+			logger.Error("database migrations failed", slog.Any("error", err))
+			os.Exit(1)
+		}
 	}
 
 	// 3. Initialize RS256 JWT manager (loads PEM keys from env or generates a dev keypair).
@@ -67,32 +71,42 @@ func main() {
 	subRepo := repository.NewSubscriptionRepository(db)
 	approvalRepo := repository.NewApprovalRepository(db)
 	journalRepo := repository.NewJournalRepository(db)
+	workspaceRepo := repository.NewWorkspaceRepository(db)
 
 	auditSvc := service.NewAuditService(auditRepo)
 	authSvc := service.NewAuthService(authRepo, jwtMgr, auditSvc, cfg.JWTRefreshTTLDays, cfg.AppEnv)
 	subSvc := service.NewSubscriptionService(subRepo, authRepo, auditSvc)
 	approvalSvc := service.NewApprovalService(approvalRepo, auditSvc)
 	journalSvc := service.NewJournalService(journalRepo, auditSvc)
+	workspaceSvc := service.NewWorkspaceService(workspaceRepo)
 
 	if err := authSvc.BootstrapProductOwner(ctx, cfg.ProductOwnerDomain, cfg.ProductOwnerEmail, cfg.ProductOwnerPassword); err != nil {
 		logger.Error("product owner bootstrap failed", slog.Any("error", err))
 		os.Exit(1)
 	}
 
+	receiptStore := storage.NewLocalReceiptStore(cfg.ReceiptStorageDir, "/api/v1/subscriptions/receipts/")
+	cachedSubChecker := middleware.NewCachedSubscriptionChecker(subSvc, 30*time.Second)
+
 	authHandler := handler.NewAuthHandler(authSvc)
 	auditHandler := handler.NewAuditHandler(auditSvc)
-	subHandler := handler.NewSubscriptionHandler(subSvc)
+	subHandler := handler.NewSubscriptionHandler(subSvc, receiptStore)
 	approvalHandler := handler.NewApprovalHandler(approvalSvc)
 	journalHandler := handler.NewJournalHandler(journalSvc)
+	workspaceHandler := handler.NewWorkspaceHandler(workspaceSvc)
+	systemAdminHandler := handler.NewSystemAdminHandler(db, auditSvc)
 
 	router := api.NewRouter(cfg, &api.Dependencies{
 		JWTManager:          jwtMgr,
-		SubscriptionChecker: subSvc,
+		SubscriptionChecker: cachedSubChecker,
+		RateLimitStore:      middleware.NewMemoryRateLimitStore(),
 		AuthHandler:         authHandler,
 		AuditHandler:        auditHandler,
 		SubscriptionHandler: subHandler,
 		ApprovalHandler:     approvalHandler,
 		JournalHandler:      journalHandler,
+		WorkspaceHandler:    workspaceHandler,
+		SystemAdminHandler:  systemAdminHandler,
 	})
 
 	srv := &http.Server{
