@@ -1,10 +1,17 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import { Eye, EyeOff, KeyRound, ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Eye, EyeOff, KeyRound, LogOut, ShieldCheck, Smartphone, Trash2 } from "lucide-react";
 import { changePassword, type AuthTenant, type AuthUser, type HealthResponse } from "../../lib/api/client";
 import { appConfig } from "../../lib/config";
+import { Button, Input } from "../ui/primitives";
 import { adminCardStyle, formatDateTime, formatRoleLabel, getStatusPillStyle } from "./admin-types";
+
+interface ActiveSessionRow {
+  id: string;
+  created_at: string;
+  expires_at: string;
+}
 
 interface AdminSecurityPanelProps {
   accessToken: string;
@@ -21,6 +28,130 @@ export function AdminSecurityPanel({ accessToken, user, tenant, health, onNotify
   const [showCurrent, setShowCurrent] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  // TOTP MFA state
+  const [mfaSecret, setMfaSecret] = useState("");
+  const [mfaUri, setMfaUri] = useState("");
+  const [mfaCode, setMfaCode] = useState("");
+  const [mfaBusy, setMfaBusy] = useState(false);
+
+  // Active sessions state
+  const [sessions, setSessions] = useState<ActiveSessionRow[]>([]);
+  const [loadingSessions, setLoadingSessions] = useState(false);
+
+  const loadSessions = useCallback(async () => {
+    setLoadingSessions(true);
+    try {
+      const res = await fetch(`${appConfig.apiUrl}/api/v1/auth/sessions`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        credentials: "include",
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { sessions?: ActiveSessionRow[] };
+        setSessions(data.sessions ?? []);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setLoadingSessions(false);
+    }
+  }, [accessToken]);
+
+  useEffect(() => {
+    void loadSessions();
+  }, [loadSessions]);
+
+  async function handleSetupMFA() {
+    setMfaBusy(true);
+    try {
+      const res = await fetch(`${appConfig.apiUrl}/api/v1/auth/mfa/setup`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${accessToken}` },
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error("Could not initialize 2FA.");
+      const data = (await res.json()) as { secret: string; otpauth_uri: string };
+      setMfaSecret(data.secret);
+      setMfaUri(data.otpauth_uri);
+      onNotify("Add the secret key to Google Authenticator or Authy, then enter the 6-digit code.");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to set up 2FA.", true);
+    } finally {
+      setMfaBusy(false);
+    }
+  }
+
+  async function handleEnableMFA(e: FormEvent) {
+    e.preventDefault();
+    setMfaBusy(true);
+    try {
+      const res = await fetch(`${appConfig.apiUrl}/api/v1/auth/mfa/enable`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        credentials: "include",
+        body: JSON.stringify({ code: mfaCode.trim() }),
+      });
+      if (!res.ok) throw new Error("Invalid 6-digit code. Please try again.");
+      setMfaSecret("");
+      setMfaUri("");
+      setMfaCode("");
+      onNotify("Two-factor authentication (TOTP) enabled.");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to enable 2FA.", true);
+    } finally {
+      setMfaBusy(false);
+    }
+  }
+
+  async function handleDisableMFA() {
+    setMfaBusy(true);
+    try {
+      const res = await fetch(`${appConfig.apiUrl}/api/v1/auth/mfa/disable`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${accessToken}` },
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error("Could not disable 2FA.");
+      onNotify("Two-factor authentication disabled.");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to disable 2FA.", true);
+    } finally {
+      setMfaBusy(false);
+    }
+  }
+
+  async function handleRevokeSession(id: string) {
+    try {
+      const res = await fetch(`${appConfig.apiUrl}/api/v1/auth/sessions/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${accessToken}` },
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error("Failed to revoke session.");
+      onNotify("Session revoked.");
+      await loadSessions();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to revoke session.", true);
+    }
+  }
+
+  async function handleLogoutAll() {
+    try {
+      const res = await fetch(`${appConfig.apiUrl}/api/v1/auth/logout-all`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${accessToken}` },
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error("Failed to sign out all devices.");
+      onNotify("Signed out all active devices.");
+      await loadSessions();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to sign out all devices.", true);
+    }
+  }
 
   async function handleChangePassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -186,6 +317,100 @@ export function AdminSecurityPanel({ accessToken, user, tenant, health, onNotify
             {saving ? "Updating password..." : "Update password"}
           </button>
         </form>
+      </section>
+
+      {/* Two-Factor Authentication (TOTP 2FA) */}
+      <section style={adminCardStyle}>
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Smartphone className="h-4 w-4 text-[#07865e]" />
+            <h2 className="m-0 text-[15.5px] font-bold text-[#16261e]">
+              Two-Factor Authentication (TOTP 2FA)
+            </h2>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="primary" disabled={mfaBusy} onClick={() => void handleSetupMFA()}>
+              Configure 2FA
+            </Button>
+            <Button size="sm" variant="danger" disabled={mfaBusy} onClick={() => void handleDisableMFA()}>
+              Disable 2FA
+            </Button>
+          </div>
+        </div>
+        <p className="m-0 text-xs text-[#6b7d73]">
+          Protect high-privilege Product Owner and Firm Admin accounts with Google Authenticator or Authy.
+        </p>
+
+        {mfaSecret && (
+          <form onSubmit={(e) => void handleEnableMFA(e)} className="mt-4 space-y-3 rounded-xl border border-[#dfeee5] bg-[#f6fbf8] p-4">
+            <div className="text-xs text-[#2b3d33]">
+              <strong>Setup Secret Key:</strong>{" "}
+              <code className="rounded bg-white px-2 py-0.5 font-mono text-[#0b6e4f]">{mfaSecret}</code>
+            </div>
+            {mfaUri && (
+              <div className="truncate text-[11px] text-[#6b7d73]">
+                URI: <code>{mfaUri}</code>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value)}
+                placeholder="Enter 6-digit code"
+                maxLength={6}
+                className="max-w-[200px]"
+                required
+              />
+              <Button type="submit" variant="primary" disabled={mfaBusy}>
+                Verify &amp; Enable 2FA
+              </Button>
+            </div>
+          </form>
+        )}
+      </section>
+
+      {/* Active Sessions & Sign Out All Devices */}
+      <section style={adminCardStyle}>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="m-0 text-[15.5px] font-bold text-[#16261e]">
+              Active Sessions ({sessions.length})
+            </h2>
+            <p className="mt-0.5 text-xs text-[#6b7d73]">
+              Revoke individual sessions or sign out every device immediately.
+            </p>
+          </div>
+          <Button size="sm" variant="danger" onClick={() => void handleLogoutAll()}>
+            <LogOut className="h-3.5 w-3.5" />
+            Sign out all devices
+          </Button>
+        </div>
+
+        {loadingSessions ? (
+          <div className="h-14 animate-pulse rounded-xl bg-[#eff4f1]" />
+        ) : sessions.length === 0 ? (
+          <p className="m-0 text-xs text-[#6b7d73]">No active refresh sessions found.</p>
+        ) : (
+          <div className="space-y-2">
+            {sessions.map((s) => (
+              <div
+                key={s.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e8efeb] bg-[#fbfcfb] px-3.5 py-2.5 text-xs"
+              >
+                <div>
+                  <code className="font-mono text-[#16261e]">{s.id.slice(0, 8)}…</code>
+                  <span className="ml-2 text-[#6b7d73]">
+                    Started {formatDateTime(s.created_at)} · Expires {formatDateTime(s.expires_at)}
+                  </span>
+                </div>
+                <Button size="sm" variant="secondary" onClick={() => void handleRevokeSession(s.id)}>
+                  <Trash2 className="h-3.5 w-3.5 text-[#b91c1c]" />
+                  Revoke
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );
