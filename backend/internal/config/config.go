@@ -36,6 +36,9 @@ func (c *Config) ValidateServer() error {
 	if c == nil {
 		return errors.New("config is required")
 	}
+	if strings.TrimSpace(c.DatabaseURL) == "" {
+		return errors.New("DATABASE_URL is required for API runtime")
+	}
 	if c.AppEnv == "production" && c.AutoMigrate {
 		if strings.TrimSpace(c.MigrationDatabaseURL) == "" {
 			return errors.New("MIGRATION_DATABASE_URL is required for automatic migrations in production")
@@ -68,7 +71,10 @@ func (c *Config) ValidateMigration() error {
 func Load() *Config {
 	appEnv := getEnv("APP_ENV", "development")
 	origins := getEnv("CORS_ALLOWED_ORIGINS", "http://localhost:3000")
-	databaseURL := getEnv("DATABASE_URL", DefaultDatabaseURL)
+	databaseURL := strings.TrimSpace(os.Getenv("DATABASE_URL"))
+	if databaseURL == "" && appEnv == "development" {
+		databaseURL = DefaultDatabaseURL
+	}
 	migrationDatabaseURL := strings.TrimSpace(os.Getenv("MIGRATION_DATABASE_URL"))
 	if migrationDatabaseURL == "" && appEnv == "development" {
 		migrationDatabaseURL = databaseURL

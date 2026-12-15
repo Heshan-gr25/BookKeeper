@@ -102,6 +102,52 @@ func TestProductionAutomaticMigrationValidation(t *testing.T) {
 	})
 }
 
+func TestRuntimeDatabaseURLFallbackAndValidation(t *testing.T) {
+	t.Run("development default remains available", func(t *testing.T) {
+		t.Setenv("APP_ENV", "development")
+		t.Setenv("DATABASE_URL", "")
+		t.Setenv("MIGRATION_DATABASE_URL", "")
+
+		cfg := config.Load()
+		if cfg.DatabaseURL != config.DefaultDatabaseURL {
+			t.Fatalf("DatabaseURL = %q, want development default %q", cfg.DatabaseURL, config.DefaultDatabaseURL)
+		}
+		if cfg.MigrationDatabaseURL != config.DefaultDatabaseURL {
+			t.Fatalf("MigrationDatabaseURL = %q, want development fallback %q", cfg.MigrationDatabaseURL, config.DefaultDatabaseURL)
+		}
+		if err := cfg.ValidateServer(); err != nil {
+			t.Fatalf("ValidateServer() error = %v", err)
+		}
+	})
+
+	t.Run("missing production runtime URL is rejected with automatic migrations disabled", func(t *testing.T) {
+		t.Setenv("APP_ENV", "production")
+		t.Setenv("DATABASE_URL", "")
+		t.Setenv("MIGRATION_DATABASE_URL", "")
+		t.Setenv("AUTO_MIGRATE", "false")
+
+		cfg := config.Load()
+		if cfg.DatabaseURL != "" {
+			t.Fatalf("DatabaseURL = %q, want empty when production URL is unset", cfg.DatabaseURL)
+		}
+		if err := cfg.ValidateServer(); err == nil || err.Error() != "DATABASE_URL is required for API runtime" {
+			t.Fatalf("ValidateServer() error = %v, want missing runtime URL error", err)
+		}
+	})
+
+	t.Run("valid runtime URL remains accepted with automatic migrations disabled", func(t *testing.T) {
+		t.Setenv("APP_ENV", "production")
+		t.Setenv("DATABASE_URL", "postgres://runtime.example/bookkeeper")
+		t.Setenv("MIGRATION_DATABASE_URL", "")
+		t.Setenv("AUTO_MIGRATE", "false")
+
+		cfg := config.Load()
+		if err := cfg.ValidateServer(); err != nil {
+			t.Fatalf("ValidateServer() error = %v", err)
+		}
+	})
+}
+
 func TestMigrationValidationAlwaysRequiresURL(t *testing.T) {
 	cfg := &config.Config{MigrationDatabaseURL: ""}
 	if err := cfg.ValidateMigration(); err == nil {
