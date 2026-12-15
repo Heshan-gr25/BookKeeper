@@ -29,7 +29,7 @@ limiter and add `Retry-After` alongside its current rate-limit headers.
 
 ---
 
-### Task 1: Make receipt writes cancellation-safe and atomic
+### Task 1: Make receipt writes cancellation-aware and collision-safe with failure cleanup
 
 **Files:**
 - Modify: `backend/internal/storage/receipt_store.go`
@@ -38,7 +38,8 @@ limiter and add `Retry-After` alongside its current rate-limit headers.
 **Interfaces:**
 - Consumes: `ReceiptStore.Save(ctx context.Context, filename string, r io.Reader)` and
   `ReceiptStore.Open(ctx context.Context, filename string)`.
-- Produces: the same public interface; saves fail on collisions and clean up incomplete files.
+- Produces: the same public interface; saves use exclusive-create to prevent collisions and
+  clean up incomplete files after failures. This is collision-safe, not atomic publication.
 
 - [x] **Step 1: Add focused failing tests** for existing-name collision, partial-file cleanup
   after a reader error, pre-cancelled `Save`, cancellation during a copy, and cancelled `Open`.
