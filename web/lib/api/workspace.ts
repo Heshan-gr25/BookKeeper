@@ -3,8 +3,10 @@ import type {
   ApprovalRequestItem,
   AuthTenant,
   AuthUser,
+  JournalWorkflowResult,
   PageMeta,
   PageQuery,
+  SubmitWorkspaceApprovalInput,
   WorkspaceAccountItem,
   WorkspaceCustomerItem,
   WorkspaceInvoiceItem,
@@ -90,6 +92,118 @@ export function listWorkspaceApprovals(
     authScope: "workspace",
     cache: "no-store",
   });
+}
+
+function postWorkspaceMutation<TResponse>(
+  accessToken: string,
+  path: string,
+  payload?: unknown
+): Promise<TResponse> {
+  return apiFetch<TResponse>(path, {
+    method: "POST",
+    accessToken,
+    authScope: "workspace",
+    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+  });
+}
+
+export function submitWorkspaceApproval(
+  accessToken: string,
+  payload: SubmitWorkspaceApprovalInput
+): Promise<ApprovalRequestItem> {
+  return postWorkspaceMutation(accessToken, "/api/v1/approvals", payload);
+}
+
+export function approveWorkspaceApproval(
+  accessToken: string,
+  approvalId: string
+): Promise<ApprovalRequestItem> {
+  return postWorkspaceMutation(
+    accessToken,
+    `/api/v1/approvals/${encodeURIComponent(approvalId)}/approve`
+  );
+}
+
+export function rejectWorkspaceApproval(
+  accessToken: string,
+  approvalId: string,
+  reason: string
+): Promise<ApprovalRequestItem> {
+  return postWorkspaceMutation(
+    accessToken,
+    `/api/v1/approvals/${encodeURIComponent(approvalId)}/reject`,
+    { reason }
+  );
+}
+
+export function postWorkspaceApproval(
+  accessToken: string,
+  approvalId: string
+): Promise<ApprovalRequestItem> {
+  return postWorkspaceMutation(
+    accessToken,
+    `/api/v1/approvals/${encodeURIComponent(approvalId)}/post`
+  );
+}
+
+export function cancelWorkspaceApproval(
+  accessToken: string,
+  approvalId: string
+): Promise<ApprovalRequestItem> {
+  return postWorkspaceMutation(
+    accessToken,
+    `/api/v1/approvals/${encodeURIComponent(approvalId)}/cancel`
+  );
+}
+
+export function resubmitWorkspaceApproval(
+  accessToken: string,
+  approvalId: string
+): Promise<ApprovalRequestItem> {
+  return postWorkspaceMutation(
+    accessToken,
+    `/api/v1/approvals/${encodeURIComponent(approvalId)}/resubmit`
+  );
+}
+
+export function submitWorkspaceJournal(
+  accessToken: string,
+  journalId: string
+): Promise<JournalWorkflowResult> {
+  return postWorkspaceMutation(
+    accessToken,
+    `/api/v1/journals/${encodeURIComponent(journalId)}/submit`
+  );
+}
+
+export function approveWorkspaceJournal(
+  accessToken: string,
+  journalId: string
+): Promise<JournalWorkflowResult> {
+  return postWorkspaceMutation(
+    accessToken,
+    `/api/v1/journals/${encodeURIComponent(journalId)}/approve`
+  );
+}
+
+export function postWorkspaceJournal(
+  accessToken: string,
+  journalId: string
+): Promise<JournalWorkflowResult> {
+  return postWorkspaceMutation(
+    accessToken,
+    `/api/v1/journals/${encodeURIComponent(journalId)}/post`
+  );
+}
+
+export function cancelWorkspaceJournal(
+  accessToken: string,
+  journalId: string
+): Promise<JournalWorkflowResult> {
+  return postWorkspaceMutation(
+    accessToken,
+    `/api/v1/journals/${encodeURIComponent(journalId)}/cancel`
+  );
 }
 
 export function listWorkspaceTenants(

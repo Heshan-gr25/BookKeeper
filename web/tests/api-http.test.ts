@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { changePassword } from "../lib/api/auth";
 import { apiFetch, buildPageQuery } from "../lib/api/http";
+import * as workspaceApi from "../lib/api/workspace";
 import {
   clearStoredAdminTokens,
   clearStoredTokens,
@@ -115,5 +116,67 @@ describe("scoped in-memory authentication", () => {
 
     const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
     expect(new Headers(request.headers).get("X-Auth-Scope")).toBe("admin");
+  });
+});
+
+describe("workspace workflow mutations", () => {
+  const token = "workspace-access-token";
+  const journalId = "journal-123";
+  const approvalId = "approval-456";
+  const payload = {
+    entity_type: "journal_entry",
+    entity_id: journalId,
+    summary: "Monthly adjustment",
+    amount_lkr: "1250.00",
+  };
+
+  const actions: Array<{
+    name: string;
+    args: unknown[];
+    path: string;
+    body?: unknown;
+  }> = [
+    { name: "submitWorkspaceApproval", args: [token, payload], path: "/api/v1/approvals", body: payload },
+    { name: "approveWorkspaceApproval", args: [token, approvalId], path: `/api/v1/approvals/${approvalId}/approve` },
+    {
+      name: "rejectWorkspaceApproval",
+      args: [token, approvalId, "Correct the date"],
+      path: `/api/v1/approvals/${approvalId}/reject`,
+      body: { reason: "Correct the date" },
+    },
+    { name: "postWorkspaceApproval", args: [token, approvalId], path: `/api/v1/approvals/${approvalId}/post` },
+    { name: "cancelWorkspaceApproval", args: [token, approvalId], path: `/api/v1/approvals/${approvalId}/cancel` },
+    { name: "resubmitWorkspaceApproval", args: [token, approvalId], path: `/api/v1/approvals/${approvalId}/resubmit` },
+    { name: "submitWorkspaceJournal", args: [token, journalId], path: `/api/v1/journals/${journalId}/submit` },
+    { name: "approveWorkspaceJournal", args: [token, journalId], path: `/api/v1/journals/${journalId}/approve` },
+    { name: "postWorkspaceJournal", args: [token, journalId], path: `/api/v1/journals/${journalId}/post` },
+    { name: "cancelWorkspaceJournal", args: [token, journalId], path: `/api/v1/journals/${journalId}/cancel` },
+  ];
+
+  it.each(actions)("sends $name to its scoped route", async ({ name, args, path, body }) => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ status: "ok" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const action = Reflect.get(workspaceApi, name);
+    expect(action).toBeTypeOf("function");
+
+    await (action as (...values: unknown[]) => Promise<unknown>)(...args);
+
+    const [requestUrl, requestInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(requestUrl).toContain(path);
+    expect(requestInit.method).toBe("POST");
+    expect(new Headers(requestInit.headers).get("X-Auth-Scope")).toBe("workspace");
+    expect(new Headers(requestInit.headers).get("Authorization")).toBe(`Bearer ${token}`);
+    expect(requestInit.body).toBe(body === undefined ? undefined : JSON.stringify(body));
+  });
+
+  it("propagates journal transition errors to the caller", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ error: "entry is no longer pending" }, 409));
+    vi.stubGlobal("fetch", fetchMock);
+    const action = Reflect.get(workspaceApi, "approveWorkspaceJournal");
+    expect(action).toBeTypeOf("function");
+
+    await expect(
+      (action as (...values: unknown[]) => Promise<unknown>)(token, journalId)
+    ).rejects.toThrow("entry is no longer pending");
   });
 });

@@ -1,7 +1,15 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  approveWorkspaceApproval,
+  approveWorkspaceJournal,
+  cancelWorkspaceApproval,
+  cancelWorkspaceJournal,
+  postWorkspaceApproval,
+  postWorkspaceJournal,
+  rejectWorkspaceApproval,
+  resubmitWorkspaceApproval,
   listWorkspaceAccounts,
   listWorkspaceApprovals,
   listWorkspaceCustomers,
@@ -10,6 +18,8 @@ import {
   listWorkspaceTenants,
   listWorkspaceTransactions,
   listWorkspaceUsers,
+  submitWorkspaceApproval,
+  submitWorkspaceJournal,
 } from "@/lib/api/workspace";
 import type { PageQuery } from "@/lib/api/types";
 
@@ -71,6 +81,85 @@ export function useWorkspaceApprovals(accessToken: string | null) {
     queryFn: () => listWorkspaceApprovals(accessToken!),
     enabled: Boolean(accessToken),
   });
+}
+
+function useWorkspaceWorkflowMutation<TVariables, TResult>(
+  accessToken: string | null,
+  mutationFn: (token: string, variables: TVariables) => Promise<TResult>
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (variables: TVariables) => {
+      if (!accessToken) throw new Error("Workspace session is unavailable.");
+      return mutationFn(accessToken, variables);
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: workspaceKeys.approvals() }),
+        queryClient.invalidateQueries({ queryKey: workspaceKeys.journals() }),
+      ]);
+    },
+  });
+}
+
+export function useSubmitWorkspaceApprovalMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, submitWorkspaceApproval);
+}
+
+export function useApproveWorkspaceApprovalMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, approvalId: string) =>
+    approveWorkspaceApproval(token, approvalId)
+  );
+}
+
+export function useRejectWorkspaceApprovalMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(
+    accessToken,
+    (token, variables: { approvalId: string; reason: string }) =>
+      rejectWorkspaceApproval(token, variables.approvalId, variables.reason)
+  );
+}
+
+export function usePostWorkspaceApprovalMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, approvalId: string) =>
+    postWorkspaceApproval(token, approvalId)
+  );
+}
+
+export function useCancelWorkspaceApprovalMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, approvalId: string) =>
+    cancelWorkspaceApproval(token, approvalId)
+  );
+}
+
+export function useResubmitWorkspaceApprovalMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, approvalId: string) =>
+    resubmitWorkspaceApproval(token, approvalId)
+  );
+}
+
+export function useSubmitWorkspaceJournalMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, journalId: string) =>
+    submitWorkspaceJournal(token, journalId)
+  );
+}
+
+export function useApproveWorkspaceJournalMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, journalId: string) =>
+    approveWorkspaceJournal(token, journalId)
+  );
+}
+
+export function usePostWorkspaceJournalMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, journalId: string) =>
+    postWorkspaceJournal(token, journalId)
+  );
+}
+
+export function useCancelWorkspaceJournalMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, journalId: string) =>
+    cancelWorkspaceJournal(token, journalId)
+  );
 }
 
 export function useWorkspaceTenants(accessToken: string | null) {

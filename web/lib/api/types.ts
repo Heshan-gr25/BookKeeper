@@ -289,8 +289,22 @@ export interface ApprovalRequestItem {
   id: string;
   entity_type: string;
   entity_id: string;
+  submitted_by?: string;
   state: string;
   summary: string;
   amount_lkr: string;
   submitted_at: string;
+  rejection_reason?: string;
+}
+
+export interface SubmitWorkspaceApprovalInput {
+  entity_type: "journal_entry";
+  entity_id: string;
+  summary?: string;
+  amount_lkr: string;
+}
+
+export interface JournalWorkflowResult {
+  id: string;
+  state: string;
 }

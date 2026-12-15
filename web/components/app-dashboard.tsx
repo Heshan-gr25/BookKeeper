@@ -40,6 +40,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   adminListAuditLogs,
   type ApiRole,
@@ -51,7 +52,6 @@ import {
   fetchCurrentUser,
   getStoredTokens,
   listWorkspaceAccounts,
-  listWorkspaceApprovals,
   listWorkspaceCustomers,
   listWorkspaceInvoices,
   listWorkspaceJournals,
@@ -99,6 +99,7 @@ import {
   yearBars,
 } from "@/features/workspace/dashboard-config";
 export default function AppDashboard() {
+  const router = useRouter();
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authTenant, setAuthTenant] = useState<AuthTenant | null>(null);
   const [checkingSession, setCheckingSession] = useState(true);
@@ -185,7 +186,6 @@ export default function AppDashboard() {
         customersRes,
         invoicesRes,
         txRes,
-        approvalsRes,
         tenantsRes,
         usersRes,
         auditRes,
@@ -196,7 +196,6 @@ export default function AppDashboard() {
         listWorkspaceCustomers(accessToken!).catch(() => ({ customers: [] })),
         listWorkspaceInvoices(accessToken!).catch(() => ({ invoices: [] })),
         listWorkspaceTransactions(accessToken!).catch(() => ({ transactions: [] })),
-        listWorkspaceApprovals(accessToken!).catch(() => ({ approvals: [] })),
         listWorkspaceTenants(accessToken!).catch(() => ({ tenants: [] })),
         listWorkspaceUsers(accessToken!).catch(() => ({ users: [] })),
         adminListAuditLogs(accessToken!, { limit: 50 }).catch(() => ({ audit_logs: [] })),
@@ -215,7 +214,6 @@ export default function AppDashboard() {
       const liveCustomers = customersRes.customers ?? [];
       const liveInvoices = invoicesRes.invoices ?? [];
       const liveTx = txRes.transactions ?? [];
-      const liveApprovals = approvalsRes.approvals ?? [];
       const fetchedTenants = tenantsRes.tenants ?? [];
       const fetchedUsers = usersRes.users ?? [];
       const liveAudit = auditRes.audit_logs ?? [];
@@ -283,16 +281,6 @@ export default function AppDashboard() {
             j.entry_date,
             j.state.replace(/_/g, " "),
             money(Number(j.amount) || 0),
-          ]),
-        },
-        "Approval queue": {
-          ...prev["Approval queue"],
-          rows: liveApprovals.map((a) => [
-            a.entity_id.slice(0, 8),
-            a.summary || a.entity_type,
-            a.submitted_at?.slice(0, 10) ?? "",
-            a.state.replace(/_/g, " "),
-            money(Number(a.amount_lkr) || 0),
           ]),
         },
         Customers: {
@@ -479,6 +467,11 @@ export default function AppDashboard() {
   function showPage(label: string) {
     if (!rolePages.includes(label)) {
       setToast(`${role} preview does not include access to ${label}.`);
+      return;
+    }
+    if (label === "Approval queue") {
+      router.push("/approvals");
+      setMobileNavOpen(false);
       return;
     }
     setActivePage(label);
@@ -970,29 +963,6 @@ export default function AppDashboard() {
 
   function handleRowAction(row: string[]) {
     const actionLabel = rowActionText(activePage, row, profile.title);
-    if (activePage === "Approval queue" && actionLabel === "Approve") {
-      setPreviewModules((current) => ({
-        ...current,
-        "Approval queue": {
-          ...current["Approval queue"],
-          rows: current["Approval queue"].rows.map((entry) => entry[0] === row[0]
-            ? entry.map((cell, index) => index === 3 ? "Approved" : cell)
-            : entry),
-        },
-        "Journal entries": {
-          ...current["Journal entries"],
-          rows: current["Journal entries"].rows.map((entry) => entry[0] === row[0]
-            ? entry.map((cell, index) => index === 3 ? "Approved" : cell)
-            : entry),
-        },
-        "Audit log": {
-          ...current["Audit log"],
-          rows: [[new Date().toLocaleDateString("en-GB"), `Journal approved · ${row[0]}`, profile.name, profile.scope, "Completed"], ...current["Audit log"].rows],
-        },
-      }));
-      setToast(`${row[0]} approved in this preview.`);
-      return;
-    }
     if (actionLabel === "Deactivate" || actionLabel === "Activate") {
       const statusIndex = previewModules[activePage].columns.findIndex((column) => column.toLowerCase().includes("status"));
       setPreviewModules((current) => ({
@@ -1366,7 +1336,6 @@ export default function AppDashboard() {
                   <Icon size={18} strokeWidth={1.8} />
                   <span>{label}</span>
                   {label === "Journal entries" && <span className="nav-count">3</span>}
-                  {label === "Approval queue" && <span className="nav-count">2</span>}
                 </button>
               ))}
             </div>

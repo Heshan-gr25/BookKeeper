@@ -1,0 +1,242 @@
+"use client";
+
+import { useMemo } from "react";
+import { useWorkspaceSession } from "@/features/auth/workspace-session";
+import {
+  useApproveWorkspaceApprovalMutation,
+  useCancelWorkspaceApprovalMutation,
+  usePostWorkspaceApprovalMutation,
+  useRejectWorkspaceApprovalMutation,
+  useResubmitWorkspaceApprovalMutation,
+  useWorkspaceApprovals,
+} from "@/hooks/use-workspace-queries";
+import type { ApprovalRequestItem } from "@/lib/api/types";
+import { Button, Card, PageHeader, StatusBadge } from "@/components/ui/primitives";
+import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
+
+const APPROVAL_ROLES = ["product_owner", "firm_admin", "business_owner", "branch_admin", "accountant"];
+const WRITE_ROLES = ["product_owner", "firm_admin", "branch_admin", "accountant"];
+const POST_ROLES = ["product_owner", "firm_admin", "branch_admin"];
+const SELF_APPROVAL_ROLES = ["product_owner", "firm_admin"];
+
+function errorMessage(error: Error | null | undefined): string | null {
+  return error?.message ?? null;
+}
+
+export default function ApprovalsPage() {
+  const { accessToken, user } = useWorkspaceSession();
+  const approvalsQuery = useWorkspaceApprovals(accessToken);
+  const approve = useApproveWorkspaceApprovalMutation(accessToken);
+  const reject = useRejectWorkspaceApprovalMutation(accessToken);
+  const post = usePostWorkspaceApprovalMutation(accessToken);
+  const cancel = useCancelWorkspaceApprovalMutation(accessToken);
+  const resubmit = useResubmitWorkspaceApprovalMutation(accessToken);
+
+  const canApprove = APPROVAL_ROLES.includes(user?.role ?? "");
+  const canWrite = WRITE_ROLES.includes(user?.role ?? "");
+  const canPost = POST_ROLES.includes(user?.role ?? "");
+  const isPrivilegedSubmitter = SELF_APPROVAL_ROLES.includes(user?.role ?? "");
+  const mutationPending =
+    approve.isPending ||
+    reject.isPending ||
+    post.isPending ||
+    cancel.isPending ||
+    resubmit.isPending;
+  const mutationError = [
+    approve.error,
+    reject.error,
+    post.error,
+    cancel.error,
+    resubmit.error,
+  ].find((error) => error !== null);
+
+  const columns = useMemo<DataTableColumn<ApprovalRequestItem>[]>(
+    () => [
+      {
+        accessorKey: "entity_id",
+        header: "Journal",
+        cell: ({ row }) => (
+          <span className="font-mono text-xs font-semibold text-[#07865e]">
+            {row.original.entity_id.slice(0, 8)}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "summary",
+        header: "Description",
+        cell: ({ row }) => (
+          <div className="space-y-1">
+            <p>{row.original.summary || "Journal entry"}</p>
+            {row.original.rejection_reason && (
+              <p className="text-xs text-[#b45309]">
+                Rejection reason: {row.original.rejection_reason}
+              </p>
+            )}
+          </div>
+        ),
+      },
+      {
+        accessorKey: "amount_lkr",
+        header: "Amount",
+        cell: ({ row }) => (
+          <span className="font-mono text-xs">LKR {row.original.amount_lkr}</span>
+        ),
+      },
+      {
+        accessorKey: "submitted_at",
+        header: "Submitted",
+        cell: ({ row }) => {
+          const submittedAt = new Date(row.original.submitted_at);
+          return Number.isNaN(submittedAt.getTime())
+            ? "—"
+            : submittedAt.toLocaleDateString("en-GB");
+        },
+      },
+      {
+        accessorKey: "state",
+        header: "Status",
+        cell: ({ row }) => <StatusBadge status={row.original.state} />,
+      },
+      {
+        id: "actions",
+        header: "Actions",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const item = row.original;
+          const state = item.state.toLowerCase();
+          const isSubmitter = item.submitted_by === user?.id;
+          const canReviewItem = canApprove && (!isSubmitter || isPrivilegedSubmitter);
+          const actions = [];
+
+          if (state === "pending_approval" && canReviewItem) {
+            actions.push(
+              <Button
+                key="approve"
+                size="sm"
+                variant="primary"
+                disabled={mutationPending}
+                onClick={() => approve.mutate(item.id)}
+              >
+                Approve
+              </Button>,
+              <Button
+                key="reject"
+                size="sm"
+                variant="danger"
+                disabled={mutationPending}
+                onClick={() => {
+                  const reason = window.prompt("Why are you rejecting this journal?");
+                  if (reason?.trim()) reject.mutate({ approvalId: item.id, reason: reason.trim() });
+                }}
+              >
+                Reject
+              </Button>
+            );
+          }
+
+          if (state === "approved" && canPost) {
+            actions.push(
+              <Button
+                key="post"
+                size="sm"
+                variant="primary"
+                disabled={mutationPending}
+                onClick={() => post.mutate(item.id)}
+              >
+                Post
+              </Button>
+            );
+          }
+
+          if (["pending_approval", "approved", "rejected"].includes(state) && canWrite) {
+            actions.push(
+              <Button
+                key="cancel"
+                size="sm"
+                variant="secondary"
+                disabled={mutationPending}
+                onClick={() => cancel.mutate(item.id)}
+              >
+                Cancel
+              </Button>
+            );
+          }
+
+          if (state === "rejected" && canWrite) {
+            actions.push(
+              <Button
+                key="resubmit"
+                size="sm"
+                variant="primary"
+                disabled={mutationPending}
+                onClick={() => resubmit.mutate(item.id)}
+              >
+                Resubmit
+              </Button>
+            );
+          }
+
+          if (actions.length === 0 && state === "pending_approval" && isSubmitter) {
+            return <span className="text-xs text-[#6b7d73]">Awaiting another reviewer</span>;
+          }
+
+          return actions.length > 0 ? (
+            <div className="flex flex-wrap gap-2">{actions}</div>
+          ) : (
+            <span className="text-xs text-[#829089]">—</span>
+          );
+        },
+      },
+    ],
+    [
+      approve,
+      canApprove,
+      canPost,
+      canWrite,
+      cancel,
+      isPrivilegedSubmitter,
+      mutationPending,
+      post,
+      reject,
+      resubmit,
+      user?.id,
+    ]
+  );
+
+  const queryError = errorMessage(approvalsQuery.error);
+  const actionError = errorMessage(mutationError);
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="Approval queue"
+        subtitle="Review journal entries before they are posted to the ledger."
+      />
+      <Card className="border-[#ccebd9] bg-[#f6fbf8] py-3">
+        <p className="text-xs leading-5 text-[#4a5c53]">
+          Only posted entries affect the general ledger. Rejected entries return to draft; posted
+          entries are immutable and must be corrected with a reversal.
+        </p>
+      </Card>
+      {(queryError || actionError) && (
+        <Card className="border-[#fecaca] bg-[#fef2f2] py-3" role="alert">
+          <p className="text-sm text-[#b91c1c]">{actionError ?? queryError}</p>
+          {queryError && (
+            <Button className="mt-2" size="sm" onClick={() => void approvalsQuery.refetch()}>
+              Try again
+            </Button>
+          )}
+        </Card>
+      )}
+      <Card>
+        <DataTable
+          columns={columns}
+          data={approvalsQuery.data?.approvals ?? []}
+          loading={approvalsQuery.isLoading}
+          emptyTitle="No journal approvals"
+          emptyDescription="Journal entries awaiting review will appear here."
+        />
+      </Card>
+    </div>
+  );
+}
