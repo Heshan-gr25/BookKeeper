@@ -89,6 +89,13 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 					r.Use(middleware.Authenticate(deps.JWTManager))
 					r.Get("/me", deps.AuthHandler.Me)
 					r.Post("/change-password", deps.AuthHandler.ChangePassword)
+					r.Get("/sessions", deps.AuthHandler.ListSessions)
+					r.Delete("/sessions/{id}", deps.AuthHandler.RevokeSession)
+					r.Post("/logout-all", deps.AuthHandler.LogoutAll)
+					r.Post("/mfa/setup", deps.AuthHandler.SetupMFA)
+					r.Post("/mfa/enable", deps.AuthHandler.EnableMFA)
+					r.Post("/mfa/disable", deps.AuthHandler.DisableMFA)
+					r.Get("/memberships", deps.AuthHandler.ListMemberships)
 				})
 			})
 

@@ -730,6 +730,113 @@ func (r *AuthRepository) ReassignUserTenant(ctx context.Context, userID, targetT
 	return nil
 }
 
+// ActiveSession represents a non-revoked refresh token session for a user.
+type ActiveSession struct {
+	ID        uuid.UUID `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// ListActiveSessions returns active non-revoked sessions for userID.
+func (r *AuthRepository) ListActiveSessions(ctx context.Context, userID uuid.UUID) ([]ActiveSession, error) {
+	rows, err := r.db.Pool.Query(ctx, `
+		SELECT id, created_at, expires_at
+		FROM refresh_tokens
+		WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > NOW()
+		ORDER BY created_at DESC
+		LIMIT 50
+	`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var sessions []ActiveSession
+	for rows.Next() {
+		var s ActiveSession
+		if err := rows.Scan(&s.ID, &s.CreatedAt, &s.ExpiresAt); err != nil {
+			return nil, err
+		}
+		sessions = append(sessions, s)
+	}
+	return sessions, rows.Err()
+}
+
+// RevokeSession revokes a single refresh token session owned by userID.
+func (r *AuthRepository) RevokeSession(ctx context.Context, userID, sessionID uuid.UUID) error {
+	tag, err := r.db.Pool.Exec(ctx, `
+		UPDATE refresh_tokens
+		SET revoked_at = NOW()
+		WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL
+	`, sessionID, userID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// RevokeAllSessions revokes every active refresh token for userID.
+func (r *AuthRepository) RevokeAllSessions(ctx context.Context, userID uuid.UUID) error {
+	_, err := r.db.Pool.Exec(ctx, `
+		UPDATE refresh_tokens
+		SET revoked_at = NOW()
+		WHERE user_id = $1 AND revoked_at IS NULL
+	`, userID)
+	return err
+}
+
+// SetMFASecret stores a TOTP secret and enabled flag on users.
+func (r *AuthRepository) SetMFASecret(ctx context.Context, userID uuid.UUID, secret string, enabled bool) error {
+	_, err := r.db.Pool.Exec(ctx, `
+		UPDATE users SET mfa_secret = $1, mfa_enabled = $2 WHERE id = $3
+	`, secret, enabled, userID)
+	return err
+}
+
+// GetMFAState returns the user's current mfa_enabled flag and mfa_secret.
+func (r *AuthRepository) GetMFAState(ctx context.Context, userID uuid.UUID) (bool, string, error) {
+	var enabled bool
+	var secret string
+	err := r.db.Pool.QueryRow(ctx, `SELECT mfa_enabled, mfa_secret FROM users WHERE id = $1`, userID).Scan(&enabled, &secret)
+	return enabled, secret, err
+}
+
+// UserMembership represents a branch/business tenant a user belongs to.
+type UserMembership struct {
+	TenantID   uuid.UUID `json:"tenant_id"`
+	TenantName string    `json:"tenant_name"`
+	TenantType string    `json:"tenant_type"`
+	Role       string    `json:"role"`
+}
+
+// ListUserMemberships returns all branch/business memberships for userID.
+func (r *AuthRepository) ListUserMemberships(ctx context.Context, userID uuid.UUID) ([]UserMembership, error) {
+	rows, err := r.db.Pool.Query(ctx, `
+		SELECT m.tenant_id, t.name, t.type, m.role
+		FROM user_tenant_memberships m
+		INNER JOIN tenants t ON t.id = m.tenant_id
+		WHERE m.user_id = $1 AND t.status = 'active'
+		ORDER BY t.name ASC
+	`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []UserMembership
+	for rows.Next() {
+		var item UserMembership
+		if err := rows.Scan(&item.TenantID, &item.TenantName, &item.TenantType, &item.Role); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
 // EnsureProductOwner idempotently creates the platform 'owner' tenant and initial product_owner account.
 func (r *AuthRepository) EnsureProductOwner(ctx context.Context, domain, email, passwordHash string) error {
 	tx, err := r.db.Pool.Begin(ctx)
