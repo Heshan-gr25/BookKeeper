@@ -1,53 +1,22 @@
 import { appConfig } from "../config";
+import type {
+  AuthTenant,
+  AuthTokensResponse,
+  AuthUser,
+  HealthResponse,
+  MeResponse,
+} from "./types";
 
-// HealthResponse matches GET /api/v1/health from the Go backend.
-export interface HealthResponse {
-  status: string;
-  service: string;
-  env: string;
-  timestamp: string;
-}
-
-export type ApiRole =
-  | "product_owner"
-  | "firm_admin"
-  | "branch_admin"
-  | "accountant"
-  | "cashier"
-  | "salesperson"
-  | "viewer";
-
-export interface AuthUser {
-  id: string;
-  tenant_id: string;
-  email: string;
-  role: ApiRole;
-  status: string;
-  permissions?: string[];
-}
-
-export interface AuthTenant {
-  id: string;
-  type: string;
-  name: string;
-  domain?: string;
-  status: string;
-  metadata?: Record<string, unknown>;
-}
-
-export interface AuthTokensResponse {
-  access_token: string;
-  refresh_token: string;
-  token_type: string;
-  expires_in: number;
-  user: AuthUser;
-  tenant: AuthTenant;
-}
-
-export interface MeResponse {
-  user: AuthUser;
-  tenant: AuthTenant;
-}
+// The canonical response types live in ./types; re-exported here so existing
+// imports from the legacy client keep working without duplicating shapes.
+export type {
+  ApiRole,
+  AuthTenant,
+  AuthTokensResponse,
+  AuthUser,
+  HealthResponse,
+  MeResponse,
+} from "./types";
 
 const ACCESS_TOKEN_KEY = "bookkeeper_access_token";
 const REFRESH_TOKEN_KEY = "bookkeeper_refresh_token";
