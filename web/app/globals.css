@@ -52,15 +52,17 @@ body {
   overflow-x: clip;
 }
 
-button,
-input,
-select {
-  color: inherit;
-  font: inherit;
-}
+@layer base {
+  button,
+  input,
+  select {
+    color: inherit;
+    font: inherit;
+  }
 
-button {
-  cursor: pointer;
+  button {
+    cursor: pointer;
+  }
 }
 
 button:focus-visible,

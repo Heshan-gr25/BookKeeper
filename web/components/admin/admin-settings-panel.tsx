@@ -143,12 +143,6 @@ export function AdminSettingsPanel({ accessToken, onNotify }: AdminSettingsPanel
       <PageHeader
         title="System Health & Platform Settings"
         subtitle="Monitor PostgreSQL, runtime metrics, security alerts, backups, and global platform defaults."
-        actions={
-          <Button variant="secondary" onClick={() => void loadAll()}>
-            <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
-          </Button>
-        }
       />
 
       {/* Live Diagnostics Strip */}
