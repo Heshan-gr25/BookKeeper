@@ -99,7 +99,7 @@ Expected: FAIL because approval routes lack feature checks and billing actions d
 
 - [ ] **Step 3: Implement middleware and cache invalidation**
 
-Apply the feature gate to approval routes. Keep payment/renewal routes outside the read-only middleware. Invalidate only the effective tenant whose state changed.
+Apply the feature gate to approval routes. Keep payment/renewal routes outside the read-only middleware. Invalidate cached write decisions after billing state changes, including inherited descendant decisions.
 
 - [ ] **Step 4: Run focused and backend tests**
 
