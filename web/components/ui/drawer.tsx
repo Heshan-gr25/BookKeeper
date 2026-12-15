@@ -42,7 +42,7 @@ export function Drawer({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex justify-end transition-[visibility] ${
+      className={`fixed inset-0 z-50 flex justify-end overflow-hidden transition-[visibility] ${
         open
           ? "visible pointer-events-auto duration-0"
           : "invisible pointer-events-none delay-200 duration-0"
