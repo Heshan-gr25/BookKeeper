@@ -282,11 +282,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
             </div>
           </header>
 
-          <main className="mx-auto max-w-[1280px] p-4 lg:p-7">
-            <div key={pathname} className="page-transition">
-              {children}
-            </div>
-          </main>
+          <main className="mx-auto max-w-[1280px] p-4 lg:p-7">{children}</main>
         </div>
 
         {toast && (
