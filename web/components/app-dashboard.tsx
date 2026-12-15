@@ -67,6 +67,7 @@ import {
 } from "@/lib/api/workspace";
 import { getVatRatePercent } from "@/lib/config";
 import { AccountMenu } from "./account-menu";
+import { ForcePasswordChangeModal } from "./auth/force-password-change-modal";
 import { CustomSelect } from "./ui/custom-select";
 import { FirmUsersPanel } from "./workspace/firm-users-panel";
 
@@ -1868,6 +1869,17 @@ export default function AppDashboard() {
             setBillPaymentKey(null);
           }}
           onSubmit={(values, file) => { void saveWorkflowAction(values, file); }}
+        />
+      )}
+
+      {authUser?.must_change_password && getStoredTokens().accessToken && (
+        <ForcePasswordChangeModal
+          accessToken={getStoredTokens().accessToken ?? ""}
+          email={authUser.email}
+          onCompleted={() => {
+            setAuthUser((prev) => (prev ? { ...prev, must_change_password: false } : prev));
+            setToast("Password updated. Welcome to Book-Keeper.");
+          }}
         />
       )}
 

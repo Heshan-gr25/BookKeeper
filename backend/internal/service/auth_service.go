@@ -372,6 +372,10 @@ func (s *AuthService) UpdateUserStatus(ctx context.Context, actorRole string, ac
 	if status != "active" && status != "inactive" {
 		return nil, ErrInvalidInput
 	}
+	// Per User-Roles-and-Permissions.md §2.3, Branch Admins cannot deactivate other users.
+	if actorRole == models.RoleBranchAdmin {
+		return nil, ErrForbiddenRole
+	}
 
 	target, err := s.repo.FindUserByIDInHierarchy(ctx, actorTenantID, targetUserID)
 	if err != nil {

@@ -30,6 +30,7 @@ import {
 import type { AuthTenant, AuthUser } from "@/lib/api/types";
 import { adminKeys } from "@/hooks/use-admin-queries";
 import { AccountMenu } from "@/components/account-menu";
+import { ForcePasswordChangeModal } from "@/components/auth/force-password-change-modal";
 import { Button } from "@/components/ui/primitives";
 import { AdminLoginView } from "./admin-login-view";
 
@@ -284,6 +285,17 @@ export function AdminShell({ children }: { children: ReactNode }) {
 
           <main className="mx-auto max-w-[1280px] p-4 lg:p-7">{children}</main>
         </div>
+
+        {user.must_change_password && (
+          <ForcePasswordChangeModal
+            accessToken={accessToken}
+            email={user.email}
+            onCompleted={() => {
+              setUser((prev) => (prev ? { ...prev, must_change_password: false } : prev));
+              notify("Password updated.");
+            }}
+          />
+        )}
 
         {toast && (
           <div
