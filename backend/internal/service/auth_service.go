@@ -29,6 +29,7 @@ var (
 	ErrMFARequired        = errors.New("two-factor authentication code required")
 	ErrForbiddenRole      = errors.New("cannot assign a role equal to or higher than your own")
 	ErrForbiddenTenant    = errors.New("target tenant is outside your hierarchy")
+	ErrPasswordUnchanged  = errors.New("new password must be different from your current password")
 )
 
 type RegisterInput struct {
@@ -216,6 +217,9 @@ func (s *AuthService) ChangePassword(ctx context.Context, tenantID, userID uuid.
 	if currentPassword == "" || newPassword == "" {
 		return ErrInvalidInput
 	}
+	if newPassword == currentPassword {
+		return ErrPasswordUnchanged
+	}
 	if err := utils.ValidatePasswordStrength(newPassword); err != nil {
 		return err
 	}
@@ -290,7 +294,16 @@ func (s *AuthService) ResetPassword(ctx context.Context, rawToken, newPassword s
 	if err != nil {
 		return err
 	}
-	return s.repo.UpdatePasswordHashAndRevokeTokens(ctx, prt.TenantID, prt.UserID, newHash)
+	if err := s.repo.UpdatePasswordHashAndRevokeTokens(ctx, prt.TenantID, prt.UserID, newHash); err != nil {
+		return err
+	}
+	actorEmail, actorRole := "", ""
+	if user, uErr := s.repo.FindUserByID(ctx, prt.TenantID, prt.UserID); uErr == nil && user != nil {
+		actorEmail = user.Email
+		actorRole = user.Role
+	}
+	s.logAudit(ctx, prt.TenantID, &prt.UserID, actorEmail, actorRole, "AUTH.PASSWORD_RESET", "users", prt.UserID.String(), "UPDATE", "success", nil)
+	return nil
 }
 
 // GetProfile loads the authenticated user and their tenant details for /api/v1/auth/me.
@@ -527,6 +540,9 @@ func (s *AuthService) AdminCreateUser(
 	if targetTenantID == uuid.Nil || email == "" || !strings.Contains(email, "@") || !models.IsValidRole(role) {
 		return nil, ErrInvalidInput
 	}
+	if err := utils.ValidatePasswordStrength(password); err != nil {
+		return nil, err
+	}
 	hash, err := utils.HashPassword(password)
 	if err != nil {
 		return nil, err
@@ -552,6 +568,9 @@ func (s *AuthService) AdminResetUserPassword(
 ) error {
 	if targetUserID == uuid.Nil {
 		return ErrInvalidInput
+	}
+	if err := utils.ValidatePasswordStrength(newPassword); err != nil {
+		return err
 	}
 	hash, err := utils.HashPassword(newPassword)
 	if err != nil {

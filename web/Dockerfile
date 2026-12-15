@@ -6,7 +6,7 @@ RUN corepack enable
 FROM base AS deps
 COPY package.json pnpm-lock.yaml* pnpm-workspace.yaml* ./
 RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \
-    pnpm install --frozen-lockfile --ignore-scripts --network-concurrency=4 --fetch-retries=5
+    pnpm install --frozen-lockfile --ignore-scripts --network-concurrency=4
 
 FROM base AS builder
 ARG NEXT_PUBLIC_API_URL=http://localhost:8080
@@ -14,7 +14,7 @@ ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN pnpm build
+RUN ./node_modules/.bin/next build
 
 FROM node:24-alpine AS runner
 WORKDIR /app

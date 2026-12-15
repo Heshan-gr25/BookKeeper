@@ -3,8 +3,10 @@
 import { useState, type FormEvent } from "react";
 import { Eye, EyeOff, KeyRound, UserPlus } from "lucide-react";
 import { adminCreateUser, type AuthTenant } from "@/lib/api/client";
+import { generateCompliantPassword, strongPasswordSchema } from "@/lib/validation/schemas";
 import { CustomSelect } from "../ui/custom-select";
 import { Drawer } from "../ui/drawer";
+import { PasswordStrengthChecklist } from "../ui/password-strength";
 import { Button, Input } from "../ui/primitives";
 import { ROLE_LABELS } from "./admin-types";
 
@@ -21,15 +23,6 @@ interface CreateUserDrawerProps {
 const ASSIGNABLE_ROLES = Object.entries(ROLE_LABELS)
   .filter(([value]) => value !== "product_owner")
   .map(([value, label]) => ({ value, label }));
-
-function generateStrongPassword(): string {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%";
-  let out = "Bk!";
-  for (let i = 0; i < 11; i++) {
-    out += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return out;
-}
 
 export function CreateUserDrawer({
   open,
@@ -53,6 +46,11 @@ export function CreateUserDrawer({
     e.preventDefault();
     if (!effectiveTenantId) {
       onNotify("Select a target firm first.", true);
+      return;
+    }
+    const pwCheck = strongPasswordSchema.safeParse(password);
+    if (!pwCheck.success) {
+      onNotify(pwCheck.error.issues[0]?.message ?? "Password does not meet security guidelines.", true);
       return;
     }
     setSubmitting(true);
@@ -127,7 +125,7 @@ export function CreateUserDrawer({
             <button
               type="button"
               onClick={() => {
-                setPassword(generateStrongPassword());
+                setPassword(generateCompliantPassword());
                 setShowPassword(true);
               }}
               className="inline-flex items-center gap-1 text-xs font-semibold text-[#07865e] hover:underline"
@@ -155,6 +153,7 @@ export function CreateUserDrawer({
               {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
           </div>
+          <PasswordStrengthChecklist password={password} />
         </div>
 
         <div className="flex justify-end gap-2 pt-3">

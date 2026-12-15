@@ -467,7 +467,7 @@ func (h *AuthHandler) AdminCreateUser(w http.ResponseWriter, r *http.Request) {
 		Password string    `json:"password"`
 		Role     string    `json:"role"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := DecodeJSON(w, r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
@@ -494,7 +494,7 @@ func (h *AuthHandler) AdminResetUserPassword(w http.ResponseWriter, r *http.Requ
 	var req struct {
 		NewPassword string `json:"new_password"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := DecodeJSON(w, r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
@@ -520,7 +520,7 @@ func (h *AuthHandler) ResetUserPassword(w http.ResponseWriter, r *http.Request) 
 	var req struct {
 		NewPassword string `json:"new_password"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := DecodeJSON(w, r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
@@ -546,7 +546,7 @@ func (h *AuthHandler) ReassignUserTenant(w http.ResponseWriter, r *http.Request)
 	var req struct {
 		TenantID uuid.UUID `json:"tenant_id"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := DecodeJSON(w, r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
@@ -671,7 +671,7 @@ func (h *AuthHandler) EnableMFA(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Code string `json:"code"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := DecodeJSON(w, r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
@@ -724,6 +724,7 @@ func (h *AuthHandler) ListMemberships(w http.ResponseWriter, r *http.Request) {
 func HandleServiceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, service.ErrInvalidInput),
+		errors.Is(err, service.ErrPasswordUnchanged),
 		errors.Is(err, utils.ErrWeakPassword),
 		errors.Is(err, utils.ErrPasswordTooLong),
 		errors.Is(err, models.ErrInvalidJournalEntry),

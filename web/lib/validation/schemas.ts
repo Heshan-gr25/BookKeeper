@@ -1,0 +1,257 @@
+import { z } from "zod";
+
+export const PASSWORD_MAX_BYTES = 72;
+export const PASSWORD_POLICY_MESSAGE =
+  "Password must be at least 8 characters and include uppercase, lowercase, number, and special character";
+
+export interface PasswordPolicyEvaluation {
+  hasMinLength: boolean;
+  withinMaxBytes: boolean;
+  hasUppercase: boolean;
+  hasLowercase: boolean;
+  hasNumber: boolean;
+  hasSpecial: boolean;
+  hasRecommendedLength: boolean;
+  isCompliant: boolean;
+  score: 0 | 1 | 2 | 3 | 4;
+  label: "" | "Weak" | "Fair" | "Good" | "Strong";
+  barColor: string;
+}
+
+/** Evaluates a password against Book-Keeper's security policy (8+ chars, <=72 UTF-8 bytes, upper/lower/digit/special). */
+export function evaluatePasswordPolicy(password: string): PasswordPolicyEvaluation {
+  const runeLength = Array.from(password).length;
+  const byteLength = new TextEncoder().encode(password).length;
+
+  const hasMinLength = runeLength >= 8;
+  const withinMaxBytes = byteLength <= PASSWORD_MAX_BYTES;
+  const hasUppercase = /[A-Z]/.test(password);
+  const hasLowercase = /[a-z]/.test(password);
+  const hasNumber = /[0-9]/.test(password);
+  const hasSpecial = /[^A-Za-z0-9\s]/.test(password);
+  const hasRecommendedLength = runeLength >= 12;
+
+  const isCompliant =
+    hasMinLength && withinMaxBytes && hasUppercase && hasLowercase && hasNumber && hasSpecial;
+
+  if (password.length === 0) {
+    return {
+      hasMinLength,
+      withinMaxBytes,
+      hasUppercase,
+      hasLowercase,
+      hasNumber,
+      hasSpecial,
+      hasRecommendedLength,
+      isCompliant: false,
+      score: 0,
+      label: "",
+      barColor: "#e2e8f0",
+    };
+  }
+
+  if (!withinMaxBytes) {
+    return {
+      hasMinLength,
+      withinMaxBytes,
+      hasUppercase,
+      hasLowercase,
+      hasNumber,
+      hasSpecial,
+      hasRecommendedLength,
+      isCompliant: false,
+      score: 1,
+      label: "Weak",
+      barColor: "#dc2626",
+    };
+  }
+
+  const metCategories =
+    Number(hasUppercase) + Number(hasLowercase) + Number(hasNumber) + Number(hasSpecial);
+
+  let score: 1 | 2 | 3 | 4 = 1;
+  if (isCompliant && hasRecommendedLength) {
+    score = 4;
+  } else if (isCompliant) {
+    score = 3;
+  } else if (hasMinLength && metCategories >= 2) {
+    score = 2;
+  }
+
+  const meta: Record<1 | 2 | 3 | 4, { label: "Weak" | "Fair" | "Good" | "Strong"; color: string }> = {
+    1: { label: "Weak", color: "#dc2626" },
+    2: { label: "Fair", color: "#d97706" },
+    3: { label: "Good", color: "#059669" },
+    4: { label: "Strong", color: "#07865e" },
+  };
+
+  return {
+    hasMinLength,
+    withinMaxBytes,
+    hasUppercase,
+    hasLowercase,
+    hasNumber,
+    hasSpecial,
+    hasRecommendedLength,
+    isCompliant,
+    score,
+    label: meta[score].label,
+    barColor: meta[score].color,
+  };
+}
+
+/** Generates a cryptographically random password guaranteed to satisfy all Book-Keeper password guidelines (14 chars). */
+export function generateCompliantPassword(length = 14): string {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghijkmnopqrstuvwxyz";
+  const digits = "23456789";
+  const specials = "!@#$%^&*-";
+  const all = upper + lower + digits + specials;
+  const targetLen = Math.max(12, Math.min(length, 32));
+
+  const randomIndex = (max: number): number => {
+    const buf = new Uint32Array(1);
+    globalThis.crypto.getRandomValues(buf);
+    return buf[0] % max;
+  };
+
+  const chars = [
+    upper[randomIndex(upper.length)],
+    lower[randomIndex(lower.length)],
+    digits[randomIndex(digits.length)],
+    specials[randomIndex(specials.length)],
+  ];
+  while (chars.length < targetLen) {
+    chars.push(all[randomIndex(all.length)]);
+  }
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = randomIndex(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join("");
+}
+
+export const strongPasswordSchema = z
+  .string()
+  .superRefine((val, ctx) => {
+    const result = evaluatePasswordPolicy(val);
+    if (!result.withinMaxBytes) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Password must be at most 72 bytes",
+      });
+      return;
+    }
+    if (!result.isCompliant) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: PASSWORD_POLICY_MESSAGE,
+      });
+    }
+  });
+
+export const loginSchema = z.object({
+  tenantDomain: z.string().trim().min(1, "Workspace domain is required"),
+  email: z.string().trim().email("Enter a valid email address"),
+  password: z.string().min(1, "Password is required"),
+});
+
+export type LoginFormValues = z.infer<typeof loginSchema>;
+
+export const adminLoginSchema = z.object({
+  email: z.string().trim().email("Enter a valid email address"),
+  password: z.string().min(1, "Password is required"),
+});
+
+export type AdminLoginFormValues = z.infer<typeof adminLoginSchema>;
+
+export const onboardFirmSchema = z.object({
+  companyName: z.string().trim().min(2, "Firm name must be at least 2 characters"),
+  domain: z
+    .string()
+    .trim()
+    .min(2, "Domain is required")
+    .regex(/^[a-z0-9-]+$/, "Use lowercase letters, numbers, and hyphens only"),
+  email: z.string().trim().email("Enter a valid administrator email"),
+  password: strongPasswordSchema,
+});
+
+export type OnboardFirmFormValues = z.infer<typeof onboardFirmSchema>;
+
+export const changePasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1, "Current password is required"),
+    newPassword: strongPasswordSchema,
+    confirmPassword: z.string().min(1, "Please confirm your new password"),
+  })
+  .refine((data) => data.newPassword !== data.currentPassword, {
+    message: "New password must be different from your current password",
+    path: ["newPassword"],
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    message: "Passwords do not match",
+    path: ["confirmPassword"],
+  });
+
+export type ChangePasswordFormValues = z.infer<typeof changePasswordSchema>;
+
+export const resetPasswordSchema = z
+  .object({
+    token: z.string().trim().min(1, "Reset token is required"),
+    newPassword: strongPasswordSchema,
+    confirmPassword: z.string().min(1, "Please confirm your new password"),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    message: "Passwords do not match",
+    path: ["confirmPassword"],
+  });
+
+export type ResetPasswordFormValues = z.infer<typeof resetPasswordSchema>;
+
+/** Converts a decimal currency string (e.g. "1250.50") to integer cents without float drift. */
+export function parseLkrToCents(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return null;
+  const [whole, frac = ""] = trimmed.split(".");
+  const paddedFrac = (frac + "00").slice(0, 2);
+  return Number(whole) * 100 + Number(paddedFrac);
+}
+
+export const journalLineSchema = z.object({
+  accountId: z.string().min(1, "Select an account"),
+  debitCredit: z.enum(["debit", "credit"]),
+  amount: z
+    .string()
+    .trim()
+    .refine((val) => {
+      const cents = parseLkrToCents(val);
+      return cents !== null && cents > 0;
+    }, "Amount must be a positive number with up to 2 decimals"),
+  memo: z.string().max(250).optional(),
+});
+
+export const journalEntrySchema = z
+  .object({
+    reference: z.string().trim().min(1, "Reference is required"),
+    description: z.string().trim().min(2, "Description is required"),
+    entryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD format"),
+    lines: z.array(journalLineSchema).min(2, "At least two lines (debit & credit) are required"),
+  })
+  .refine(
+    (entry) => {
+      let debits = 0;
+      let credits = 0;
+      for (const line of entry.lines) {
+        const cents = parseLkrToCents(line.amount) ?? 0;
+        if (line.debitCredit === "debit") debits += cents;
+        else credits += cents;
+      }
+      return debits > 0 && debits === credits;
+    },
+    {
+      message: "Journal entry must balance: total debits must equal total credits",
+      path: ["lines"],
+    }
+  );
+
+export type JournalEntryFormValues = z.infer<typeof journalEntrySchema>;

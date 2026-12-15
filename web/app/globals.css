@@ -181,10 +181,43 @@ select:focus-visible {
 
 .main-navigation {
   display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 22px;
   overflow-y: auto;
   padding: 0 3px;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.main-navigation:hover {
+  scrollbar-color: rgba(22, 38, 30, 0.18) transparent;
+}
+
+.main-navigation::-webkit-scrollbar {
+  width: 5px;
+}
+
+.main-navigation::-webkit-scrollbar-button {
+  display: none;
+}
+
+.main-navigation::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.main-navigation::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: transparent;
+}
+
+.main-navigation:hover::-webkit-scrollbar-thumb {
+  background: rgba(22, 38, 30, 0.18);
+}
+
+.main-navigation::-webkit-scrollbar-thumb:hover {
+  background: rgba(22, 38, 30, 0.32);
 }
 
 .nav-section-title {

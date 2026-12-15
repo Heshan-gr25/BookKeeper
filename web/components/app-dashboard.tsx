@@ -399,6 +399,12 @@ export default function AppDashboard() {
   const [searchOpen, setSearchOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [toast, setToast] = useState("");
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(""), 4500);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
   const [formError, setFormError] = useState("");
   const [description, setDescription] = useState("");
   const [amount, setAmount] = useState("");

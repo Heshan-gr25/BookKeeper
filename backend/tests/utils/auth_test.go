@@ -1,31 +1,49 @@
 package utils_test
 
 import (
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/utils"
 )
 
 func TestPasswordPolicyAndBcrypt(t *testing.T) {
-	if err := utils.ValidatePasswordStrength("weak"); err == nil {
-		t.Fatal("expected weak password to fail validation")
+	cases := []struct {
+		name    string
+		pass    string
+		wantErr error
+	}{
+		{name: "too short", pass: "Aa1!xyz", wantErr: utils.ErrWeakPassword},
+		{name: "missing uppercase", pass: "shehan-gr25", wantErr: utils.ErrWeakPassword},
+		{name: "missing lowercase", pass: "SHEHAN-GR25", wantErr: utils.ErrWeakPassword},
+		{name: "missing digit", pass: "Shehan-Gr!!", wantErr: utils.ErrWeakPassword},
+		{name: "missing special", pass: "ShehanGr2026", wantErr: utils.ErrWeakPassword},
+		{name: "exceeds 72 bytes", pass: "Aa1!" + strings.Repeat("x", 70), wantErr: utils.ErrPasswordTooLong},
+		{name: "valid 8 chars", pass: "Book#26a", wantErr: nil},
+		{name: "valid 12+ chars", pass: "BookKeeper#2026!", wantErr: nil},
 	}
-	longPass := "Aa1!" + string(make([]byte, 75))
-	if err := utils.ValidatePasswordStrength(longPass); err != utils.ErrPasswordTooLong {
-		t.Fatalf("expected ErrPasswordTooLong for >72-byte password, got %v", err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := utils.ValidatePasswordStrength(tc.pass)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("ValidatePasswordStrength(%q) = %v, want %v", tc.pass, err, tc.wantErr)
+			}
+		})
 	}
 
-	strong := "BookKeeper#2026"
-	if err := utils.ValidatePasswordStrength(strong); err != nil {
-		t.Fatalf("expected strong password to pass, got %v", err)
-	}
-
+	strong := "BookKeeper#2026!"
 	hash, err := utils.HashPassword(strong)
 	if err != nil {
 		t.Fatalf("hash password failed: %v", err)
+	}
+	cost, err := bcrypt.Cost([]byte(hash))
+	if err != nil || cost != utils.BcryptCost {
+		t.Fatalf("expected bcrypt cost %d, got %d (err=%v)", utils.BcryptCost, cost, err)
 	}
 	if !utils.VerifyPassword(hash, strong) {
 		t.Fatal("expected valid password to verify")

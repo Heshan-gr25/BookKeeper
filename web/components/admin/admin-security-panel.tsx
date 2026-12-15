@@ -28,6 +28,8 @@ import {
   type HealthResponse,
 } from "../../lib/api/client";
 import { appConfig } from "../../lib/config";
+import { changePasswordSchema } from "../../lib/validation/schemas";
+import { PasswordStrengthChecklist } from "../ui/password-strength";
 import { Button, Card, Input, PageHeader, StatusBadge } from "../ui/primitives";
 import { formatDateTime, formatRoleLabel, getStatusPillStyle } from "./admin-types";
 
@@ -60,40 +62,6 @@ interface AdminSecurityPanelProps {
 }
 
 type SecurityTab = "credentials" | "mfa" | "sessions" | "alerts";
-
-function evaluatePasswordStrength(pw: string): {
-  score: number;
-  label: string;
-  barColor: string;
-  hasMinLen: boolean;
-  hasMixedCase: boolean;
-  hasNumberOrSymbol: boolean;
-} {
-  const hasMinLen = pw.length >= 8;
-  const hasMixedCase = /[a-z]/.test(pw) && /[A-Z]/.test(pw);
-  const hasNumberOrSymbol = /[0-9]/.test(pw) || /[^A-Za-z0-9]/.test(pw);
-  const hasLongLen = pw.length >= 12;
-
-  let score = 0;
-  if (hasMinLen) score += 1;
-  if (hasMixedCase) score += 1;
-  if (hasNumberOrSymbol) score += 1;
-  if (hasLongLen) score += 1;
-
-  if (pw.length === 0) {
-    return { score: 0, label: "", barColor: "#e2e8f0", hasMinLen, hasMixedCase, hasNumberOrSymbol };
-  }
-  if (score <= 1) {
-    return { score: 1, label: "Weak", barColor: "#dc2626", hasMinLen, hasMixedCase, hasNumberOrSymbol };
-  }
-  if (score === 2) {
-    return { score: 2, label: "Fair", barColor: "#d97706", hasMinLen, hasMixedCase, hasNumberOrSymbol };
-  }
-  if (score === 3) {
-    return { score: 3, label: "Good", barColor: "#059669", hasMinLen, hasMixedCase, hasNumberOrSymbol };
-  }
-  return { score: 4, label: "Strong", barColor: "#07865e", hasMinLen, hasMixedCase, hasNumberOrSymbol };
-}
 
 function formatSecretBlocks(secret: string): string {
   return secret.replace(/(.{4})/g, "$1 ").trim();
@@ -169,7 +137,6 @@ export function AdminSecurityPanel({
     void loadSecurityData();
   }, [loadSecurityData]);
 
-  const pwStrength = useMemo(() => evaluatePasswordStrength(newPassword), [newPassword]);
   const passwordsMatch = newPassword.length > 0 && newPassword === confirmPassword;
 
   const filteredAlerts = useMemo(() => {
@@ -186,21 +153,18 @@ export function AdminSecurityPanel({
 
   async function handleChangePassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!currentPassword || !newPassword) {
-      onNotify("Enter your current password and a new password.", true);
-      return;
-    }
-    if (newPassword.length < 8) {
-      onNotify("New password must be at least 8 characters.", true);
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      onNotify("New password and confirmation do not match.", true);
+    const parsed = changePasswordSchema.safeParse({
+      currentPassword,
+      newPassword,
+      confirmPassword,
+    });
+    if (!parsed.success) {
+      onNotify(parsed.error.issues[0]?.message ?? "Please meet all password guidelines.", true);
       return;
     }
     setSavingPassword(true);
     try {
-      await changePassword(accessToken, currentPassword, newPassword);
+      await changePassword(accessToken, parsed.data.currentPassword, parsed.data.newPassword);
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
@@ -573,40 +537,8 @@ export function AdminSecurityPanel({
                   </button>
                 </div>
 
-                {/* Live Password Strength Meter */}
-                {newPassword.length > 0 && (
-                  <div className="mt-1 space-y-1.5">
-                    <div className="flex items-center gap-1.5">
-                      {[1, 2, 3, 4].map((seg) => (
-                        <div
-                          key={seg}
-                          className="h-1.5 flex-1 rounded-full transition-colors duration-200"
-                          style={{
-                            background:
-                              pwStrength.score >= seg ? pwStrength.barColor : "#e6ece8",
-                          }}
-                        />
-                      ))}
-                      <span
-                        className="ml-1 text-[11px] font-semibold"
-                        style={{ color: pwStrength.barColor }}
-                      >
-                        {pwStrength.label}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[#6b7d73]">
-                      <span className={pwStrength.hasMinLen ? "text-[#07865e]" : ""}>
-                        {pwStrength.hasMinLen ? "✓" : "○"} 8+ chars
-                      </span>
-                      <span className={pwStrength.hasMixedCase ? "text-[#07865e]" : ""}>
-                        {pwStrength.hasMixedCase ? "✓" : "○"} Upper &amp; lower
-                      </span>
-                      <span className={pwStrength.hasNumberOrSymbol ? "text-[#07865e]" : ""}>
-                        {pwStrength.hasNumberOrSymbol ? "✓" : "○"} Number/symbol
-                      </span>
-                    </div>
-                  </div>
-                )}
+                {/* Live Password Strength Meter & Policy Checklist */}
+                <PasswordStrengthChecklist password={newPassword} />
               </div>
 
               <div className="grid gap-1.5">

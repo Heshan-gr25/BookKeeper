@@ -60,6 +60,3 @@ tmp_*.log
 playwright-report/
 test-results/
 .neon
-neon.ts
-/package.json
-/package-lock.json

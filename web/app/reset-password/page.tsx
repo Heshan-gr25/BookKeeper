@@ -4,8 +4,10 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState, type FormEvent } from "react";
 import { BookOpen, CheckCircle2, Eye, EyeOff, KeyRound } from "lucide-react";
+import { PasswordStrengthChecklist } from "@/components/ui/password-strength";
 import { Button, Card, Input } from "@/components/ui/primitives";
-import { appConfig } from "@/lib/config";
+import { resetPasswordWithToken } from "@/lib/api/auth";
+import { resetPasswordSchema } from "@/lib/validation/schemas";
 
 function ResetPasswordForm() {
   const searchParams = useSearchParams();
@@ -22,25 +24,18 @@ function ResetPasswordForm() {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    if (!token.trim()) {
-      setError("Reset token is missing. Open the link from your reset email.");
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setError("Passwords do not match.");
+    const parsed = resetPasswordSchema.safeParse({
+      token: token.trim(),
+      newPassword,
+      confirmPassword,
+    });
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? "Please check your password requirements.");
       return;
     }
     setSubmitting(true);
     try {
-      const res = await fetch(`${appConfig.apiUrl}/api/v1/auth/reset-password/confirm`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: token.trim(), new_password: newPassword }),
-      });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error || "Invalid or expired reset link.");
-      }
+      await resetPasswordWithToken(parsed.data.token, parsed.data.newPassword);
       setDone(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not reset password.");
@@ -121,6 +116,7 @@ function ResetPasswordForm() {
                   {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
+              <PasswordStrengthChecklist password={newPassword} alwaysShowRules />
             </div>
 
             <div>

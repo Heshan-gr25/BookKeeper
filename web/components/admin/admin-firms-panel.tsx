@@ -23,9 +23,14 @@ import {
   useUpdateTenantStatusMutation,
 } from "@/hooks/use-admin-queries";
 import type { AuthTenant } from "@/lib/api/types";
-import { onboardFirmSchema, type OnboardFirmFormValues } from "@/lib/validation/schemas";
+import {
+  generateCompliantPassword,
+  onboardFirmSchema,
+  type OnboardFirmFormValues,
+} from "@/lib/validation/schemas";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { Drawer } from "@/components/ui/drawer";
+import { PasswordStrengthChecklist } from "@/components/ui/password-strength";
 import { Button, Card, Input, PageHeader, StatusBadge } from "@/components/ui/primitives";
 
 interface AdminFirmsPanelProps {
@@ -52,15 +57,6 @@ function slugifyDomain(name: string): string {
     .slice(0, 32);
 }
 
-function generateTempPassword(): string {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#$%";
-  let out = "";
-  for (let i = 0; i < 14; i += 1) {
-    out += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return out;
-}
-
 export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps) {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "suspended">("all");
@@ -79,10 +75,12 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
     reset,
     setError,
     setValue,
+    watch,
     formState: { errors },
   } = useForm<OnboardFirmFormValues>({
     defaultValues: { companyName: "", domain: "", email: "", password: "" },
   });
+  const watchedPassword = watch("password");
 
   const allFirms = firmsQuery.data?.firms ?? [];
 
@@ -489,7 +487,7 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
                   <button
                     type="button"
                     onClick={() => {
-                      const pw = generateTempPassword();
+                      const pw = generateCompliantPassword();
                       setValue("password", pw, { shouldValidate: true });
                       setShowPassword(true);
                     }}
@@ -515,6 +513,7 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
+                <PasswordStrengthChecklist password={watchedPassword ?? ""} />
                 <p className="mt-1 text-[11px] text-[#829089]">
                   The Firm Admin will be prompted to set their own private password on first login.
                 </p>

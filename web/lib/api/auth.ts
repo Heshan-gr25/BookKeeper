@@ -57,6 +57,16 @@ export function requestPasswordReset(
   });
 }
 
+export function resetPasswordWithToken(
+  token: string,
+  newPassword: string
+): Promise<{ status: string }> {
+  return apiFetch<{ status: string }>("/api/v1/auth/reset-password", {
+    method: "POST",
+    body: JSON.stringify({ token, new_password: newPassword }),
+  });
+}
+
 export function changePassword(
   accessToken: string,
   currentPassword: string,
