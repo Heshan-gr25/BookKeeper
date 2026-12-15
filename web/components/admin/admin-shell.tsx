@@ -226,7 +226,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
                   key={item.href}
                   href={item.href}
                   onClick={() => setMobileNavOpen(false)}
-                  className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-[13.5px] font-medium transition-colors ${
+                  className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-[13.5px] font-medium transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.985] motion-reduce:active:scale-100 ${
                     isActive
                       ? "bg-[#e9f6ef] font-semibold text-[#056b4b]"
                       : "text-[#4a5c53] hover:bg-[#f5f8f6] hover:text-[#16261e]"
@@ -292,10 +292,10 @@ export function AdminShell({ children }: { children: ReactNode }) {
         {toast && (
           <div
             role="status"
-            className={`fixed right-5 bottom-5 z-50 rounded-xl border px-4 py-3 text-xs font-semibold shadow-lg ${
+            className={`fixed right-5 bottom-5 z-50 rounded-xl border px-4 py-3 text-xs font-semibold backdrop-blur-md shadow-[var(--popover-shadow)] animate-[toast-enter_240ms_var(--ease-out)] ${
               toast.isError
-                ? "border-[#fecaca] bg-[#fef2f2] text-[#b91c1c]"
-                : "border-[#ccebd9] bg-[#eaf7f1] text-[#0b6e4f]"
+                ? "border-[#fecaca] bg-[#fef2f2]/95 text-[#b91c1c]"
+                : "border-[#ccebd9] bg-[#eaf7f1]/95 text-[#0b6e4f]"
             }`}
           >
             {toast.message}
