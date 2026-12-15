@@ -2,7 +2,6 @@
 
 import {
   ArrowRight,
-  BookOpen,
   Building2,
   Eye,
   EyeOff,
@@ -10,6 +9,7 @@ import {
   Mail,
   ShieldCheck,
 } from "lucide-react";
+import Image from "next/image";
 import { useState, type FormEvent } from "react";
 import {
   loginWithPassword,
@@ -17,7 +17,6 @@ import {
 } from "@/lib/api/auth";
 import { saveStoredTokens } from "@/lib/api/tokens";
 import type { AuthTokensResponse } from "@/lib/api/client";
-import { roleProfiles, userRoles } from "@/features/workspace/dashboard-config";
 
 export function LoginScreen({
   onAuthenticated,
@@ -97,53 +96,27 @@ export function LoginScreen({
     <div className="auth-page">
       <aside className="auth-story">
         <div className="auth-brand-lockup">
-          <span className="brand-mark">
-            <BookOpen size={19} strokeWidth={2.5} />
-          </span>
-          <span className="brand-name">
-            <strong>bookkeeper</strong>
-            <small>FINANCE, IN GOOD ORDER</small>
-          </span>
+          <Image
+            className="auth-logo"
+            src="/brand/logo.png"
+            alt="Book-Keeper — Finance, in good order"
+            width={2172}
+            height={724}
+            preload
+            unoptimized
+          />
         </div>
         <div className="auth-story-content">
-          <span className="auth-kicker">
-            <span className="live-dot" /> ACCOUNTING, WITH CLARITY
-          </span>
           <h1>
             One clear view.
             <br />
-            Every role in sync.
+            Every role in <span className="auth-highlight">sync.</span>
           </h1>
+          <span className="auth-story-accent" aria-hidden="true" />
           <p>
             Keep your firm&apos;s day-to-day finances in order, from the first customer
             invoice to the month-end close.
           </p>
-          <div className="auth-story-card">
-            <div className="auth-story-card-top">
-              <span className="auth-story-icon">
-                <ShieldCheck size={18} />
-              </span>
-              <span>
-                <strong>Built around your team</strong>
-                <small>
-                  Every staff member sees only the books, approvals, and reports for
-                  their role.
-                </small>
-              </span>
-            </div>
-            <div className="auth-role-stack" aria-hidden="true">
-              {userRoles.slice(0, 4).map((role) => {
-                const RoleIcon = roleProfiles[role].icon;
-                return (
-                  <span key={role} title={role}>
-                    <RoleIcon size={14} />
-                  </span>
-                );
-              })}
-              <span>+3</span>
-              <small>Isolated per branch · Full audit trail</small>
-            </div>
-          </div>
         </div>
         <div className="auth-story-footer">
           <span>
@@ -158,14 +131,16 @@ export function LoginScreen({
       <main className="auth-main">
         <section className="auth-card" aria-labelledby="login-title">
           <div className="auth-heading">
-            <span className="auth-kicker">WELCOME TO BOOK-KEEPER</span>
+            <span className="auth-kicker">
+              {mode === "reset" ? "ACCOUNT RECOVERY" : "FIRM WORKSPACE"}
+            </span>
             <h2 id="login-title">
-              {mode === "reset" ? "Reset your password" : "Sign in to your workspace"}
+              {mode === "reset" ? "Reset your password" : "Welcome back"}
             </h2>
             <p>
               {mode === "reset"
                 ? "Enter your firm domain and registered email to request a reset token."
-                : "Sign in with your firm account. Your role and permissions are loaded automatically."}
+                : "Sign in to your Book-Keeper account to continue."}
             </p>
           </div>
 
@@ -282,17 +257,9 @@ export function LoginScreen({
                   />
                   <button
                     type="button"
+                    className="auth-password-toggle"
                     onClick={() => setShowPassword((previous) => !previous)}
                     aria-label={showPassword ? "Hide password" : "Show password"}
-                    style={{
-                      background: "transparent",
-                      border: 0,
-                      padding: 4,
-                      cursor: "pointer",
-                      display: "inline-flex",
-                      color: "inherit",
-                      opacity: 0.7,
-                    }}
                   >
                     {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
