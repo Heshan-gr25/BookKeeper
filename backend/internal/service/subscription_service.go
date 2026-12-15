@@ -50,10 +50,68 @@ func (s *SubscriptionService) GetCurrent(ctx context.Context, actorTenantID uuid
 	return s.repo.GetByTenant(ctx, effectiveTenant)
 }
 
+// ListPlans returns active (or all) subscription plans from PostgreSQL.
+func (s *SubscriptionService) ListPlans(ctx context.Context, includeInactive bool) ([]*models.SubscriptionPlan, error) {
+	return s.repo.ListPlans(ctx, includeInactive)
+}
+
+type UpsertPlanDefinitionInput struct {
+	ID           string          `json:"id"`
+	Label        string          `json:"label"`
+	PriceLKR     decimal.Decimal `json:"price_lkr"`
+	BillingModel string          `json:"billing_model"`
+	Summary      string          `json:"summary"`
+	IsActive     *bool           `json:"is_active,omitempty"`
+	SortOrder    int             `json:"sort_order,omitempty"`
+}
+
+// UpsertPlanDefinition creates or updates a configurable subscription plan tier.
+func (s *SubscriptionService) UpsertPlanDefinition(ctx context.Context, actorID, actorTenantID uuid.UUID, actorEmail, actorRole string, in UpsertPlanDefinitionInput) (*models.SubscriptionPlan, error) {
+	id := strings.ToLower(strings.TrimSpace(in.ID))
+	label := strings.TrimSpace(in.Label)
+	if id == "" || label == "" || in.PriceLKR.IsNegative() {
+		return nil, ErrInvalidInput
+	}
+	billingModel := strings.ToLower(strings.TrimSpace(in.BillingModel))
+	if billingModel == "" {
+		billingModel = "per_branch"
+	}
+	if billingModel != "per_branch" && billingModel != "flat" && billingModel != "custom" {
+		return nil, ErrInvalidInput
+	}
+	isActive := true
+	if in.IsActive != nil {
+		isActive = *in.IsActive
+	}
+	plan, err := s.repo.UpsertPlanDefinition(ctx, &models.SubscriptionPlan{
+		ID:           id,
+		Label:        label,
+		PriceLKR:     in.PriceLKR,
+		BillingModel: billingModel,
+		Summary:      strings.TrimSpace(in.Summary),
+		IsActive:     isActive,
+		SortOrder:    in.SortOrder,
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.logAudit(ctx, actorTenantID, actorID, actorEmail, actorRole, "SUB.PLAN_UPSERT", "subscription_plans", plan.ID, "UPDATE", map[string]any{
+		"label":         plan.Label,
+		"price_lkr":     plan.PriceLKR.String(),
+		"billing_model": plan.BillingModel,
+		"is_active":     plan.IsActive,
+	})
+	return plan, nil
+}
+
 // UpsertPlan creates or updates a branch subscription and logs the change to the audit trail.
 func (s *SubscriptionService) UpsertPlan(ctx context.Context, actorID, actorTenantID uuid.UUID, actorEmail, actorRole string, in UpsertSubscriptionInput) (*models.Subscription, error) {
 	plan := strings.ToLower(strings.TrimSpace(in.Plan))
-	if !models.IsValidPlan(plan) {
+	if plan == "" {
+		return nil, ErrInvalidInput
+	}
+	planDef, err := s.repo.GetPlan(ctx, plan)
+	if err != nil && !models.IsValidPlan(plan) {
 		return nil, ErrInvalidInput
 	}
 	status := strings.ToLower(strings.TrimSpace(in.Status))
@@ -70,6 +128,9 @@ func (s *SubscriptionService) UpsertPlan(ctx context.Context, actorID, actorTena
 	}
 
 	price := models.PlanMonthlyPricesLKR[plan]
+	if planDef != nil {
+		price = planDef.PriceLKR
+	}
 	if in.PriceLKR != nil && !in.PriceLKR.IsNegative() {
 		price = *in.PriceLKR
 	}
@@ -110,7 +171,15 @@ func (s *SubscriptionService) RecordManualPayment(ctx context.Context, actorID, 
 		return nil, nil, err
 	}
 
-	sub, pay, err := s.repo.RecordPaymentAndExtend(ctx, effectiveTenant, actorID, in.AmountLKR, method, strings.TrimSpace(in.ReferenceNumber), strings.TrimSpace(in.ReceiptURL), months)
+	var (
+		sub *models.Subscription
+		pay *models.SubscriptionPayment
+	)
+	if actorRole == models.RoleProductOwner {
+		sub, pay, err = s.repo.RecordPaymentAndExtend(ctx, effectiveTenant, actorID, in.AmountLKR, method, strings.TrimSpace(in.ReferenceNumber), strings.TrimSpace(in.ReceiptURL), months)
+	} else {
+		sub, pay, err = s.repo.SubmitPendingPayment(ctx, effectiveTenant, actorID, in.AmountLKR, method, strings.TrimSpace(in.ReferenceNumber), strings.TrimSpace(in.ReceiptURL), months)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -118,8 +187,42 @@ func (s *SubscriptionService) RecordManualPayment(ctx context.Context, actorID, 
 	s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.PAYMENT_RECORDED", "subscription_payments", pay.ID.String(), "CREATE", map[string]any{
 		"amount_lkr":    pay.AmountLKR.String(),
 		"period_months": pay.PeriodMonths,
+		"status":        pay.Status,
 	})
 	return sub, pay, nil
+}
+
+// VerifyPayment verifies a pending manual payment and atomically extends the tenant's subscription.
+func (s *SubscriptionService) VerifyPayment(ctx context.Context, actorID, actorTenantID uuid.UUID, actorEmail, actorRole string, targetTenantID *uuid.UUID, paymentID uuid.UUID) (*models.Subscription, *models.SubscriptionPayment, error) {
+	effectiveTenant, err := s.resolveTenant(ctx, actorTenantID, targetTenantID)
+	if err != nil {
+		return nil, nil, err
+	}
+	sub, pay, err := s.repo.VerifyPayment(ctx, effectiveTenant, paymentID, actorID)
+	if err != nil {
+		return nil, nil, err
+	}
+	s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.PAYMENT_VERIFIED", "subscription_payments", pay.ID.String(), "APPROVE", map[string]any{
+		"amount_lkr":    pay.AmountLKR.String(),
+		"period_months": pay.PeriodMonths,
+	})
+	return sub, pay, nil
+}
+
+// RejectPayment rejects a pending manual payment with a reason.
+func (s *SubscriptionService) RejectPayment(ctx context.Context, actorID, actorTenantID uuid.UUID, actorEmail, actorRole string, targetTenantID *uuid.UUID, paymentID uuid.UUID, reason string) (*models.SubscriptionPayment, error) {
+	effectiveTenant, err := s.resolveTenant(ctx, actorTenantID, targetTenantID)
+	if err != nil {
+		return nil, err
+	}
+	pay, err := s.repo.RejectPayment(ctx, effectiveTenant, paymentID, actorID, strings.TrimSpace(reason))
+	if err != nil {
+		return nil, err
+	}
+	s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.PAYMENT_REJECTED", "subscription_payments", pay.ID.String(), "REJECT", map[string]any{
+		"reason": pay.RejectionReason,
+	})
+	return pay, nil
 }
 
 // SetStatus overrides a subscription's status (e.g., suspended/cancelled/active).

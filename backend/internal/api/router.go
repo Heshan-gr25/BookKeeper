@@ -29,11 +29,13 @@ type healthResponse struct {
 type Dependencies struct {
 	JWTManager          *utils.JWTManager
 	SubscriptionChecker middleware.SubscriptionChecker
+	RateLimitStore      middleware.RateLimitStore
 	AuthHandler         *handler.AuthHandler
 	AuditHandler        *handler.AuditHandler
 	SubscriptionHandler *handler.SubscriptionHandler
 	ApprovalHandler     *handler.ApprovalHandler
 	JournalHandler      *handler.JournalHandler
+	WorkspaceHandler    *handler.WorkspaceHandler
 }
 
 // NewRouter builds the Chi HTTP router with logging, recovery, CORS, health, and /api/v1 routes.
@@ -75,12 +77,13 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 
 		if deps != nil && deps.AuthHandler != nil && deps.JWTManager != nil {
 			// Auth endpoints (public self-registration is disabled; Firms are onboarded by Product Owner at POST /api/v1/admin/firms)
+			authRateLimit := middleware.RateLimit(deps.RateLimitStore, 20, time.Minute)
 			r.Route("/auth", func(r chi.Router) {
-				r.Post("/login", deps.AuthHandler.Login)
+				r.With(authRateLimit).Post("/login", deps.AuthHandler.Login)
 				r.Post("/refresh", deps.AuthHandler.Refresh)
 				r.Post("/logout", deps.AuthHandler.Logout)
-				r.Post("/forgot-password", deps.AuthHandler.ForgotPassword)
-				r.Post("/reset-password", deps.AuthHandler.ResetPassword)
+				r.With(authRateLimit).Post("/forgot-password", deps.AuthHandler.ForgotPassword)
+				r.With(authRateLimit).Post("/reset-password", deps.AuthHandler.ResetPassword)
 
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.Authenticate(deps.JWTManager))
@@ -128,14 +131,23 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 
 				// Branch Subscriptions (always accessible even when expired so admins can renew)
 				if deps.SubscriptionHandler != nil {
+					r.Get("/subscriptions/plans", deps.SubscriptionHandler.ListPlans)
+					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
+						Post("/subscriptions/plans", deps.SubscriptionHandler.UpsertPlanDefinition)
 					r.Get("/subscriptions/current", deps.SubscriptionHandler.GetCurrent)
 					r.Get("/subscriptions/payments", deps.SubscriptionHandler.ListPayments)
+					r.Post("/subscriptions/receipts", deps.SubscriptionHandler.UploadReceipt)
+					r.Get("/subscriptions/receipts/{filename}", deps.SubscriptionHandler.ServeReceipt)
 					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
 						Get("/subscriptions/expiring", deps.SubscriptionHandler.ListExpiring)
 					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
 						Put("/subscriptions", deps.SubscriptionHandler.UpsertPlan)
 					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
 						Post("/subscriptions/payments", deps.SubscriptionHandler.RecordPayment)
+					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
+						Post("/subscriptions/payments/{id}/verify", deps.SubscriptionHandler.VerifyPayment)
+					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
+						Post("/subscriptions/payments/{id}/reject", deps.SubscriptionHandler.RejectPayment)
 					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
 						Patch("/subscriptions/status", deps.SubscriptionHandler.UpdateStatus)
 				}
@@ -181,6 +193,15 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 						r.With(middleware.RequirePermission(models.PermJournalWrite)).
 							Post("/journals/{id}/cancel", deps.JournalHandler.Cancel)
 					})
+				}
+
+				// Workspace Read Endpoints (tenant-scoped live PostgreSQL datasets)
+				if deps.WorkspaceHandler != nil {
+					r.Get("/accounts", deps.WorkspaceHandler.ListAccounts)
+					r.Get("/journals", deps.WorkspaceHandler.ListJournals)
+					r.Get("/customers", deps.WorkspaceHandler.ListCustomers)
+					r.Get("/invoices", deps.WorkspaceHandler.ListInvoices)
+					r.Get("/transactions", deps.WorkspaceHandler.ListTransactions)
 				}
 			})
 		}

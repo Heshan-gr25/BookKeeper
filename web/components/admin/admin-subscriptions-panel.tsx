@@ -52,11 +52,11 @@ export function AdminSubscriptionsPanel({ accessToken, firms, onNotify }: AdminS
   );
 
   // Plan assignment form
-  const [plan, setPlan] = useState<"starter" | "professional" | "business" | "enterprise">("professional");
+  const [plan, setPlan] = useState<string>("standard");
   const [periodDays, setPeriodDays] = useState("30");
 
   // Manual payment form
-  const [amountLkr, setAmountLkr] = useState("15000");
+  const [amountLkr, setAmountLkr] = useState("3000");
   const [paymentMethod, setPaymentMethod] = useState("bank_transfer");
   const [referenceNumber, setReferenceNumber] = useState("");
   const [periodMonths, setPeriodMonths] = useState("1");
@@ -400,9 +400,8 @@ export function AdminSubscriptionsPanel({ accessToken, firms, onNotify }: AdminS
                 value={plan}
                 options={plans.map((p) => ({ value: p.id, label: `${p.label} — ${p.summary}` }))}
                 onChange={(val) => {
-                  const next = val as "starter" | "professional" | "business" | "enterprise";
-                  setPlan(next);
-                  const found = plans.find((p) => p.id === next);
+                  setPlan(val);
+                  const found = plans.find((p) => p.id === val);
                   if (found) setAmountLkr(found.price_lkr);
                 }}
                 variant="form"
