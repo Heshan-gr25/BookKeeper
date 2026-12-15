@@ -53,3 +53,10 @@ backups/
 *.dump
 *.sql.gz
 tmp/
+tmp_*.log
+*.pid
+*.seed.local.sql
+.vitest/
+playwright-report/
+test-results/
+.neon
