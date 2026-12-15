@@ -377,6 +377,19 @@ type JournalEntryService struct {
 - Ask team members before making major changes
 - Document decisions as ADRs
 
+## Frontend & Scalability Architecture Rules
+
+### Frontend Structure (`web/`)
+- **Routing:** Always add new views as dedicated Next.js App Router pages (`app/(auth)/`, `app/(dashboard)/`, `app/admin/*`) wrapped by shared layouts (`DashboardShell`, `AdminShell`). Do not expand `components/app-dashboard.tsx` with new `activePage` tabs or inline forms.
+- **API & Auth:** Import from domain modules in `lib/api/{auth,admin,workspace,http,tokens,types}.ts` (keeping `lib/api/client.ts` as a barrel only). Pass `authScope` (`"workspace"` or `"admin"`) on protected requests so `apiFetch` handles single-flight `401` token refresh automatically.
+- **Data Fetching & State:** Use `@tanstack/react-query` hooks in `hooks/use-*-queries.ts` with structured query keys and mutation invalidation instead of manual `useEffect` + `useState` fetches.
+- **Forms, Tables & UI:** Validate forms with `react-hook-form` + Zod schemas in `lib/validation/schemas.ts` (use integer cents via `parseLkrToCents` for LKR balance checks, never floats). Render tabular data with `components/ui/data-table.tsx` (`<DataTable />`) and build UI with Tailwind CSS + `components/ui/primitives.tsx` rather than inline `style={{}}` objects or new `globals.css` rules.
+
+### Backend Scalability (`backend/`)
+- **No SQL in Handlers:** Keep HTTP handlers thin (`handler → service → repository → models`).
+- **Pagination & Query Shape:** Paginate all list endpoints with `models.ParsePageParams` / `models.PageMeta` and use grouped CTEs or joins rather than correlated subqueries.
+- **Stateless Horizontal Scaling:** Store uploaded files through `internal/storage.ReceiptStore` (never raw `os.Create` in handlers), keep migrations guarded by PostgreSQL advisory locks (with `cmd/migrate` + `AUTO_MIGRATE=false` for multi-replica deploys), rate-limit auth endpoints via `middleware.RateLimit`, and wrap hot subscription checks in `middleware.CachedSubscriptionChecker`.
+
 ## Git Workflow for AI Agents
 
 - For every completed and verified change:
@@ -386,3 +399,4 @@ type JournalEntryService struct {
   4. Merge the scoped branch into `develop` and push `develop` to `origin`.
 - Never commit or push directly to `main`.
 - After every UI change in `web/`, rebuild and restart the `bookkeeper-web` Docker container (`docker compose up -d --build web`) so `localhost:3000` reflects the latest UI.
+- Apply all UI styling, animations, transitions, and dropdown upgrades consistently across both the main workspace (`/`, `components/app-dashboard.tsx`) and the Admin Backoffice (`/admin/*`, `components/ui/primitives.tsx`, `components/ui/custom-select.tsx`, `components/admin/admin-shell.tsx`), using the centralized motion tokens in `app/globals.css` and `CustomSelect` instead of native `<select>`.
