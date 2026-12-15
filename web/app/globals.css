@@ -1748,6 +1748,16 @@ select:focus-visible {
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
+@keyframes page-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.page-transition {
+  animation: page-enter var(--duration-ui) var(--ease-out);
+  will-change: opacity, transform;
+}
+
 .modal-heading {
   display: flex;
   align-items: flex-start;
@@ -4452,7 +4462,8 @@ button:disabled {
 
   .modal,
   .notification-popover,
-  .toast {
+  .toast,
+  .page-transition {
     animation: backdrop-enter 120ms ease !important;
   }
 

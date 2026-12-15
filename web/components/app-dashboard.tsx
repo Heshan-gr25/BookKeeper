@@ -1440,7 +1440,7 @@ export default function AppDashboard() {
           </div>
         </header>
 
-        <div className="page-content">
+        <div key={activePage} className="page-content page-transition">
           {activePage === "Dashboard" && isPlatformRole ? (
             <ManagementDashboard role={role} onNavigate={showPage} />
           ) : activePage === "Dashboard" ? (
