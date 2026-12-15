@@ -538,6 +538,20 @@ func (h *AuthHandler) ReassignUserTenant(w http.ResponseWriter, r *http.Request)
 }
 
 func HandleServiceError(w http.ResponseWriter, err error) {
+	var creditLimitErr *models.InvoiceCreditLimitError
+	if errors.As(err, &creditLimitErr) {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error":   "VALIDATION_ERROR",
+			"message": creditLimitErr.Error(),
+			"details": map[string]any{
+				"credit_limit":        creditLimitErr.CreditLimit,
+				"current_outstanding": creditLimitErr.CurrentOutstanding,
+				"proposed_total":      creditLimitErr.ProposedTotal,
+				"available_credit":    creditLimitErr.AvailableCredit,
+			},
+		})
+		return
+	}
 	switch {
 	case errors.Is(err, service.ErrInvalidInput),
 		errors.Is(err, utils.ErrWeakPassword),

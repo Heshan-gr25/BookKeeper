@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
@@ -19,25 +20,80 @@ func NewInvoiceRepository(db *database.DB) *InvoiceRepository { return &InvoiceR
 
 // CreateDraft persists an invoice and its lines in one transaction; totals are derived from supplied line values.
 func (r *InvoiceRepository) CreateDraft(ctx context.Context, invoice *models.Invoice) error {
-	if err := invoice.ValidateDraft(); err != nil {
-		return err
+	if invoice == nil {
+		return models.ErrInvalidInvoice
 	}
 	if invoice.ID == uuid.Nil {
 		invoice.ID = uuid.New()
 	}
+	invoice.InvoiceNumber = strings.TrimSpace(invoice.InvoiceNumber)
 	return r.db.WithTenantTx(ctx, invoice.TenantID, func(tx pgx.Tx) error {
+		var creditLimit decimal.Decimal
 		var customerActive bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM customer_branches cb JOIN customers c ON c.id=cb.customer_id AND c.firm_tenant_id=cb.firm_tenant_id WHERE cb.tenant_id=$1 AND cb.customer_id=$2 AND cb.is_active AND c.archived_at IS NULL)`, invoice.TenantID, invoice.CustomerID).Scan(&customerActive); err != nil {
+		var paymentTermsDays int
+		if err := tx.QueryRow(ctx, `SELECT cb.credit_limit,cb.is_active,cb.payment_terms_days
+			FROM customer_branches cb JOIN customers c ON c.id=cb.customer_id AND c.firm_tenant_id=cb.firm_tenant_id
+			WHERE cb.tenant_id=$1 AND cb.customer_id=$2 AND c.archived_at IS NULL FOR UPDATE OF cb`,
+			invoice.TenantID, invoice.CustomerID).Scan(&creditLimit, &customerActive, &paymentTermsDays); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
 			return err
 		}
 		if !customerActive {
-			return errors.New("customer is inactive or not available to this branch")
+			return ErrNotFound
+		}
+		if invoice.DueDate.IsZero() {
+			if invoice.InvoiceType == models.InvoiceTypeCash {
+				invoice.DueDate = invoice.Date
+			} else {
+				invoice.DueDate = invoice.Date.AddDate(0, 0, paymentTermsDays)
+			}
+		}
+		if err := invoice.ValidateDraft(); err != nil {
+			return err
+		}
+
+		if invoice.InvoiceType == models.InvoiceTypeCredit && creditLimit.IsPositive() {
+			var outstanding decimal.Decimal
+			if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(total_amount-paid_amount),0)
+				FROM invoices WHERE tenant_id=$1 AND customer_id=$2 AND status IN ('draft','sent','partial')`,
+				invoice.TenantID, invoice.CustomerID).Scan(&outstanding); err != nil {
+				return err
+			}
+			available := creditLimit.Sub(outstanding)
+			if invoice.TotalAmount.GreaterThan(available) {
+				return &models.InvoiceCreditLimitError{
+					CreditLimit: creditLimit, CurrentOutstanding: outstanding,
+					ProposedTotal: invoice.TotalAmount, AvailableCredit: available,
+				}
+			}
+		}
+
+		if invoice.InvoiceNumber == "" {
+			year := invoice.Date.Year()
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`,
+				fmt.Sprintf("invoice-number:%s:%d", invoice.TenantID, year)); err != nil {
+				return err
+			}
+			sequencePattern := fmt.Sprintf("^INV-%04d-([0-9]+)$", year)
+			matchPattern := fmt.Sprintf("^INV-%04d-[0-9]+$", year)
+			var next int64
+			if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(substring(invoice_number FROM $2)::bigint),0)+1
+				FROM invoices WHERE tenant_id=$1 AND invoice_number ~ $3`,
+				invoice.TenantID, sequencePattern, matchPattern).Scan(&next); err != nil {
+				return err
+			}
+			invoice.InvoiceNumber = fmt.Sprintf("INV-%04d-%03d", year, next)
 		}
 		invoice.Status = models.InvoiceStatusDraft
-		err := tx.QueryRow(ctx, `INSERT INTO invoices(id,tenant_id,invoice_number,customer_id,invoice_date,due_date,status,subtotal,tax_amount,total_amount,paid_amount,created_by)
-			VALUES($1,$2,$3,$4,$5,$6,'draft',$7,$8,$9,0,$10) RETURNING created_at,updated_at`, invoice.ID, invoice.TenantID, strings.TrimSpace(invoice.InvoiceNumber), invoice.CustomerID, invoice.Date, invoice.DueDate, invoice.Subtotal, invoice.TaxAmount, invoice.TotalAmount, invoice.CreatedBy).Scan(&invoice.CreatedAt, &invoice.UpdatedAt)
+		err := tx.QueryRow(ctx, `INSERT INTO invoices(id,tenant_id,invoice_number,invoice_type,customer_id,invoice_date,due_date,status,subtotal,tax_amount,total_amount,paid_amount,created_by)
+			VALUES($1,$2,$3,$4,$5,$6,$7,'draft',$8,$9,$10,0,$11) RETURNING created_at,updated_at`,
+			invoice.ID, invoice.TenantID, invoice.InvoiceNumber, invoice.InvoiceType, invoice.CustomerID,
+			invoice.Date, invoice.DueDate, invoice.Subtotal, invoice.TaxAmount, invoice.TotalAmount, invoice.CreatedBy).
+			Scan(&invoice.CreatedAt, &invoice.UpdatedAt)
 		if err != nil {
-			return err
+			return mapPGError(err)
 		}
 		for index := range invoice.Lines {
 			line := &invoice.Lines[index]
@@ -45,7 +101,7 @@ func (r *InvoiceRepository) CreateDraft(ctx context.Context, invoice *models.Inv
 			line.TenantID = invoice.TenantID
 			line.InvoiceID = invoice.ID
 			line.SortOrder = index
-			if err := tx.QueryRow(ctx, `INSERT INTO invoice_line_items(id,tenant_id,invoice_id,item_description,quantity,unit_price,discount_amount,line_total,tax_rate,tax_amount,sort_order) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING created_at`, line.ID, line.TenantID, line.InvoiceID, strings.TrimSpace(line.ItemDescription), line.Quantity, line.UnitPrice, line.DiscountAmount, line.LineTotal, line.TaxRate, line.TaxAmount, index).Scan(&line.CreatedAt); err != nil {
+			if err := tx.QueryRow(ctx, `INSERT INTO invoice_line_items(id,tenant_id,invoice_id,item_description,quantity,unit_price,discount_amount,line_total,tax_rate,tax_amount,tax_inclusive,sort_order) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING created_at`, line.ID, line.TenantID, line.InvoiceID, strings.TrimSpace(line.ItemDescription), line.Quantity, line.UnitPrice, line.DiscountAmount, line.LineTotal, line.TaxRate, line.TaxAmount, line.TaxInclusive, index).Scan(&line.CreatedAt); err != nil {
 				return err
 			}
 		}
@@ -157,18 +213,21 @@ func (r *InvoiceRepository) ReversePayment(ctx context.Context, reversal *models
 func (r *InvoiceRepository) FindByID(ctx context.Context, tenantID, id uuid.UUID) (*models.Invoice, error) {
 	var invoice models.Invoice
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `SELECT id,tenant_id,invoice_number,customer_id,invoice_date,due_date,status,subtotal,tax_amount,total_amount,paid_amount,created_by,created_at,updated_at FROM invoices WHERE id=$1`, id).Scan(&invoice.ID, &invoice.TenantID, &invoice.InvoiceNumber, &invoice.CustomerID, &invoice.Date, &invoice.DueDate, &invoice.Status, &invoice.Subtotal, &invoice.TaxAmount, &invoice.TotalAmount, &invoice.PaidAmount, &invoice.CreatedBy, &invoice.CreatedAt, &invoice.UpdatedAt)
+		err := tx.QueryRow(ctx, `SELECT id,tenant_id,invoice_number,invoice_type,customer_id,invoice_date,due_date,status,subtotal,tax_amount,total_amount,paid_amount,created_by,created_at,updated_at FROM invoices WHERE id=$1`, id).Scan(
+			&invoice.ID, &invoice.TenantID, &invoice.InvoiceNumber, &invoice.InvoiceType, &invoice.CustomerID,
+			&invoice.Date, &invoice.DueDate, &invoice.Status, &invoice.Subtotal, &invoice.TaxAmount,
+			&invoice.TotalAmount, &invoice.PaidAmount, &invoice.CreatedBy, &invoice.CreatedAt, &invoice.UpdatedAt)
 		if err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT id,tenant_id,invoice_id,item_description,quantity,unit_price,discount_amount,line_total,tax_rate,tax_amount,sort_order,created_at FROM invoice_line_items WHERE invoice_id=$1 ORDER BY sort_order`, id)
+		rows, err := tx.Query(ctx, `SELECT id,tenant_id,invoice_id,item_description,quantity,unit_price,discount_amount,line_total,tax_rate,tax_amount,tax_inclusive,sort_order,created_at FROM invoice_line_items WHERE invoice_id=$1 ORDER BY sort_order`, id)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var line models.InvoiceLineItem
-			if err := rows.Scan(&line.ID, &line.TenantID, &line.InvoiceID, &line.ItemDescription, &line.Quantity, &line.UnitPrice, &line.DiscountAmount, &line.LineTotal, &line.TaxRate, &line.TaxAmount, &line.SortOrder, &line.CreatedAt); err != nil {
+			if err := rows.Scan(&line.ID, &line.TenantID, &line.InvoiceID, &line.ItemDescription, &line.Quantity, &line.UnitPrice, &line.DiscountAmount, &line.LineTotal, &line.TaxRate, &line.TaxAmount, &line.TaxInclusive, &line.SortOrder, &line.CreatedAt); err != nil {
 				return err
 			}
 			invoice.Lines = append(invoice.Lines, line)
