@@ -73,7 +73,7 @@ func main() {
 	journalRepo := repository.NewJournalRepository(db)
 	workspaceRepo := repository.NewWorkspaceRepository(db)
 
-	auditSvc := service.NewAuditService(auditRepo)
+	auditSvc := service.NewAuditService(auditRepo, authRepo)
 	authSvc := service.NewAuthService(authRepo, jwtMgr, auditSvc, cfg.JWTRefreshTTLDays, cfg.AppEnv)
 	subSvc := service.NewSubscriptionService(subRepo, authRepo, auditSvc)
 	approvalSvc := service.NewApprovalService(approvalRepo, auditSvc)

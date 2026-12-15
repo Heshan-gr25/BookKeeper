@@ -69,9 +69,10 @@ transition returns an API error and must not be shown as successful.
 
 ## Audit logs
 
-- `GET /api/v1/audit-logs` requires `audit:view`, uses the authenticated
-  tenant scope, and supports the same authorization for JSON and
-  `?format=csv`.
+- `GET /api/v1/audit-logs` requires `audit:view`, includes events for the
+  authenticated tenant and its descendants, and supports the same
+  authorization for JSON and `?format=csv`. Product Owner scope includes the
+  platform tenant hierarchy.
 - Audit action values use uppercase verbs such as `CREATE`, `UPDATE`,
   `APPROVE`, `POST`, `CANCEL`, `LOGIN`, and `LOGOUT`.
 - Successful critical state changes must surface audit persistence failures

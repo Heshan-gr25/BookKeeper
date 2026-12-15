@@ -31,30 +31,30 @@ function isFeatureDenied(error: unknown): boolean {
 
 export function getWorkspaceAccessState(
   subscription: SubscriptionItem | null | undefined,
-  error?: unknown,
+  error?: unknown | readonly unknown[],
   loading = false
 ): WorkspaceAccessState {
   if (loading) {
     return { kind: "loading", canWrite: false, canUseApprovalWorkflow: false };
   }
 
-  const status = getErrorStatus(error);
-  if (status === 402) {
+  const errors = Array.isArray(error) ? error : error ? [error] : [];
+  const paymentRequired = errors.find((item) => getErrorStatus(item) === 402);
+  if (paymentRequired || (subscription && (subscription.read_only || subscription.status !== "active"))) {
     return { kind: "read-only", canWrite: false, canUseApprovalWorkflow: false };
-  }
-  if (status === 403) {
-    return isFeatureDenied(error)
-      ? { kind: "feature-denied", canWrite: true, canUseApprovalWorkflow: false }
-      : { kind: "forbidden", canWrite: true, canUseApprovalWorkflow: false };
-  }
-  if (error) {
-    return { kind: "unavailable", canWrite: false, canUseApprovalWorkflow: false };
   }
   if (!subscription) {
     return { kind: "missing", canWrite: false, canUseApprovalWorkflow: false };
   }
-  if (subscription.read_only || subscription.status !== "active") {
-    return { kind: "read-only", canWrite: false, canUseApprovalWorkflow: false };
+  const forbidden = errors.find((item) => getErrorStatus(item) === 403);
+  if (forbidden) {
+    return isFeatureDenied(forbidden)
+      ? { kind: "feature-denied", canWrite: true, canUseApprovalWorkflow: false }
+      : { kind: "forbidden", canWrite: true, canUseApprovalWorkflow: false };
+  }
+  const requestError = errors.find(Boolean);
+  if (requestError) {
+    return { kind: "unavailable", canWrite: false, canUseApprovalWorkflow: false };
   }
   return { kind: "writable", canWrite: true, canUseApprovalWorkflow: true };
 }

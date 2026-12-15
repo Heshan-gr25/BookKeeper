@@ -6,10 +6,70 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/repository"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/service"
 )
+
+func TestAuditRepositoryListsOnlyAuthenticatedTenantHierarchy(t *testing.T) {
+	db := connectWorkflowTestDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	rootID, businessID, branchID, unrelatedID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	tenantRows := []struct {
+		id         uuid.UUID
+		parentID   *uuid.UUID
+		tenantType string
+	}{
+		{id: rootID, tenantType: "firm"},
+		{id: businessID, parentID: &rootID, tenantType: "business"},
+		{id: branchID, parentID: &businessID, tenantType: "branch"},
+		{id: unrelatedID, tenantType: "firm"},
+	}
+	for _, row := range tenantRows {
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO tenants (id, type, name, domain, status, parent_id)
+			VALUES ($1, $2, $3, $4, 'active', $5)
+		`, row.id, row.tenantType, "Audit scope "+row.tenantType, "audit-"+row.id.String(),
+			row.parentID); err != nil {
+			t.Fatalf("create audit scope tenant %s: %v", row.id, err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM tenants WHERE id = ANY($1::uuid[])", []uuid.UUID{rootID, unrelatedID})
+	})
+
+	auditRepo := repository.NewAuditRepository(db)
+	for _, tenantID := range []uuid.UUID{rootID, businessID, branchID, unrelatedID} {
+		if err := auditRepo.Append(ctx, &models.AuditLog{
+			TenantID: tenantID, EventType: "AUDIT.SCOPE_TEST", ResourceType: "tenant",
+			ResourceID: tenantID.String(), Action: "READ", Status: "success",
+		}); err != nil {
+			t.Fatalf("append audit event for %s: %v", tenantID, err)
+		}
+	}
+
+	audit := service.NewAuditService(auditRepo, repository.NewAuthRepository(db))
+	logs, err := audit.ListForActor(ctx, rootID, models.AuditFilter{Limit: 200})
+	if err != nil {
+		t.Fatalf("list hierarchy audit logs: %v", err)
+	}
+	got := make(map[uuid.UUID]bool, len(logs))
+	for _, log := range logs {
+		got[log.TenantID] = true
+	}
+	for _, tenantID := range []uuid.UUID{rootID, businessID, branchID} {
+		if !got[tenantID] {
+			t.Errorf("missing authorized hierarchy audit event for tenant %s", tenantID)
+		}
+	}
+	if got[unrelatedID] {
+		t.Errorf("included audit event from unrelated tenant %s", unrelatedID)
+	}
+}
 
 func TestJournalAuditFailureRollsBackTransition(t *testing.T) {
 	db := connectWorkflowTestDB(t)

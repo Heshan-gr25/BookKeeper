@@ -44,26 +44,25 @@ export default function ApprovalsPage() {
     post.isPending ||
     cancel.isPending ||
     resubmit.isPending;
-  const mutationError = [
+  const mutationErrors = [
     approve.error,
     reject.error,
     post.error,
     cancel.error,
     resubmit.error,
-  ].find((error) => error !== null);
-  const accessMutationError = [
-    approve.error,
-    reject.error,
-    post.error,
-    cancel.error,
-    resubmit.error,
-  ].find((error) => {
+  ];
+  const mutationError = mutationErrors.find((error) => error !== null);
+  const accessMutationErrors = mutationErrors.filter((error) => {
     if (!error || typeof error !== "object" || !("status" in error)) return false;
     return error.status === 402 || error.status === 403;
   });
   const accessState = getWorkspaceAccessState(
     subscriptionQuery.data,
-    subscriptionQuery.error ?? approvalsQuery.error ?? accessMutationError,
+    [
+      subscriptionQuery.error,
+      approvalsQuery.error,
+      ...accessMutationErrors,
+    ],
     subscriptionQuery.isLoading || !accessToken
   );
   const accessMessage = getWorkspaceAccessMessage(accessState);

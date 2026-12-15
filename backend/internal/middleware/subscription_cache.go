@@ -21,6 +21,7 @@ type CachedSubscriptionChecker struct {
 
 	mu      sync.RWMutex
 	entries map[uuid.UUID]cachedSubEntry
+	version uint64
 }
 
 // NewCachedSubscriptionChecker wraps inner with a TTL cache (default 30s).
@@ -36,28 +37,36 @@ func NewCachedSubscriptionChecker(inner SubscriptionChecker, ttl time.Duration) 
 }
 
 func (c *CachedSubscriptionChecker) IsWriteAllowed(ctx context.Context, tenantID uuid.UUID) (bool, error) {
-	now := time.Now()
-	c.mu.RLock()
-	entry, ok := c.entries[tenantID]
-	c.mu.RUnlock()
-	if ok && now.Before(entry.expiresAt) {
-		return entry.active, nil
-	}
+	for {
+		now := time.Now()
+		c.mu.RLock()
+		entry, ok := c.entries[tenantID]
+		version := c.version
+		c.mu.RUnlock()
+		if ok && now.Before(entry.expiresAt) {
+			return entry.active, nil
+		}
 
-	active, err := c.inner.IsWriteAllowed(ctx, tenantID)
-	if err != nil {
-		return false, err
-	}
+		active, err := c.inner.IsWriteAllowed(ctx, tenantID)
+		if err != nil {
+			return false, err
+		}
 
-	c.mu.Lock()
-	c.entries[tenantID] = cachedSubEntry{active: active, expiresAt: now.Add(c.ttl)}
-	c.mu.Unlock()
-	return active, nil
+		c.mu.Lock()
+		if version != c.version {
+			c.mu.Unlock()
+			continue
+		}
+		c.entries[tenantID] = cachedSubEntry{active: active, expiresAt: now.Add(c.ttl)}
+		c.mu.Unlock()
+		return active, nil
+	}
 }
 
 // Invalidate clears cached decisions because a changed subscription may be inherited by descendants.
 func (c *CachedSubscriptionChecker) Invalidate(_ uuid.UUID) {
 	c.mu.Lock()
+	c.version++
 	clear(c.entries)
 	c.mu.Unlock()
 }

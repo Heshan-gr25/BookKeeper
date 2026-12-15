@@ -10,8 +10,88 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/repository"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/service"
 )
+
+type scopedAuditRepository struct {
+	tenantIDs []uuid.UUID
+}
+
+func (r *scopedAuditRepository) Append(context.Context, *models.AuditLog) error { return nil }
+
+func (r *scopedAuditRepository) List(
+	context.Context,
+	uuid.UUID,
+	models.AuditFilter,
+) ([]*models.AuditLog, error) {
+	return nil, nil
+}
+
+func (r *scopedAuditRepository) ListForTenants(
+	_ context.Context,
+	_ uuid.UUID,
+	tenantIDs []uuid.UUID,
+	_ models.AuditFilter,
+) ([]*models.AuditLog, error) {
+	r.tenantIDs = tenantIDs
+	return nil, nil
+}
+
+type scopedAuditTenantTree struct {
+	tenants []*models.Tenant
+}
+
+func (tree scopedAuditTenantTree) ListTenantsInHierarchy(
+	context.Context,
+	uuid.UUID,
+) ([]*models.Tenant, error) {
+	return tree.tenants, nil
+}
+
+func TestAuditListUsesAuthenticatedTenantHierarchy(t *testing.T) {
+	rootID := uuid.New()
+	childID := uuid.New()
+	unrelatedID := uuid.New()
+	repo := &scopedAuditRepository{}
+	tenants := scopedAuditTenantTree{tenants: []*models.Tenant{
+		{ID: rootID},
+		{ID: childID},
+	}}
+	audit := service.NewAuditService(repo, tenants)
+
+	_, err := audit.ListForActor(context.Background(), rootID, models.AuditFilter{})
+	if err != nil {
+		t.Fatalf("list scoped audit logs: %v", err)
+	}
+	if len(repo.tenantIDs) != 2 || repo.tenantIDs[0] != rootID || repo.tenantIDs[1] != childID {
+		t.Fatalf("audit scope = %v, want only actor tenant hierarchy [%s %s]; unrelated %s",
+			repo.tenantIDs, rootID, childID, unrelatedID)
+	}
+}
+
+func TestAuditListFailsWhenTenantHierarchyCannotBeVerified(t *testing.T) {
+	tenantID := uuid.New()
+	repo := &scopedAuditRepository{}
+	audit := service.NewAuditService(repo, failingAuditTenantTree{})
+
+	_, err := audit.ListForActor(context.Background(), tenantID, models.AuditFilter{})
+	if err == nil {
+		t.Fatal("listed audit logs without verifying tenant hierarchy")
+	}
+	if len(repo.tenantIDs) != 0 {
+		t.Fatalf("queried audit logs with unverified tenant IDs: %v", repo.tenantIDs)
+	}
+}
+
+type failingAuditTenantTree struct{}
+
+func (failingAuditTenantTree) ListTenantsInHierarchy(
+	context.Context,
+	uuid.UUID,
+) ([]*models.Tenant, error) {
+	return nil, repository.ErrNotFound
+}
 
 type auditMutationJournalStore struct{}
 

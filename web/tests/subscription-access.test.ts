@@ -65,4 +65,28 @@ describe("workspace subscription access", () => {
       canUseApprovalWorkflow: false,
     });
   });
+
+  it("prioritizes read-only state over feature denial", () => {
+    const featureDenied = Object.assign(new Error("feature unavailable"), {
+      status: 403,
+      details: { error: "subscription plan does not include this feature" },
+    });
+
+    expect(
+      getWorkspaceAccessState({ ...activeSubscription, read_only: true }, featureDenied)
+    ).toMatchObject({ kind: "read-only", canWrite: false });
+  });
+
+  it("prioritizes a payment-required mutation error over a feature denial", () => {
+    const featureDenied = Object.assign(new Error("feature unavailable"), {
+      status: 403,
+      details: { error: "subscription plan does not include this feature" },
+    });
+    const readOnly = Object.assign(new Error("subscription expired"), { status: 402 });
+
+    expect(getWorkspaceAccessState(activeSubscription, [featureDenied, readOnly])).toMatchObject({
+      kind: "read-only",
+      canWrite: false,
+    });
+  });
 });
