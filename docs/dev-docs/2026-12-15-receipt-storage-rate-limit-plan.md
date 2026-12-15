@@ -76,4 +76,4 @@ limiter and add `Retry-After` alongside its current rate-limit headers.
 
 - [x] Run `go test -count=1 ./tests/...` and `go vet ./...` from `backend/`.
 - [x] Run `git diff --check` and verify only the design, plan, storage, and middleware test/code files changed.
-- [ ] Commit the verified changes on a scoped branch, push it, then fast-forward and push `develop`.
+- [x] Commit the verified changes on a scoped branch, push it, then fast-forward and push `develop`.
