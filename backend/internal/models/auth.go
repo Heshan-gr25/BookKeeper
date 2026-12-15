@@ -1,10 +1,13 @@
 package models
 
 import (
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
 )
+
+var ErrStaleAccessIdentity = errors.New("access identity is no longer valid")
 
 const (
 	TenantTypeOwner    = "owner"
@@ -163,6 +166,11 @@ type User struct {
 	MFAEnabled          bool       `json:"mfa_enabled"`
 	CreatedAt           time.Time  `json:"created_at"`
 	LastLoginAt         *time.Time `json:"last_login_at,omitempty"`
+}
+
+type AccessIdentity struct {
+	Role               string
+	MustChangePassword bool
 }
 
 type RefreshToken struct {

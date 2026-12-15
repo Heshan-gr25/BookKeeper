@@ -98,17 +98,18 @@ func main() {
 	tenantInspectHandler := handler.NewTenantInspectHandler(db, auditSvc)
 
 	router := api.NewRouter(cfg, &api.Dependencies{
-		JWTManager:          jwtMgr,
-		SubscriptionChecker: cachedSubChecker,
-		RateLimitStore:      middleware.NewMemoryRateLimitStore(),
-		AuthHandler:         authHandler,
-		AuditHandler:        auditHandler,
-		SubscriptionHandler: subHandler,
-		ApprovalHandler:     approvalHandler,
-		JournalHandler:      journalHandler,
-		WorkspaceHandler:    workspaceHandler,
-		SystemAdminHandler:   systemAdminHandler,
-		TenantInspectHandler: tenantInspectHandler,
+		JWTManager:             jwtMgr,
+		AccessIdentityVerifier: authRepo,
+		SubscriptionChecker:    cachedSubChecker,
+		RateLimitStore:         middleware.NewMemoryRateLimitStore(),
+		AuthHandler:            authHandler,
+		AuditHandler:           auditHandler,
+		SubscriptionHandler:    subHandler,
+		ApprovalHandler:        approvalHandler,
+		JournalHandler:         journalHandler,
+		WorkspaceHandler:       workspaceHandler,
+		SystemAdminHandler:     systemAdminHandler,
+		TenantInspectHandler:   tenantInspectHandler,
 	})
 
 	srv := &http.Server{

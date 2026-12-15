@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
 )
@@ -70,5 +71,35 @@ func RequireAnyPermission(permissions ...string) func(http.Handler) http.Handler
 			}
 			writeAuthError(w, http.StatusForbidden, "missing required permission")
 		})
+	}
+}
+
+// RequirePasswordChangeComplete blocks protected routes until the user's temporary password is changed.
+func RequirePasswordChangeComplete(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ac, ok := FromContext(r.Context())
+		if !ok {
+			writeAuthError(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
+		if !ac.MustChangePassword || isPasswordSetupRoute(r.Method, r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		writeAuthError(w, http.StatusForbidden, "password change required")
+	})
+}
+
+func isPasswordSetupRoute(method, path string) bool {
+	switch {
+	case method == http.MethodGet && (path == "/api/v1/auth/me" || path == "/api/v1/auth/sessions" || path == "/api/v1/auth/memberships"):
+		return true
+	case method == http.MethodPost && (path == "/api/v1/auth/change-password" || path == "/api/v1/auth/logout" || path == "/api/v1/auth/logout-all"):
+		return true
+	case method == http.MethodDelete && strings.HasPrefix(path, "/api/v1/auth/sessions/"):
+		sessionID := strings.TrimPrefix(path, "/api/v1/auth/sessions/")
+		return sessionID != "" && !strings.Contains(sessionID, "/")
+	default:
+		return false
 	}
 }

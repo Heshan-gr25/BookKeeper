@@ -3,11 +3,13 @@ package middleware
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/google/uuid"
 
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/utils"
 )
 
@@ -17,11 +19,18 @@ const authContextKey ctxKey = "auth_context"
 
 // AuthContext holds the verified identity and tenant claims extracted from a JWT.
 type AuthContext struct {
-	UserID      uuid.UUID
-	TenantID    uuid.UUID
-	Email       string
-	Role        string
-	Permissions []string
+	UserID             uuid.UUID
+	TenantID           uuid.UUID
+	Email              string
+	Role               string
+	Permissions        []string
+	MustChangePassword bool
+}
+
+type AccessIdentity = models.AccessIdentity
+
+type AccessIdentityVerifier interface {
+	VerifyAccessIdentity(ctx context.Context, userID, tenantID uuid.UUID, claimedRole string) (AccessIdentity, error)
 }
 
 // FromContext retrieves the authenticated user's claims from r.Context().
@@ -36,8 +45,8 @@ func WithAuthContext(ctx context.Context, ac *AuthContext) context.Context {
 	return context.WithValue(ctx, authContextKey, ac)
 }
 
-// Authenticate validates the Bearer RS256 JWT on incoming requests and injects AuthContext into r.Context().
-func Authenticate(jwtMgr *utils.JWTManager) func(http.Handler) http.Handler {
+// Authenticate validates the Bearer RS256 JWT and its current database identity.
+func Authenticate(jwtMgr *utils.JWTManager, identityVerifier AccessIdentityVerifier) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// Step 1: Expect standard "Authorization: Bearer <jwt>" header.
@@ -55,14 +64,32 @@ func Authenticate(jwtMgr *utils.JWTManager) func(http.Handler) http.Handler {
 				return
 			}
 
-			// Step 3: Attach verified identity to r.Context() so RBAC middleware and handlers
-			// can trust TenantID, UserID, and Role without re-parsing the token.
+			if identityVerifier == nil {
+				writeAuthError(w, http.StatusServiceUnavailable, "authentication identity verification is unavailable")
+				return
+			}
+			identity, err := identityVerifier.VerifyAccessIdentity(r.Context(), claims.UserID, claims.TenantID, claims.Role)
+			if errors.Is(err, models.ErrStaleAccessIdentity) {
+				writeAuthError(w, http.StatusUnauthorized, "invalid or expired token")
+				return
+			}
+			if err != nil {
+				writeAuthError(w, http.StatusServiceUnavailable, "authentication identity could not be verified")
+				return
+			}
+			if identity.Role != claims.Role || !models.IsValidRole(identity.Role) {
+				writeAuthError(w, http.StatusUnauthorized, "invalid or expired token")
+				return
+			}
+
+			// Derive permissions from the verified role, not from stale JWT permission claims.
 			ac := &AuthContext{
-				UserID:      claims.UserID,
-				TenantID:    claims.TenantID,
-				Email:       claims.Email,
-				Role:        claims.Role,
-				Permissions: claims.Permissions,
+				UserID:             claims.UserID,
+				TenantID:           claims.TenantID,
+				Email:              claims.Email,
+				Role:               identity.Role,
+				Permissions:        models.PermissionsForRole(identity.Role),
+				MustChangePassword: identity.MustChangePassword,
 			}
 
 			next.ServeHTTP(w, r.WithContext(WithAuthContext(r.Context(), ac)))

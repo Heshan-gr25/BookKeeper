@@ -269,6 +269,40 @@ func (r *AuthRepository) FindUserByID(ctx context.Context, tenantID, userID uuid
 	return user, nil
 }
 
+// VerifyAccessIdentity returns current access state only while the user and every tenant ancestor are active.
+func (r *AuthRepository) VerifyAccessIdentity(ctx context.Context, userID, tenantID uuid.UUID, claimedRole string) (models.AccessIdentity, error) {
+	var identity models.AccessIdentity
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			WITH RECURSIVE tenant_ancestors AS (
+				SELECT id, parent_id, status
+				FROM tenants
+				WHERE id = $2
+				UNION ALL
+				SELECT parent.id, parent.parent_id, parent.status
+				FROM tenants parent
+				INNER JOIN tenant_ancestors child ON child.parent_id = parent.id
+			)
+			SELECT u.role, u.must_change_password
+			FROM users u
+			WHERE u.id = $1
+				AND u.tenant_id = $2
+				AND u.status = 'active'
+				AND u.role = $3
+				AND NOT EXISTS (
+					SELECT 1 FROM tenant_ancestors WHERE status <> 'active'
+				)
+		`, userID, tenantID, claimedRole).Scan(&identity.Role, &identity.MustChangePassword)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return models.AccessIdentity{}, models.ErrStaleAccessIdentity
+	}
+	if err != nil {
+		return models.AccessIdentity{}, err
+	}
+	return identity, nil
+}
+
 // ListUsers returns all users belonging to tenantID inside an RLS-scoped transaction.
 func (r *AuthRepository) ListUsers(ctx context.Context, tenantID uuid.UUID) ([]*models.User, error) {
 	var users []*models.User
