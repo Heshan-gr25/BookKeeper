@@ -610,13 +610,16 @@ func (r *AuthRepository) ListAllFirms(ctx context.Context) ([]*models.Tenant, er
 	return firms, rows.Err()
 }
 
-// ListAllPlatformUsers returns users across all tenants for Product Owner monitoring (password hashes omitted in JSON).
+// ListAllPlatformUsers returns users across all tenants joined with firm info for Product Owner monitoring.
 func (r *AuthRepository) ListAllPlatformUsers(ctx context.Context) ([]*models.User, error) {
 	rows, err := r.db.Pool.Query(ctx, `
-		SELECT id, tenant_id, email, password_hash, role, status, failed_login_attempts, locked_until, created_at, last_login_at
-		FROM users
-		ORDER BY created_at DESC
-		LIMIT 200
+		SELECT u.id, u.tenant_id, COALESCE(t.name, ''), COALESCE(t.domain, ''),
+		       u.email, u.password_hash, u.role, u.status,
+		       u.failed_login_attempts, u.locked_until, u.created_at, u.last_login_at
+		FROM users u
+		LEFT JOIN tenants t ON t.id = u.tenant_id
+		ORDER BY u.created_at DESC
+		LIMIT 500
 	`)
 	if err != nil {
 		return nil, err
@@ -627,8 +630,9 @@ func (r *AuthRepository) ListAllPlatformUsers(ctx context.Context) ([]*models.Us
 	for rows.Next() {
 		u := &models.User{}
 		if err := rows.Scan(
-			&u.ID, &u.TenantID, &u.Email, &u.PasswordHash,
-			&u.Role, &u.Status, &u.FailedLoginAttempts, &u.LockedUntil,
+			&u.ID, &u.TenantID, &u.TenantName, &u.TenantDomain,
+			&u.Email, &u.PasswordHash, &u.Role, &u.Status,
+			&u.FailedLoginAttempts, &u.LockedUntil,
 			&u.CreatedAt, &u.LastLoginAt,
 		); err != nil {
 			return nil, err
@@ -637,6 +641,30 @@ func (r *AuthRepository) ListAllPlatformUsers(ctx context.Context) ([]*models.Us
 		users = append(users, u)
 	}
 	return users, rows.Err()
+}
+
+// AdminResetPassword updates a user's password hash, clears lockouts, and revokes active refresh tokens.
+func (r *AuthRepository) AdminResetPassword(ctx context.Context, userID uuid.UUID, passwordHash string) error {
+	tag, err := r.db.Pool.Exec(ctx, `
+		UPDATE users
+		SET password_hash = $1,
+		    failed_login_attempts = 0,
+		    locked_until = NULL,
+		    status = CASE WHEN status = 'locked' THEN 'active' ELSE status END
+		WHERE id = $2
+	`, passwordHash, userID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	_, _ = r.db.Pool.Exec(ctx, `
+		UPDATE refresh_tokens
+		SET revoked_at = NOW()
+		WHERE user_id = $1 AND revoked_at IS NULL
+	`, userID)
+	return nil
 }
 
 // EnsureProductOwner idempotently creates the platform 'owner' tenant and initial product_owner account.

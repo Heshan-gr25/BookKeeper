@@ -434,6 +434,57 @@ func (h *AuthHandler) AdminListUsers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"users": users})
 }
 
+// AdminCreateUser handles POST /api/v1/admin/users for Product Owner user creation in any firm.
+func (h *AuthHandler) AdminCreateUser(w http.ResponseWriter, r *http.Request) {
+	claims, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	var req struct {
+		TenantID uuid.UUID `json:"tenant_id"`
+		Email    string    `json:"email"`
+		Password string    `json:"password"`
+		Role     string    `json:"role"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	user, err := h.authService.AdminCreateUser(r.Context(), claims.UserID, claims.Email, claims.Role, req.TenantID, req.Email, req.Password, req.Role)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"user": user})
+}
+
+// AdminResetUserPassword handles POST /api/v1/admin/users/{id}/reset-password.
+func (h *AuthHandler) AdminResetUserPassword(w http.ResponseWriter, r *http.Request) {
+	claims, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	targetID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid user id"})
+		return
+	}
+	var req struct {
+		NewPassword string `json:"new_password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	if err := h.authService.AdminResetUserPassword(r.Context(), claims.UserID, claims.TenantID, claims.Email, claims.Role, targetID, req.NewPassword); err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "password_reset"})
+}
+
 func HandleServiceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, service.ErrInvalidInput),

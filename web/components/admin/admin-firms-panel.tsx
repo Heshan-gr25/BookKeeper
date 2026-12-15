@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { CreditCard, Plus, Search, X } from "lucide-react";
+import { CreditCard, Plus, Search, Users, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import {
@@ -104,6 +104,13 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
           const nextStatus = isSuspended ? "active" : "suspended";
           return (
             <div className="flex items-center gap-2">
+              <Link
+                href={`/admin/users?tenant=${row.original.id}`}
+                className="inline-flex h-8 items-center gap-1.5 rounded-[10px] border border-[#dce5e0] bg-white px-3 text-xs font-medium text-[#1b2b25] transition-[background-color,border-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-[#f5f8f6] active:scale-[0.97]"
+              >
+                <Users className="h-3.5 w-3.5 text-[#07865e]" />
+                Users
+              </Link>
               <Link
                 href={`/admin/subscriptions?tenant=${row.original.id}`}
                 className="inline-flex h-8 items-center gap-1.5 rounded-[10px] border border-[#dce5e0] bg-white px-3 text-xs font-medium text-[#1b2b25] transition-[background-color,border-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-[#f5f8f6] active:scale-[0.97]"

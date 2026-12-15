@@ -17,10 +17,15 @@ export type ApiRole =
 export interface AuthUser {
   id: string;
   tenant_id: string;
+  tenant_name?: string;
+  tenant_domain?: string;
   email: string;
   role: ApiRole;
   status: string;
   permissions?: string[];
+  locked_until?: string | null;
+  created_at?: string;
+  last_login_at?: string | null;
 }
 
 export interface AuthTenant {

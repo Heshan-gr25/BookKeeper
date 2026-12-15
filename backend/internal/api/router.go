@@ -122,6 +122,10 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 					Post("/admin/firms", deps.AuthHandler.AdminCreateFirm)
 				r.With(middleware.RequirePermission(models.PermFirmsManage)).
 					Get("/admin/users", deps.AuthHandler.AdminListUsers)
+				r.With(middleware.RequirePermission(models.PermFirmsManage)).
+					Post("/admin/users", deps.AuthHandler.AdminCreateUser)
+				r.With(middleware.RequirePermission(models.PermFirmsManage)).
+					Post("/admin/users/{id}/reset-password", deps.AuthHandler.AdminResetUserPassword)
 
 				// Audit Logs (read-only compliance trail; supports ?format=csv)
 				if deps.AuditHandler != nil {
