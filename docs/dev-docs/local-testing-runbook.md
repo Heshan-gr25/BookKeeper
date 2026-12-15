@@ -26,8 +26,8 @@ pnpm type-check
 ## 2. Boot Full Local Stack (Requires Docker Desktop)
 
 ```powershell
-# 1. Start PostgreSQL 15 & Redis 7
-docker compose up -d
+# 1. Start local PostgreSQL 15 & Redis 7
+docker compose --profile local-db up -d
 docker compose ps
 
 # 2. Start Go API (auto-applies Goose migrations 001–006 on startup)
@@ -41,6 +41,17 @@ pnpm dev
 
 - Backend health: `http://localhost:8080/api/v1/health`
 - Frontend app: `http://localhost:3000`
+
+### Use Neon instead of local PostgreSQL
+
+Set `NEON_DATABASE_URL` in the repository root `.env`, then start the Docker
+backend without the `local-db` profile:
+
+```powershell
+docker compose --profile full up -d backend
+```
+
+Redis remains local; the PostgreSQL container is not started.
 
 ---
 

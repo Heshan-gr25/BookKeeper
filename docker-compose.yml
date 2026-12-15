@@ -2,6 +2,7 @@ services:
   postgres:
     image: postgres:15-alpine
     container_name: bookkeeper-postgres
+    profiles: ["local-db"]
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-bookkeeper}
@@ -42,6 +43,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+        required: false
       redis:
         condition: service_healthy
     environment:

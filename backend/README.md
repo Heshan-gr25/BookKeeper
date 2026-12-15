@@ -3,8 +3,8 @@
 ## Quick Start
 
 ```powershell
-# 1. Start PostgreSQL 15 & Redis 7 from repo root
-docker compose up -d
+# 1. Start local PostgreSQL 15 & Redis 7 from repo root
+docker compose --profile local-db up -d
 
 # 2. Run API server (auto-applies embedded SQL migrations on startup)
 cd backend
@@ -12,6 +12,15 @@ go run ./cmd/server
 ```
 
 Server listens on `http://localhost:8080`.
+
+To use Neon with the Docker backend, set `NEON_DATABASE_URL` in the repository
+root `.env`, then start the backend without the `local-db` profile:
+
+```powershell
+docker compose --profile full up -d backend
+```
+
+Redis still runs locally; the local PostgreSQL service is omitted.
 
 ## Tests
 
