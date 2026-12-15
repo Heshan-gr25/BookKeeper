@@ -613,6 +613,67 @@ func (s *AuthService) TenantReassignUserBranch(
 	return nil
 }
 
+// ListActiveSessions returns the caller's active non-revoked refresh token sessions.
+func (s *AuthService) ListActiveSessions(ctx context.Context, userID uuid.UUID) ([]repository.ActiveSession, error) {
+	return s.repo.ListActiveSessions(ctx, userID)
+}
+
+// RevokeSession revokes a single active session belonging to userID.
+func (s *AuthService) RevokeSession(ctx context.Context, userID, sessionID uuid.UUID) error {
+	return s.repo.RevokeSession(ctx, userID, sessionID)
+}
+
+// LogoutAllDevices revokes all active refresh token sessions for userID and logs the action.
+func (s *AuthService) LogoutAllDevices(ctx context.Context, tenantID, userID uuid.UUID, email, role string) error {
+	if err := s.repo.RevokeAllSessions(ctx, userID); err != nil {
+		return err
+	}
+	s.logAudit(ctx, tenantID, &userID, email, role, "AUTH.LOGOUT_ALL", "users", userID.String(), "LOGOUT", "success", nil)
+	return nil
+}
+
+// SetupMFA generates a new TOTP secret and otpauth:// URI for the authenticated user.
+func (s *AuthService) SetupMFA(ctx context.Context, userID uuid.UUID, email string) (string, string, error) {
+	secret, err := utils.GenerateTOTPSecret()
+	if err != nil {
+		return "", "", err
+	}
+	if err := s.repo.SetMFASecret(ctx, userID, secret, false); err != nil {
+		return "", "", err
+	}
+	return secret, utils.BuildOTPAuthURI("Book-Keeper", email, secret), nil
+}
+
+// EnableMFA verifies a 6-digit TOTP code against the pending secret and activates 2FA.
+func (s *AuthService) EnableMFA(ctx context.Context, tenantID, userID uuid.UUID, email, role, code string) error {
+	_, secret, err := s.repo.GetMFAState(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if secret == "" || !utils.VerifyTOTPCode(secret, code, time.Now().UTC()) {
+		return ErrInvalidInput
+	}
+	if err := s.repo.SetMFASecret(ctx, userID, secret, true); err != nil {
+		return err
+	}
+	s.logAudit(ctx, tenantID, &userID, email, role, "AUTH.MFA_ENABLED", "users", userID.String(), "UPDATE", "success", nil)
+	return nil
+}
+
+// DisableMFA disables TOTP 2FA for the authenticated user.
+func (s *AuthService) DisableMFA(ctx context.Context, tenantID, userID uuid.UUID, email, role string) error {
+	if err := s.repo.SetMFASecret(ctx, userID, "", false); err != nil {
+		return err
+	}
+	s.logAudit(ctx, tenantID, &userID, email, role, "AUTH.MFA_DISABLED", "users", userID.String(), "UPDATE", "success", nil)
+	return nil
+}
+
+// ListUserMemberships returns all active branch/business memberships for userID.
+func (s *AuthService) ListUserMemberships(ctx context.Context, userID uuid.UUID) ([]repository.UserMembership, error) {
+	return s.repo.ListUserMemberships(ctx, userID)
+}
+
 func (s *AuthService) logAudit(ctx context.Context, tenantID uuid.UUID, actorID *uuid.UUID, email, role, eventType, resourceType, resourceID, action, status string, meta map[string]any) {
 	if s.audit == nil {
 		return
