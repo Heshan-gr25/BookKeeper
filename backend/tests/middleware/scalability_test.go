@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -38,6 +39,10 @@ func TestRateLimitBlocksAfterLimit(t *testing.T) {
 	}
 	if rec.Header().Get("X-RateLimit-Remaining") != "0" {
 		t.Fatalf("expected X-RateLimit-Remaining=0, got %q", rec.Header().Get("X-RateLimit-Remaining"))
+	}
+	retryAfter, err := strconv.Atoi(rec.Header().Get("Retry-After"))
+	if err != nil || retryAfter < 1 {
+		t.Fatalf("expected positive integer Retry-After, got %q", rec.Header().Get("Retry-After"))
 	}
 }
 
