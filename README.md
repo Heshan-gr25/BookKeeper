@@ -26,6 +26,7 @@ Active MVP development:
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 4-developer Git branching workflow & local setup |
 | [backend/README.md](backend/README.md) | Backend API endpoints & local run instructions |
 | [CHANGELOG.md](CHANGELOG.md) | Version history |
+| [docs/BRANCH_UI_POLISH.md](docs/BRANCH_UI_POLISH.md) | Dashboard and branch workspace UI polish |
 | [docs/06.Operations/subscription-lifecycle.md](docs/06.Operations/subscription-lifecycle.md) | Billing models, plan tiers, dunning strategy |
 | [docs/06.Operations/audit-trail-design.md](docs/06.Operations/audit-trail-design.md) | Audit schema, policies, security controls |
 | [docs/06.Operations/backup-recovery.md](docs/06.Operations/backup-recovery.md) | Backup strategy, DR scenarios, RTO/RPO objectives |

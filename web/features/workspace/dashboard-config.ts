@@ -302,11 +302,151 @@ export const initialActivity: ActivityItem[] = [];
 
 export const defaultAccounts: Array<{ name: string; number: string; balance: number; tone: string; icon: LucideIcon }> = [];
 
-export const monthBars: Array<{ label: string; income: number; expenses: number }> = [];
+export interface CashFlowRecord {
+  date: string;
+  amount: string;
+}
 
-export const yearBars: Array<{ label: string; income: number; expenses: number }> = [];
+export interface CashFlowChartPoint {
+  label: string;
+  incomeCents: number;
+  expensesCents: number;
+}
 
-export const weekBars: Array<{ label: string; income: number; expenses: number }> = [];
+export interface CashFlowChartData {
+  points: CashFlowChartPoint[];
+  incomeTotalCents: number | null;
+  expensesTotalCents: number | null;
+  scaleMaximumCents: number;
+}
+
+const pettyCashExpenseCategories = new Set([
+  "Transport",
+  "Staff welfare",
+  "Office supplies",
+  "Refreshments",
+  "Other",
+]);
+
+export function getCashFlowExpenseRecords(
+  billRows: readonly string[][],
+  pettyCashRows: readonly string[][],
+  previewExpenses: readonly CashFlowRecord[],
+): CashFlowRecord[] {
+  return [
+    ...billRows.map((row) => ({ date: row[2] ?? "", amount: row[4] ?? "" })),
+    ...pettyCashRows
+      .filter((row) => pettyCashExpenseCategories.has(row[2]?.trim() ?? ""))
+      .map((row) => ({ date: row[0] ?? "", amount: row[4] ?? "" })),
+    ...previewExpenses,
+  ];
+}
+
+export function buildCashFlowChartData(
+  period: string,
+  incomeRecords: readonly CashFlowRecord[],
+  expenseRecords: readonly CashFlowRecord[],
+  today = new Date(),
+): CashFlowChartData {
+  const year = today.getFullYear();
+  const month = today.getMonth();
+  const buckets: Array<{ key: string; label: string }> = [];
+  const monthLabels = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+  if (period === "This month") {
+    const weekCount = Math.ceil(new Date(year, month + 1, 0).getDate() / 7);
+    for (let week = 0; week < weekCount; week += 1) {
+      const startDay = week * 7 + 1;
+      const endDay = Math.min(startDay + 6, new Date(year, month + 1, 0).getDate());
+      buckets.push({ key: `week:${year}-${month}:${week}`, label: `${startDay}-${endDay}` });
+    }
+  } else {
+    const firstMonth = period === "This year" ? 0 : month - 5;
+    const monthCount = period === "This year" ? 12 : 6;
+    for (let offset = 0; offset < monthCount; offset += 1) {
+      const date = new Date(year, firstMonth + offset, 1);
+      buckets.push({
+        key: `month:${date.getFullYear()}-${date.getMonth()}`,
+        label: monthLabels[date.getMonth()],
+      });
+    }
+  }
+
+  const pointsByKey = new Map(buckets.map(({ key, label }) => [
+    key,
+    { label, incomeCents: 0, expensesCents: 0 },
+  ]));
+
+  function addRecords(records: readonly CashFlowRecord[], series: "incomeCents" | "expensesCents") {
+    let hasData = false;
+    for (const record of records) {
+      const date = parseCashFlowDate(record.date);
+      const amountCents = parseCashFlowAmount(record.amount);
+      if (!date || amountCents === null) continue;
+
+      const key = period === "This month"
+        ? `week:${date.getFullYear()}-${date.getMonth()}:${Math.floor((date.getDate() - 1) / 7)}`
+        : `month:${date.getFullYear()}-${date.getMonth()}`;
+      const point = pointsByKey.get(key);
+      if (point) {
+        point[series] += amountCents;
+        hasData = true;
+      }
+    }
+    return hasData;
+  }
+
+  const incomeHasData = addRecords(incomeRecords, "incomeCents");
+  const expensesHaveData = addRecords(expenseRecords, "expensesCents");
+
+  const points = Array.from(pointsByKey.values());
+  const incomeTotalCents = incomeHasData
+    ? points.reduce((total, point) => total + point.incomeCents, 0)
+    : null;
+  const expensesTotalCents = expensesHaveData
+    ? points.reduce((total, point) => total + point.expensesCents, 0)
+    : null;
+  const maximumPointCents = Math.max(
+    0,
+    ...points.map((point) => Math.max(point.incomeCents, point.expensesCents)),
+  );
+  const scaleStepCents = 50_000_000;
+
+  return {
+    points,
+    incomeTotalCents,
+    expensesTotalCents,
+    scaleMaximumCents: Math.max(
+      200_000_000,
+      Math.ceil(maximumPointCents / scaleStepCents) * scaleStepCents,
+    ),
+  };
+}
+
+function parseCashFlowDate(value: string): Date | null {
+  const isoDate = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (isoDate) {
+    const year = Number(isoDate[1]);
+    const month = Number(isoDate[2]);
+    const day = Number(isoDate[3]);
+    const date = new Date(year, month - 1, day);
+    return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
+      ? date
+      : null;
+  }
+
+  const date = parseReportDate(value);
+  return date && Number.isFinite(date.getTime()) ? date : null;
+}
+
+function parseCashFlowAmount(value: string): number | null {
+  const normalizedAmount = value.replace(/[^\d.-]/g, "");
+  if (!normalizedAmount) return null;
+  const amount = Number(normalizedAmount);
+  if (!Number.isFinite(amount) || amount < 0) return null;
+  const cents = Math.round(amount * 100);
+  return Number.isSafeInteger(cents) && cents >= 0 ? cents : null;
+}
 
 export const pageDescriptions: Record<string, string> = {
   "Journal entries": "Review drafts, approvals and posted entries for this branch.",

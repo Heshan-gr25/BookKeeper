@@ -6,7 +6,7 @@ RUN corepack enable
 FROM base AS deps
 COPY package.json pnpm-lock.yaml* pnpm-workspace.yaml* ./
 RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \
-    pnpm install --frozen-lockfile --ignore-scripts --network-concurrency=4 --fetch-retries=5
+    pnpm install --frozen-lockfile --ignore-scripts --network-concurrency=4
 
 FROM base AS builder
 ARG NEXT_PUBLIC_API_URL=http://localhost:8080

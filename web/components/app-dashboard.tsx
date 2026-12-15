@@ -2,6 +2,7 @@
 
 import {
   Activity,
+  AlertTriangle,
   ArrowDownLeft,
   ArrowDownRight,
   ArrowRight,
@@ -12,8 +13,10 @@ import {
   Building2,
   CalendarDays,
   Check,
+  ClipboardList,
   ChevronDown,
   CircleHelp,
+  Clock,
   CreditCard,
   Download,
   Eye,
@@ -68,6 +71,7 @@ import {
 import { getVatRatePercent } from "@/lib/config";
 import { AccountMenu } from "./account-menu";
 import { ForcePasswordChangeModal } from "./auth/force-password-change-modal";
+import { TrendIndicator } from "./ui/trend-indicator";
 import { CustomSelect } from "./ui/custom-select";
 import { FirmUsersPanel } from "./workspace/firm-users-panel";
 
@@ -75,9 +79,12 @@ import { LoginScreen } from "@/features/auth/login-screen";
 import {
   type ActionKind,
   type ActivityItem,
+  type CashFlowRecord,
   canUseAction,
+  buildCashFlowChartData,
   defaultAccounts,
   formatDashboardDate,
+  getCashFlowExpenseRecords,
   getPageActions,
   getReportDateRange,
   initialActivity,
@@ -85,7 +92,6 @@ import {
   mapApiRoleToUserRole,
   moduleRows,
   money,
-  monthBars,
   pageDescriptions,
   parseReportDate,
   reportCatalog,
@@ -94,10 +100,8 @@ import {
   rowActionText,
   toLocalDateInputValue,
   type UserRole,
-  weekBars,
   type WorkflowAction,
   workflowSpecs,
-  yearBars,
 } from "@/features/workspace/dashboard-config";
 export default function AppDashboard() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
@@ -105,6 +109,18 @@ export default function AppDashboard() {
   const [checkingSession, setCheckingSession] = useState(true);
   const signedIn = authUser !== null;
   const role: UserRole = authUser ? mapApiRoleToUserRole(authUser.role) : "Viewer";
+  const [greeting, setGreeting] = useState("Good morning");
+
+  useEffect(() => {
+    const hour = new Date().getHours();
+    setGreeting(
+      hour >= 5 && hour < 12
+        ? "Good morning"
+        : hour >= 12 && hour < 18
+          ? "Good afternoon"
+          : "Good evening",
+    );
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -159,11 +175,18 @@ export default function AppDashboard() {
   const [activity, setActivity] = useState(initialActivity);
   const [accounts, setAccounts] = useState(defaultAccounts);
   const [previewModules, setPreviewModules] = useState(moduleRows);
+  const [previewCashFlowExpenses, setPreviewCashFlowExpenses] = useState<CashFlowRecord[]>([]);
   const [pettyCashBalance, setPettyCashBalance] = useState(0);
   const [cashOnHand, setCashOnHand] = useState(0);
   const [salesTotal, setSalesTotal] = useState(0);
   const [outstandingTotal, setOutstandingTotal] = useState(0);
   const [invoiceCount, setInvoiceCount] = useState(0);
+  const [cashFlowTooltip, setCashFlowTooltip] = useState<{
+    key: string;
+    label: string;
+    incomeAmount: string | null;
+    expensesAmount: string | null;
+  } | null>(null);
 
   useEffect(() => {
     if (!signedIn) return;
@@ -368,7 +391,9 @@ export default function AppDashboard() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const [toast, setToast] = useState("");
+  const [toast, setToastText] = useState("");
+  const [toastRevision, setToastRevision] = useState(0);
+  const [toastExiting, setToastExiting] = useState(false);
   const [formError, setFormError] = useState("");
   const [description, setDescription] = useState("");
   const [amount, setAmount] = useState("");
@@ -377,6 +402,24 @@ export default function AppDashboard() {
   const [invoiceType, setInvoiceType] = useState("Credit");
   const [quantity, setQuantity] = useState("1");
   const [discount, setDiscount] = useState("0");
+
+  const setToast = (message: string) => {
+    setToastText(message);
+    setToastExiting(false);
+    if (message) setToastRevision((revision) => revision + 1);
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToastExiting(true), 4500);
+    return () => window.clearTimeout(timer);
+  }, [toast, toastRevision]);
+
+  useEffect(() => {
+    if (!toast || !toastExiting) return;
+    const timer = window.setTimeout(() => setToastText(""), 220);
+    return () => window.clearTimeout(timer);
+  }, [toast, toastExiting]);
 
   useEffect(() => {
     if (!signedIn) return;
@@ -431,7 +474,33 @@ export default function AppDashboard() {
   }, [activityStatusFilter, filteredActivity, role]);
 
   const activeTitle = activePage === "Dashboard" ? "Overview" : activePage;
-  const chartData = period === "This month" ? weekBars : period === "This year" ? yearBars : monthBars;
+  const cashFlowData = useMemo(
+    () => buildCashFlowChartData(
+      period,
+      previewModules.Invoices.rows.map((row) => ({ date: row[2] ?? "", amount: row[5] ?? "" })),
+      getCashFlowExpenseRecords(
+        previewModules["Bills & expenses"].rows,
+        previewModules["Petty cash"].rows,
+        previewCashFlowExpenses,
+      ),
+    ),
+    [period, previewModules.Invoices.rows, previewModules["Bills & expenses"].rows, previewModules["Petty cash"].rows, previewCashFlowExpenses],
+  );
+  const hasCashFlowData = cashFlowData.incomeTotalCents !== null || cashFlowData.expensesTotalCents !== null;
+  const chartAxisLabels = [1, 0.75, 0.5, 0.25, 0].map((ratio) => (
+    ratio === 0
+      ? "0"
+      : `${(cashFlowData.scaleMaximumCents * ratio / 100 / 1_000_000).toFixed(1)}m`
+  ));
+  const cashFlowSeries = [
+    { key: "incomeCents", name: "Income", className: "income-line", pointClassName: "income-point", hasData: cashFlowData.incomeTotalCents !== null },
+    { key: "expensesCents", name: "Expenses", className: "expenses-line", pointClassName: "expenses-point", hasData: cashFlowData.expensesTotalCents !== null },
+  ] as const;
+  const chartPointX = (index: number) => (index + 0.5) / cashFlowData.points.length * 1000;
+  const chartPointY = (value: number) => 100 - value / cashFlowData.scaleMaximumCents * 100;
+  const cashFlowTooltipIndex = cashFlowTooltip
+    ? cashFlowData.points.findIndex((point) => point.label === cashFlowTooltip.label)
+    : -1;
   const invoiceVatRate = getVatRatePercent() ?? 18;
   const invoiceSubtotal = Math.max(Number(amount) * Number(quantity) - Number(discount), 0);
   const invoiceVat = Math.round((invoiceSubtotal * invoiceVatRate / 100 + Number.EPSILON) * 100) / 100;
@@ -1110,6 +1179,11 @@ export default function AppDashboard() {
     const lineSubtotal = Math.max(unitPrice * numericQuantity - discountAmount, 0);
     const lineVat = Math.round((lineSubtotal * (getVatRatePercent() ?? 18) / 100 + Number.EPSILON) * 100) / 100;
     const numericAmount = dialog === "invoice" ? Math.round((lineSubtotal + lineVat + Number.EPSILON) * 100) / 100 : unitPrice;
+    const enteredCustomerName = customer.trim();
+    const matchingCustomer = previewModules.Customers.rows.find(
+      (row) => row[0].trim().toLowerCase() === enteredCustomerName.toLowerCase(),
+    );
+    const invoiceCustomerName = matchingCustomer?.[0] ?? enteredCustomerName;
     if (!description.trim() || description.trim().length > 150) {
       setFormError("Add a description of 1–150 characters.");
       return;
@@ -1130,10 +1204,6 @@ export default function AppDashboard() {
       setFormError("Enter a customer name.");
       return;
     }
-    if (dialog === "invoice" && !previewModules.Customers.rows.some((row) => row[0] === customer.trim())) {
-      setFormError("Select an existing customer before creating an invoice.");
-      return;
-    }
 
     const isInvoice = dialog === "invoice";
     const isSale = dialog === "sale";
@@ -1142,9 +1212,8 @@ export default function AppDashboard() {
       return;
     }
     if (isInvoice && invoiceType === "Credit") {
-      const customerRow = previewModules.Customers.rows.find((row) => row[0] === customer.trim());
-      const creditLimit = Number(customerRow?.[4]?.replace(/[^\d.-]/g, "") ?? "0");
-      const outstanding = Number(customerRow?.[3]?.replace(/[^\d.-]/g, "") ?? "0");
+      const creditLimit = Number(matchingCustomer?.[4]?.replace(/[^\d.-]/g, "") ?? "0");
+      const outstanding = Number(matchingCustomer?.[3]?.replace(/[^\d.-]/g, "") ?? "0");
       if (creditLimit > 0 && outstanding + numericAmount > creditLimit) {
         setFormError(`This invoice exceeds the customer’s available credit of ${money(Math.max(creditLimit - outstanding, 0))}.`);
         return;
@@ -1152,11 +1221,17 @@ export default function AppDashboard() {
     }
     const invoiceReference = `INV-${new Date().getFullYear()}-${String(49 + previewModules.Invoices.rows.length - moduleRows.Invoices.rows.length).padStart(3, "0")}`;
     const issueDate = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+    if (dialog === "expense") {
+      setPreviewCashFlowExpenses((current) => [
+        { date: issueDate, amount: money(numericAmount) },
+        ...current,
+      ]);
+    }
     const newItem: ActivityItem = {
       id: isInvoice ? invoiceReference : `DEMO-${Date.now().toString().slice(-5)}`,
       title: isInvoice ? `Invoice created · ${description.trim()}` : description.trim(),
       detail: isInvoice
-        ? `${customer.trim()} · ${invoiceType === "Credit" ? `Due ${dueDate}` : "Cash invoice"}`
+        ? `${invoiceCustomerName} · ${invoiceType === "Credit" ? `Due ${dueDate}` : "Cash invoice"}`
         : isSale
           ? "Cash sale · Draft preview"
           : "Added in local preview",
@@ -1173,7 +1248,7 @@ export default function AppDashboard() {
       const paidAmount = invoiceType === "Cash" ? numericAmount : 0;
       const invoiceRow = [
         invoiceReference,
-        customer.trim(),
+        invoiceCustomerName,
         issueDate,
         invoiceType === "Credit" ? dueDate : "—",
         invoiceStatus,
@@ -1181,10 +1256,18 @@ export default function AppDashboard() {
         money(paidAmount),
         money(numericAmount - paidAmount),
       ];
-      const salesRow = [invoiceReference, customer.trim(), issueDate, invoiceStatus, money(numericAmount)];
+      const salesRow = [invoiceReference, invoiceCustomerName, issueDate, invoiceStatus, money(numericAmount)];
       const auditRow = [issueDate, "Invoice created · preview", profile.name, profile.scope, "Completed"];
       setPreviewModules((current) => ({
         ...current,
+        Customers: current.Customers.rows.some(
+          (row) => row[0].trim().toLowerCase() === invoiceCustomerName.toLowerCase(),
+        )
+          ? current.Customers
+          : {
+            ...current.Customers,
+            rows: [[invoiceCustomerName, "—", "0", money(0), money(0), "Active"], ...current.Customers.rows],
+          },
         Invoices: { ...current.Invoices, rows: [invoiceRow, ...current.Invoices.rows] },
         "Sales journal": { ...current["Sales journal"], rows: [salesRow, ...current["Sales journal"].rows] },
         "Audit log": { ...current["Audit log"], rows: [auditRow, ...current["Audit log"].rows] },
@@ -1252,6 +1335,8 @@ export default function AppDashboard() {
     setSearch("");
     setActivity(initialActivity);
     setPreviewModules(moduleRows);
+    setPreviewCashFlowExpenses([]);
+    setCashFlowTooltip(null);
     setPettyCashBalance(35400);
     setDialog(null);
     setWorkflowDialog(null);
@@ -1348,7 +1433,7 @@ export default function AppDashboard() {
         </div>
       </aside>
 
-      <main className="main-panel">
+      <main className={`main-panel${activePage === "Cash book" ? " main-panel-cash-book" : ""}`}>
         <header className="topbar">
           <div className="topbar-left">
             <button
@@ -1452,7 +1537,7 @@ export default function AppDashboard() {
               <section className="page-heading">
                 <div>
                   <div className="eyebrow"><span className="live-dot" /> {formatDashboardDate()}</div>
-                  <h1>Good morning, {profile.name.split(" ")[0]} <span className="wave">✦</span></h1>
+                  <h1>{greeting}, {profile.name.split(" ")[0]} <span className="wave">✦</span></h1>
                   <p>{isCashier
                     ? "Keep today’s receipts, payments and cash closing in view."
                     : isSalesperson
@@ -1493,14 +1578,14 @@ export default function AppDashboard() {
                   </>
                 ) : isSalesperson ? (
                   <>
-                    <MetricCard label="Sales total" amount={money(salesTotal)} change={`${invoiceCount} invoices issued`} icon={ShoppingBag} iconTone="mint" trend="up" />
+                    <MetricCard label="Sales total" amount={money(salesTotal)} change={`${invoiceCount} invoices issued`} icon={ShoppingBag} iconTone="mint" comparison={{ currentValue: salesTotal }} />
                     <MetricCard label="Outstanding invoices" amount={money(outstandingTotal)} change="Open receivables" icon={FileText} iconTone="lavender" />
                     <MetricCard label="Payments received" amount={money(Math.max(0, salesTotal - outstandingTotal))} change="Collected from invoices" icon={ArrowDownLeft} iconTone="peach" />
                     <MetricCard label="Invoices" amount={String(invoiceCount)} change="Issued invoices" icon={Activity} iconTone="rose" />
                   </>
                 ) : (
                   <>
-                    <MetricCard label="Cash & bank" amount={money(cashOnHand + accounts.reduce((s, a) => s + a.balance, 0))} change={`Across ${accounts.length + (cashOnHand > 0 ? 1 : 0)} accounts`} icon={Wallet} iconTone="mint" trend="up" />
+                    <MetricCard label="Cash & bank" amount={money(cashOnHand + accounts.reduce((s, a) => s + a.balance, 0))} change={`Across ${accounts.length + (cashOnHand > 0 ? 1 : 0)} accounts`} icon={Wallet} iconTone="mint" comparison={{ currentValue: cashOnHand + accounts.reduce((s, a) => s + a.balance, 0) }} />
                     <MetricCard label="Outstanding invoices" amount={money(outstandingTotal)} change={`${invoiceCount} total invoices`} icon={FileText} iconTone="lavender" />
                     <MetricCard label="Sales total" amount={money(salesTotal)} change="Billed revenue" icon={CreditCard} iconTone="peach" />
                     <MetricCard label="Petty cash" amount={money(pettyCashBalance)} change="Branch petty fund" icon={Activity} iconTone="rose" />
@@ -1593,7 +1678,10 @@ export default function AppDashboard() {
                       ariaLabel="Select chart period"
                       value={period}
                       options={["This month", "Last 6 months", "This year"]}
-                      onChange={setPeriod}
+                      onChange={(nextPeriod) => {
+                        setPeriod(nextPeriod);
+                        setCashFlowTooltip(null);
+                      }}
                       icon={<CalendarDays size={15} />}
                       align="right"
                       variant="toolbar"
@@ -1602,37 +1690,127 @@ export default function AppDashboard() {
                   <div className="chart-summary">
                     <div>
                       <span className="summary-label">Income</span>
-                      <strong>{money(salesTotal)}</strong>
-                      <span className="positive-change"><ArrowUpRight size={13} /> 8.4% <span>vs last month</span></span>
+                      <strong>{cashFlowData.incomeTotalCents === null ? "—" : money(cashFlowData.incomeTotalCents / 100)}</strong>
+                      {cashFlowData.incomeTotalCents === null
+                        ? <span className="neutral-change"><span>No dated data</span></span>
+                        : <TrendIndicator
+                          currentValue={cashFlowData.incomeTotalCents / 100}
+                          presentation="inline"
+                          comparisonLabel="vs prior period"
+                        />}
                     </div>
                     <div>
                       <span className="summary-label">Expenses</span>
-                      <strong>{money(388700)}</strong>
-                      <span className="neutral-change"><span>On track this month</span></span>
+                      <strong>{cashFlowData.expensesTotalCents === null ? "—" : money(cashFlowData.expensesTotalCents / 100)}</strong>
+                      <span className="neutral-change">
+                        <span>{cashFlowData.expensesTotalCents === null ? "No dated data" : "For selected period"}</span>
+                      </span>
                     </div>
                     <div className="chart-legend">
                       <span><i className="legend-income" /> Income</span>
                       <span><i className="legend-expense" /> Expenses</span>
                     </div>
                   </div>
-                  <div className="chart" role="img" aria-label={`Income and expenses for ${period.toLowerCase()}`}>
-                    <div className="chart-axis">
-                      <span>2.0m</span><span>1.5m</span><span>1.0m</span><span>0.5m</span><span>0</span>
-                    </div>
-                    <div className="chart-plot">
-                      <div className="chart-grid-lines"><i /><i /><i /><i /><i /></div>
-                      <div className="chart-bars">
-                        {chartData.map((month) => (
-                          <div className="bar-column" key={month.label}>
-                            <div className="bar-pair">
-                              <span className="bar income-bar" style={{ height: `${month.income}%` }} />
-                              <span className="bar expense-bar" style={{ height: `${month.expenses}%` }} />
-                            </div>
-                            <span className="bar-label">{month.label}</span>
+                  <div
+                    className="chart"
+                    role="group"
+                    aria-label={`Income and expenses for ${period.toLowerCase()}. ${cashFlowData.incomeTotalCents === null ? "No dated income data." : "Income data available."} ${cashFlowData.expensesTotalCents === null ? "No dated expense data." : "Expense data available."}`}
+                  >
+                    {hasCashFlowData ? (
+                      <>
+                        <div className="chart-axis">
+                          {chartAxisLabels.map((label, index) => <span key={`${label}-${index}`}>{label}</span>)}
+                        </div>
+                        <div className="chart-plot">
+                          <div className="chart-grid-lines"><i /><i /><i /><i /><i /></div>
+                          <svg className="chart-lines" viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Income and expense trends">
+                            {cashFlowTooltipIndex >= 0 && (
+                              <line
+                                className="chart-hover-guide"
+                                x1={chartPointX(cashFlowTooltipIndex)}
+                                x2={chartPointX(cashFlowTooltipIndex)}
+                                y1="0"
+                                y2="100"
+                                aria-hidden="true"
+                              />
+                            )}
+                            {cashFlowSeries.filter((series) => series.hasData).map((series) => (
+                              <g className={`chart-line-series ${series.className}`} key={series.key}>
+                                <polyline
+                                  points={cashFlowData.points
+                                    .map((point, index) => `${chartPointX(index)},${chartPointY(point[series.key])}`)
+                                    .join(" ")}
+                                />
+                              </g>
+                            ))}
+                          </svg>
+                          <div className="chart-point-layer">
+                            {cashFlowSeries.filter((series) => series.hasData).flatMap((series) =>
+                              cashFlowData.points.map((point, index) => {
+                                const pointKey = `${point.label}-${index}`;
+                                const tooltip = {
+                                  key: pointKey,
+                                  label: point.label,
+                                  incomeAmount: cashFlowData.incomeTotalCents === null
+                                    ? null
+                                    : money(point.incomeCents / 100),
+                                  expensesAmount: cashFlowData.expensesTotalCents === null
+                                    ? null
+                                    : money(point.expensesCents / 100),
+                                };
+                                return (
+                                  <button
+                                    className={`chart-point ${series.pointClassName}`}
+                                    key={pointKey}
+                                    type="button"
+                                    style={{
+                                      left: `${chartPointX(index) / 10}%`,
+                                      top: `${chartPointY(point[series.key])}%`,
+                                    }}
+                                    aria-label={`${point.label}: Income ${tooltip.incomeAmount ?? "no dated data"}; Expenses ${tooltip.expensesAmount ?? "no dated data"}`}
+                                    title={`${point.label} — Income: ${tooltip.incomeAmount ?? "No dated data"}; Expenses: ${tooltip.expensesAmount ?? "No dated data"}`}
+                                    onPointerEnter={(event) => {
+                                      if (event.pointerType === "mouse") setCashFlowTooltip(tooltip);
+                                    }}
+                                    onPointerLeave={(event) => {
+                                      if (event.pointerType === "mouse") {
+                                        setCashFlowTooltip((current) => current?.key === pointKey ? null : current);
+                                      }
+                                    }}
+                                    onPointerDown={(event) => {
+                                      if (event.pointerType === "touch") setCashFlowTooltip(tooltip);
+                                    }}
+                                    onFocus={() => setCashFlowTooltip(tooltip)}
+                                    onBlur={() => setCashFlowTooltip((current) => current?.key === pointKey ? null : current)}
+                                    onClick={() => setCashFlowTooltip(tooltip)}
+                                  />
+                                );
+                              }),
+                            )}
                           </div>
-                        ))}
-                      </div>
-                    </div>
+                          {cashFlowTooltip && (
+                            <div className="chart-tooltip" role="status">
+                              <strong className="chart-tooltip-label">{cashFlowTooltip.label}</strong>
+                              <div className="chart-tooltip-values">
+                                <span className="chart-tooltip-series income-tooltip">
+                                  <i aria-hidden="true" />
+                                  Income: <strong>{cashFlowTooltip.incomeAmount ?? "No dated data"}</strong>
+                                </span>
+                                <span className="chart-tooltip-series expenses-tooltip">
+                                  <i aria-hidden="true" />
+                                  Expenses: <strong>{cashFlowTooltip.expensesAmount ?? "No dated data"}</strong>
+                                </span>
+                              </div>
+                            </div>
+                          )}
+                          <div className="chart-x-labels">
+                            {cashFlowData.points.map((point) => <span className="chart-x-label" key={point.label}>{point.label}</span>)}
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="chart-empty-state">No dated income or expense data for this period.</div>
+                    )}
                   </div>
                 </article>
 
@@ -1646,27 +1824,36 @@ export default function AppDashboard() {
                       <MoreHorizontal size={19} />
                     </button>
                   </div>
-                  <div className="account-list">
-                    {accounts.map(({ name, number, balance, tone, icon: Icon }) => (
-                      <div className={`account-item ${tone}`} key={name}>
-                        <div className="account-icon"><Icon size={18} /></div>
-                        <div className="account-copy">
-                          <strong>{name}</strong>
-                          <span>{number}</span>
+                  {accounts.length > 0 && (
+                    <div className="account-list">
+                      {accounts.map(({ name, number, balance, tone, icon: Icon }) => (
+                        <div className={`account-item ${tone}`} key={name}>
+                          <div className="account-icon"><Icon size={18} /></div>
+                          <div className="account-copy">
+                            <strong>{name}</strong>
+                            <span>{number}</span>
+                          </div>
+                          <div className="account-balance">
+                            <strong>{money(balance)}</strong>
+                            <span>Available balance</span>
+                          </div>
+                          <button className="account-menu" type="button" aria-label={`Open ${name} details`} onClick={() => showPage(name.toLowerCase().includes("petty") ? "Petty cash" : "Bank book")}>
+                            <MoreHorizontal size={16} />
+                          </button>
                         </div>
-                        <div className="account-balance">
-                          <strong>{money(balance)}</strong>
-                          <span>Available balance</span>
-                        </div>
-                        <button className="account-menu" type="button" aria-label={`Open ${name} details`} onClick={() => showPage(name.toLowerCase().includes("petty") ? "Petty cash" : "Bank book")}>
-                          <MoreHorizontal size={16} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                   <button className="text-link account-link" type="button" onClick={() => showPage("Chart of accounts")}>
                     View all accounts <ArrowRight size={15} />
                   </button>
+                  {accounts.length === 0 && (
+                    <div className="accounts-empty-state">
+                      <span className="accounts-empty-mark" aria-hidden="true"><Wallet size={19} /></span>
+                      <strong>No branch accounts yet</strong>
+                      <p>Branch accounts and balances will appear here when available.</p>
+                    </div>
+                  )}
                 </article>
               </section>}
 
@@ -1767,14 +1954,22 @@ export default function AppDashboard() {
               {dialog === "invoice" && (
                 <div className="form-field">
                   <span>Customer</span>
-                  <CustomSelect
-                    ariaLabel="Customer"
+                  <input
+                    type="text"
+                    list="invoice-customer-options"
                     value={customer}
                     placeholder="Select a customer"
-                    options={previewModules.Customers.rows.map((row) => row[0])}
-                    onChange={setCustomer}
-                    variant="form"
+                    aria-label="Customer"
+                    onChange={(event) => {
+                      setCustomer(event.target.value);
+                      setFormError((current) => current === "Enter a customer name." ? "" : current);
+                    }}
                   />
+                  <datalist id="invoice-customer-options">
+                    {previewModules.Customers.rows
+                      .filter((row) => row[0].trim())
+                      .map((row, index) => <option key={`${row[0]}-${index}`} value={row[0]} />)}
+                  </datalist>
                 </div>
               )}
               {dialog === "invoice" && (
@@ -1884,10 +2079,10 @@ export default function AppDashboard() {
       )}
 
       {toast && (
-        <div className="toast" role="status">
+        <div className={`toast${toastExiting ? " is-exiting" : ""}`} role="status">
           <Check size={17} />
           <span>{toast}</span>
-          <button type="button" aria-label="Dismiss notification" onClick={() => setToast("")}><X size={15} /></button>
+          <button type="button" aria-label="Dismiss notification" onClick={() => setToastExiting(true)}><X size={15} /></button>
         </div>
       )}
     </div>
@@ -2070,7 +2265,7 @@ function MetricCard({
   change,
   icon: Icon,
   iconTone,
-  trend,
+  comparison,
   alert,
 }: {
   label: string;
@@ -2078,19 +2273,19 @@ function MetricCard({
   change: string;
   icon: LucideIcon;
   iconTone: string;
-  trend?: "up";
+  comparison?: { currentValue: number | null; previousValue?: number | null };
   alert?: boolean;
 }) {
   return (
     <article className="metric-card">
       <div className="metric-top">
-        <span className={`metric-icon ${iconTone}`}><Icon size={18} strokeWidth={1.9} /></span>
+        <span className={`metric-icon ${iconTone}`} aria-hidden="true"><Icon size={18} strokeWidth={1.9} /></span>
       </div>
       <span className="metric-label">{label}</span>
       <strong className="metric-amount">{amount}</strong>
       <div className={`metric-change${alert ? " metric-alert" : ""}`}>
-        {trend && <span className="trend-pill"><ArrowUpRight size={13} /> 6.8%</span>}
-        {!trend && alert && <span className="alert-dot" />}
+        {comparison && <TrendIndicator {...comparison} />}
+        {!comparison && alert && <span className="alert-dot" />}
         <span>{change}</span>
       </div>
     </article>
@@ -2298,6 +2493,32 @@ function WorkflowDialog({
   );
 }
 
+const moduleSummaryIcons: Partial<Record<string, { icon: LucideIcon; tone: string }>> = {
+  "Total records": { icon: FileText, tone: "records" },
+  "Open items": { icon: Clock, tone: "pending" },
+  "Cash entries": { icon: Banknote, tone: "cash" },
+  "Pending review": { icon: Clock, tone: "pending" },
+  "Pending decisions": { icon: Clock, tone: "pending" },
+  "Awaiting approval": { icon: Clock, tone: "pending" },
+  "Value under review": { icon: Banknote, tone: "currency" },
+  "Visible requests": { icon: ClipboardList, tone: "records" },
+  "Journal entries": { icon: BookOpen, tone: "ledger" },
+  "Events captured": { icon: ClipboardList, tone: "records" },
+  "Completed events": { icon: Check, tone: "completed" },
+  "Active subscriptions": { icon: Check, tone: "completed" },
+  "Needs attention": { icon: AlertTriangle, tone: "attention" },
+  Subscriptions: { icon: CreditCard, tone: "ledger" },
+  Active: { icon: Check, tone: "completed" },
+  "Status tracking": { icon: Activity, tone: "records" },
+  Workspace: { icon: Building2, tone: "records" },
+  Posted: { icon: Check, tone: "completed" },
+  Completed: { icon: Check, tone: "completed" },
+};
+
+function isNumericModuleColumn(column: string) {
+  return /amount|total|balance|value|price|paid|collected|outstanding|debit|credit/i.test(column);
+}
+
 function ModulePage({
   title,
   description,
@@ -2410,9 +2631,20 @@ function ModulePage({
                     { label: "Status tracking", value: "Not available", detail: "This list has no status column" },
                     { label: "Workspace", value: workspaceName, detail: roleTitle },
                   ];
+  const usesLedgerCardLayout = [
+    "Cash book",
+    "Sales journal",
+    "Journal entries",
+    "Approval queue",
+    "Chart of accounts",
+    "Bank book",
+    "Bank reconciliation",
+    "Invoices",
+  ].includes(title);
+  const ledgerHeading = title === "Sales journal" ? "Sales journal entries" : title;
 
   return (
-    <section className={`module-page module-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}>
+    <section className={`module-page module-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}${usesLedgerCardLayout ? " module-ledger" : ""}`}>
       <div className="page-heading module-heading">
         <div>
           <div className="eyebrow"><span className="live-dot" /> {workspaceName.toUpperCase()}</div>
@@ -2430,19 +2662,33 @@ function ModulePage({
         </div>
       </div>
       <div className="module-summary-grid">
-        {summary.map((item, index) => (
-          <div className={`module-summary-card summary-tone-${index + 1}`} key={item.label}>
-            <span>{item.label}</span>
-            <strong>{item.value}</strong>
-            <small>{item.detail}</small>
-          </div>
-        ))}
+        {summary.map((item, index) => {
+          const summaryIcon = usesLedgerCardLayout ? moduleSummaryIcons[item.label] : undefined;
+          return (
+            <div className={`module-summary-card summary-tone-${index + 1}`} key={item.label}>
+              {usesLedgerCardLayout ? (
+                <div className="module-summary-heading">
+                  <span>{item.label}</span>
+                  {summaryIcon && (
+                    <span className={`module-summary-icon module-summary-icon--${summaryIcon.tone}`} aria-hidden="true">
+                      <summaryIcon.icon size={14} strokeWidth={1.8} />
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <span>{item.label}</span>
+              )}
+              <strong>{item.value}</strong>
+              <small>{item.detail}</small>
+            </div>
+          );
+        })}
       </div>
       <article className="card module-table-card">
         <div className="activity-heading">
           <div>
-            <span className="section-kicker">{workspaceName.toUpperCase()}</span>
-            <h2>{title}</h2>
+            {!usesLedgerCardLayout && <span className="section-kicker">{workspaceName.toUpperCase()}</span>}
+            <h2>{ledgerHeading}</h2>
             <p className="table-result-count">Showing {filteredRows.length} of {rows.length} records</p>
           </div>
           <div className="module-tools">
@@ -2450,14 +2696,16 @@ function ModulePage({
               <Search size={15} />
               <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Search ${title.toLowerCase()}`} aria-label={`Search ${title}`} />
             </label>
-            {statuses.length > 0 && (
+            {(statuses.length > 0 || usesLedgerCardLayout) && statusIndex >= 0 && (
               <CustomSelect
                 ariaLabel={`Filter ${title} by status`}
                 value={statusFilter}
                 options={["All statuses", ...statuses]}
                 onChange={setStatusFilter}
+                icon={<SlidersHorizontal size={13} />}
                 align="right"
                 variant="toolbar"
+                className="module-status-select"
               />
             )}
             {actors.length > 0 && (
@@ -2475,20 +2723,42 @@ function ModulePage({
         {data ? (
           <div className="table-scroll">
             <table className="module-table has-row-actions">
-              <thead><tr>{data.columns.map((column, index) => (
-                <th key={column} scope="col" aria-sort={sortColumn === index ? (sortAscending ? "ascending" : "descending") : "none"}>
-                  <button type="button" className="table-sort" onClick={() => sortBy(index)}>{column}<span>{sortColumn === index ? sortAscending ? "↑" : "↓" : "↕"}</span></button>
-                </th>
-              ))}<th><span className="sr-only">Actions</span></th></tr></thead>
+              <thead>
+                <tr>
+                  {data.columns.map((column, index) => (
+                    <th
+                      key={column}
+                      className={usesLedgerCardLayout && isNumericModuleColumn(column) ? "module-numeric-heading" : undefined}
+                      scope="col"
+                      aria-sort={sortColumn === index ? (sortAscending ? "ascending" : "descending") : "none"}
+                    >
+                      <button type="button" className="table-sort" onClick={() => sortBy(index)}>
+                        {column}
+                        <span>{sortColumn === index ? sortAscending ? "↑" : "↓" : "↕"}</span>
+                      </button>
+                    </th>
+                  ))}
+                  <th className="module-actions-heading" scope="col"><span className="sr-only">Actions</span></th>
+                </tr>
+              </thead>
               <tbody>
                 {filteredRows.map((row) => (
                   <tr key={`${row[0]}-${row[1]}`}>
                     {row.map((cell, index) => {
                       const column = data.columns[index].toLowerCase();
                       const isStatus = /status|state|decision/i.test(column);
-                      return <td key={`${row[0]}-${index}`}>{isStatus ? <StatusBadge status={cell} /> : cell}</td>;
+                      const isNumeric = isNumericModuleColumn(column);
+                      const cellClassName = [
+                        isStatus && "module-status-cell",
+                        usesLedgerCardLayout && isNumeric && "module-numeric-cell",
+                      ].filter(Boolean).join(" ");
+                      return (
+                        <td className={cellClassName || undefined} key={`${row[0]}-${index}`}>
+                          {isStatus ? <StatusBadge status={cell} /> : <span className="module-cell-text" title={cell}>{cell}</span>}
+                        </td>
+                      );
                     })}
-                    <td><button type="button" className="row-action" onClick={() => onRowAction(row)}>{rowActionText(title, row, roleTitle)}</button></td>
+                    <td className={usesLedgerCardLayout ? "module-row-actions-cell" : undefined}><button type="button" className="row-action" onClick={() => onRowAction(row)}>{rowActionText(title, row, roleTitle)}</button></td>
                   </tr>
                 ))}
               </tbody>
@@ -2676,7 +2946,7 @@ function ReportsPage({
                   <button type="button" className="table-sort" onClick={() => sortReportBy(index)}>{column}<span>{sortColumn === index ? sortAscending ? "↑" : "↓" : "↕"}</span></button>
                 </th>
               ))}</tr></thead>
-              <tbody>{reportRows.map((row) => <tr key={row[0]}>{row.map((cell, index) => <td key={`${row[0]}-${index}`}>{cell}</td>)}</tr>)}</tbody>
+              <tbody>{reportRows.map((row) => <tr key={row[0]}>{row.map((cell, index) => <td key={`${row[0]}-${index}`}><span className="module-cell-text" title={cell}>{cell}</span></td>)}</tr>)}</tbody>
             </table>
             {reportRows.length === 0 && <div className="empty-search"><Search size={19} /><strong>No matching rows</strong><span>Try a different search term.</span></div>}
           </div>
