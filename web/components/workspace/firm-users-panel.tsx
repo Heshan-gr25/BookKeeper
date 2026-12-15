@@ -20,10 +20,8 @@ import {
   workspaceResetUserPassword,
   workspaceUpdateUserRole,
   workspaceUpdateUserStatus,
-  type ApiRole,
-  type AuthTenant,
-  type AuthUser,
-} from "@/lib/api/client";
+} from "@/lib/api/workspace";
+import type { ApiRole, AuthTenant, AuthUser } from "@/lib/api/types";
 import { formatDateTime, formatRoleLabel, ROLE_LABELS } from "../admin/admin-types";
 import { CustomSelect } from "../ui/custom-select";
 import { DataTable, type DataTableColumn } from "../ui/data-table";

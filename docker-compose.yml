@@ -2,6 +2,7 @@ services:
   postgres:
     image: postgres:15-alpine
     container_name: bookkeeper-postgres
+    profiles: ["local-db"]
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-bookkeeper}
@@ -42,12 +43,13 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+        required: false
       redis:
         condition: service_healthy
     environment:
       APP_ENV: ${APP_ENV:-development}
       PORT: 8080
-      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-bookkeeper}:${POSTGRES_PASSWORD:-bookkeeper_dev_password}@postgres:5432/${POSTGRES_DB:-bookkeeper}?sslmode=disable}
+      DATABASE_URL: ${DATABASE_URL:-${NEON_DATABASE_URL:-postgres://${POSTGRES_USER:-bookkeeper}:${POSTGRES_PASSWORD:-bookkeeper_dev_password}@postgres:5432/${POSTGRES_DB:-bookkeeper}?sslmode=disable}}
       REDIS_URL: redis://redis:6379/0
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
       PLATFORM_OWNER_EMAIL: ${PLATFORM_OWNER_EMAIL:-owner@bookkeeper.lk}
