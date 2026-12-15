@@ -119,14 +119,14 @@ func (r *SubscriptionRepository) RecordPaymentAndExtend(
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO subscription_payments (
 				subscription_id, tenant_id, amount_lkr, payment_method,
-				reference_number, receipt_url, period_months, recorded_by
+				reference_number, receipt_url, period_months, status, recorded_by, verified_by, verified_at
 			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, 'verified', $8, $8, NOW())
 			RETURNING id, subscription_id, tenant_id, amount_lkr, payment_method,
-			          reference_number, receipt_url, period_months, recorded_by, paid_at, created_at
+			          reference_number, receipt_url, period_months, status, recorded_by, verified_by, verified_at, rejection_reason, paid_at, created_at
 		`, sub.ID, tenantID, amountLKR, method, reference, receiptURL, months, recordedBy).Scan(
 			&pay.ID, &pay.SubscriptionID, &pay.TenantID, &pay.AmountLKR, &pay.PaymentMethod,
-			&pay.ReferenceNumber, &pay.ReceiptURL, &pay.PeriodMonths, &pay.RecordedBy, &pay.PaidAt, &pay.CreatedAt,
+			&pay.ReferenceNumber, &pay.ReceiptURL, &pay.PeriodMonths, &pay.Status, &pay.RecordedBy, &pay.VerifiedBy, &pay.VerifiedAt, &pay.RejectionReason, &pay.PaidAt, &pay.CreatedAt,
 		); err != nil {
 			return err
 		}
@@ -143,6 +143,132 @@ func (r *SubscriptionRepository) RecordPaymentAndExtend(
 	}
 	sub.ReadOnly = !sub.IsWriteAllowed(time.Now().UTC())
 	return sub, pay, nil
+}
+
+// SubmitPendingPayment inserts a pending manual payment (submitted by a Firm Admin) without extending the subscription yet.
+func (r *SubscriptionRepository) SubmitPendingPayment(
+	ctx context.Context,
+	tenantID, recordedBy uuid.UUID,
+	amountLKR decimal.Decimal,
+	method, reference, receiptURL string,
+	months int,
+) (*models.Subscription, *models.SubscriptionPayment, error) {
+	sub := &models.Subscription{}
+	pay := &models.SubscriptionPayment{}
+
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `
+			SELECT id, tenant_id, plan, status, monthly_price_lkr,
+			       current_period_start, current_period_end, created_at, updated_at
+			FROM subscriptions
+			WHERE tenant_id = $1
+		`, tenantID).Scan(
+			&sub.ID, &sub.TenantID, &sub.Plan, &sub.Status, &sub.MonthlyPriceLKR,
+			&sub.CurrentPeriodStart, &sub.CurrentPeriodEnd, &sub.CreatedAt, &sub.UpdatedAt,
+		); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+
+		return tx.QueryRow(ctx, `
+			INSERT INTO subscription_payments (
+				subscription_id, tenant_id, amount_lkr, payment_method,
+				reference_number, receipt_url, period_months, status, recorded_by
+			)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8)
+			RETURNING id, subscription_id, tenant_id, amount_lkr, payment_method,
+			          reference_number, receipt_url, period_months, status, recorded_by, verified_by, verified_at, rejection_reason, paid_at, created_at
+		`, sub.ID, tenantID, amountLKR, method, reference, receiptURL, months, recordedBy).Scan(
+			&pay.ID, &pay.SubscriptionID, &pay.TenantID, &pay.AmountLKR, &pay.PaymentMethod,
+			&pay.ReferenceNumber, &pay.ReceiptURL, &pay.PeriodMonths, &pay.Status, &pay.RecordedBy, &pay.VerifiedBy, &pay.VerifiedAt, &pay.RejectionReason, &pay.PaidAt, &pay.CreatedAt,
+		)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	sub.ReadOnly = !sub.IsWriteAllowed(time.Now().UTC())
+	return sub, pay, nil
+}
+
+// VerifyPayment marks a pending payment as verified and atomically extends the subscription period.
+func (r *SubscriptionRepository) VerifyPayment(ctx context.Context, tenantID, paymentID, verifierID uuid.UUID) (*models.Subscription, *models.SubscriptionPayment, error) {
+	sub := &models.Subscription{}
+	pay := &models.SubscriptionPayment{}
+
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `
+			UPDATE subscription_payments
+			SET status = 'verified', verified_by = $3, verified_at = NOW(), rejection_reason = ''
+			WHERE id = $1 AND tenant_id = $2 AND status = 'pending'
+			RETURNING id, subscription_id, tenant_id, amount_lkr, payment_method,
+			          reference_number, receipt_url, period_months, status, recorded_by, verified_by, verified_at, rejection_reason, paid_at, created_at
+		`, paymentID, tenantID, verifierID).Scan(
+			&pay.ID, &pay.SubscriptionID, &pay.TenantID, &pay.AmountLKR, &pay.PaymentMethod,
+			&pay.ReferenceNumber, &pay.ReceiptURL, &pay.PeriodMonths, &pay.Status, &pay.RecordedBy, &pay.VerifiedBy, &pay.VerifiedAt, &pay.RejectionReason, &pay.PaidAt, &pay.CreatedAt,
+		); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+
+		if err := tx.QueryRow(ctx, `
+			SELECT id, tenant_id, plan, status, monthly_price_lkr,
+			       current_period_start, current_period_end, created_at, updated_at
+			FROM subscriptions
+			WHERE id = $1
+			FOR UPDATE
+		`, pay.SubscriptionID).Scan(
+			&sub.ID, &sub.TenantID, &sub.Plan, &sub.Status, &sub.MonthlyPriceLKR,
+			&sub.CurrentPeriodStart, &sub.CurrentPeriodEnd, &sub.CreatedAt, &sub.UpdatedAt,
+		); err != nil {
+			return err
+		}
+
+		base := time.Now().UTC()
+		if sub.CurrentPeriodEnd.After(base) {
+			base = sub.CurrentPeriodEnd
+		}
+		newEnd := base.AddDate(0, pay.PeriodMonths, 0)
+
+		return tx.QueryRow(ctx, `
+			UPDATE subscriptions
+			SET status = 'active', current_period_end = $2, updated_at = NOW()
+			WHERE id = $1
+			RETURNING status, current_period_end, updated_at
+		`, sub.ID, newEnd).Scan(&sub.Status, &sub.CurrentPeriodEnd, &sub.UpdatedAt)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	sub.ReadOnly = !sub.IsWriteAllowed(time.Now().UTC())
+	return sub, pay, nil
+}
+
+// RejectPayment marks a pending payment as rejected with a reason without modifying the subscription.
+func (r *SubscriptionRepository) RejectPayment(ctx context.Context, tenantID, paymentID, verifierID uuid.UUID, reason string) (*models.SubscriptionPayment, error) {
+	pay := &models.SubscriptionPayment{}
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			UPDATE subscription_payments
+			SET status = 'rejected', verified_by = $3, verified_at = NOW(), rejection_reason = $4
+			WHERE id = $1 AND tenant_id = $2 AND status = 'pending'
+			RETURNING id, subscription_id, tenant_id, amount_lkr, payment_method,
+			          reference_number, receipt_url, period_months, status, recorded_by, verified_by, verified_at, rejection_reason, paid_at, created_at
+		`, paymentID, tenantID, verifierID, reason).Scan(
+			&pay.ID, &pay.SubscriptionID, &pay.TenantID, &pay.AmountLKR, &pay.PaymentMethod,
+			&pay.ReferenceNumber, &pay.ReceiptURL, &pay.PeriodMonths, &pay.Status, &pay.RecordedBy, &pay.VerifiedBy, &pay.VerifiedAt, &pay.RejectionReason, &pay.PaidAt, &pay.CreatedAt,
+		)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return pay, nil
 }
 
 // UpdateStatus manually overrides a subscription's lifecycle state (e.g., suspended or cancelled).
@@ -176,7 +302,7 @@ func (r *SubscriptionRepository) ListPayments(ctx context.Context, tenantID uuid
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT id, subscription_id, tenant_id, amount_lkr, payment_method,
-			       reference_number, receipt_url, period_months, recorded_by, paid_at, created_at
+			       reference_number, receipt_url, period_months, status, recorded_by, verified_by, verified_at, rejection_reason, paid_at, created_at
 			FROM subscription_payments
 			ORDER BY paid_at DESC
 			LIMIT 100
@@ -190,7 +316,7 @@ func (r *SubscriptionRepository) ListPayments(ctx context.Context, tenantID uuid
 			p := &models.SubscriptionPayment{}
 			if err := rows.Scan(
 				&p.ID, &p.SubscriptionID, &p.TenantID, &p.AmountLKR, &p.PaymentMethod,
-				&p.ReferenceNumber, &p.ReceiptURL, &p.PeriodMonths, &p.RecordedBy, &p.PaidAt, &p.CreatedAt,
+				&p.ReferenceNumber, &p.ReceiptURL, &p.PeriodMonths, &p.Status, &p.RecordedBy, &p.VerifiedBy, &p.VerifiedAt, &p.RejectionReason, &p.PaidAt, &p.CreatedAt,
 			); err != nil {
 				return err
 			}
@@ -234,4 +360,80 @@ func (r *SubscriptionRepository) ListExpiringSoon(ctx context.Context, withinDay
 		subs = append(subs, s)
 	}
 	return subs, rows.Err()
+}
+
+// ListPlans returns subscription plans from PostgreSQL ordered by sort_order.
+func (r *SubscriptionRepository) ListPlans(ctx context.Context, includeInactive bool) ([]*models.SubscriptionPlan, error) {
+	query := `
+		SELECT id, label, price_lkr, billing_model, summary, is_active, sort_order, created_at, updated_at
+		FROM subscription_plans
+	`
+	if !includeInactive {
+		query += ` WHERE is_active = TRUE`
+	}
+	query += ` ORDER BY sort_order ASC, created_at ASC`
+
+	rows, err := r.db.Pool.Query(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var plans []*models.SubscriptionPlan
+	for rows.Next() {
+		p := &models.SubscriptionPlan{}
+		if err := rows.Scan(
+			&p.ID, &p.Label, &p.PriceLKR, &p.BillingModel, &p.Summary,
+			&p.IsActive, &p.SortOrder, &p.CreatedAt, &p.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		plans = append(plans, p)
+	}
+	return plans, rows.Err()
+}
+
+// GetPlan fetches a single subscription plan by id.
+func (r *SubscriptionRepository) GetPlan(ctx context.Context, id string) (*models.SubscriptionPlan, error) {
+	p := &models.SubscriptionPlan{}
+	err := r.db.Pool.QueryRow(ctx, `
+		SELECT id, label, price_lkr, billing_model, summary, is_active, sort_order, created_at, updated_at
+		FROM subscription_plans
+		WHERE id = $1
+	`, id).Scan(
+		&p.ID, &p.Label, &p.PriceLKR, &p.BillingModel, &p.Summary,
+		&p.IsActive, &p.SortOrder, &p.CreatedAt, &p.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// UpsertPlanDefinition creates or updates a plan in subscription_plans.
+func (r *SubscriptionRepository) UpsertPlanDefinition(ctx context.Context, p *models.SubscriptionPlan) (*models.SubscriptionPlan, error) {
+	out := &models.SubscriptionPlan{}
+	err := r.db.Pool.QueryRow(ctx, `
+		INSERT INTO subscription_plans (id, label, price_lkr, billing_model, summary, is_active, sort_order)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT (id) DO UPDATE SET
+			label = EXCLUDED.label,
+			price_lkr = EXCLUDED.price_lkr,
+			billing_model = EXCLUDED.billing_model,
+			summary = EXCLUDED.summary,
+			is_active = EXCLUDED.is_active,
+			sort_order = EXCLUDED.sort_order,
+			updated_at = NOW()
+		RETURNING id, label, price_lkr, billing_model, summary, is_active, sort_order, created_at, updated_at
+	`, p.ID, p.Label, p.PriceLKR, p.BillingModel, p.Summary, p.IsActive, p.SortOrder).Scan(
+		&out.ID, &out.Label, &out.PriceLKR, &out.BillingModel, &out.Summary,
+		&out.IsActive, &out.SortOrder, &out.CreatedAt, &out.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }

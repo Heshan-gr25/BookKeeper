@@ -13,10 +13,10 @@ export const ROLE_LABELS: Record<string, string> = {
 };
 
 export const PLAN_CATALOG = [
-  { id: "starter" as const, label: "Starter", priceLKR: "5000", summary: "LKR 5,000 / mo · 1 branch" },
-  { id: "professional" as const, label: "Professional", priceLKR: "15000", summary: "LKR 15,000 / mo · Multi-branch" },
-  { id: "business" as const, label: "Business", priceLKR: "35000", summary: "LKR 35,000 / mo · Full accounting + approvals" },
-  { id: "enterprise" as const, label: "Enterprise", priceLKR: "0", summary: "Custom LKR · Unlimited scale" },
+  { id: "standard", label: "Standard (Per Branch)", priceLKR: "3000", summary: "LKR 3,000 / branch / mo" },
+  { id: "starter", label: "Starter (1 Branch)", priceLKR: "3000", summary: "LKR 3,000 / mo · 1 branch" },
+  { id: "business", label: "Business (5 Branches)", priceLKR: "15000", summary: "LKR 15,000 / mo · Up to 5 branches" },
+  { id: "enterprise", label: "Enterprise", priceLKR: "0", summary: "Custom LKR · Unlimited branches" },
 ];
 
 export function formatRoleLabel(role: string): string {

@@ -1,0 +1,179 @@
+export interface HealthResponse {
+  status: string;
+  service: string;
+  env: string;
+  timestamp: string;
+}
+
+export type ApiRole =
+  | "product_owner"
+  | "firm_admin"
+  | "branch_admin"
+  | "accountant"
+  | "cashier"
+  | "salesperson"
+  | "viewer";
+
+export interface AuthUser {
+  id: string;
+  tenant_id: string;
+  email: string;
+  role: ApiRole;
+  status: string;
+  permissions?: string[];
+}
+
+export interface AuthTenant {
+  id: string;
+  type: string;
+  name: string;
+  domain?: string;
+  status: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface AuthTokensResponse {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+  expires_in: number;
+  user: AuthUser;
+  tenant: AuthTenant;
+}
+
+export interface MeResponse {
+  user: AuthUser;
+  tenant: AuthTenant;
+}
+
+export interface PageQuery {
+  limit?: number;
+  offset?: number;
+  search?: string;
+  status?: string;
+}
+
+export interface PageMeta {
+  limit: number;
+  offset: number;
+  total: number;
+  has_more: boolean;
+}
+
+export interface AuditLogItem {
+  id: string;
+  tenant_id: string;
+  event_type: string;
+  actor_id?: string;
+  actor_email: string;
+  actor_role: string;
+  resource_type: string;
+  resource_id: string;
+  action: string;
+  status: string;
+  ip_address?: string;
+  created_at: string;
+}
+
+export interface SubscriptionItem {
+  id: string;
+  tenant_id: string;
+  plan: "starter" | "professional" | "business" | "enterprise" | string;
+  status: "active" | "past_due" | "expired" | "cancelled" | "suspended" | string;
+  monthly_price_lkr: string;
+  current_period_start: string;
+  current_period_end: string;
+  read_only: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SubscriptionPaymentItem {
+  id: string;
+  subscription_id: string;
+  tenant_id: string;
+  amount_lkr: string;
+  payment_method: string;
+  reference_number: string;
+  receipt_url?: string;
+  period_months?: number;
+  status?: "pending" | "verified" | "rejected" | string;
+  verified_by?: string;
+  verified_at?: string;
+  rejection_reason?: string;
+  paid_at?: string;
+  created_at?: string;
+}
+
+export interface SubscriptionPlanItem {
+  id: string;
+  label: string;
+  price_lkr: string;
+  billing_model?: "per_branch" | "flat" | "custom" | string;
+  summary: string;
+  is_active?: boolean;
+  sort_order?: number;
+}
+
+export interface WorkspaceAccountItem {
+  id: string;
+  code: string;
+  name: string;
+  type: string;
+  opening_balance: string;
+  is_active: boolean;
+}
+
+export interface WorkspaceJournalItem {
+  id: string;
+  reference: string;
+  description: string;
+  entry_date: string;
+  state: string;
+  book_type: string;
+  amount: string;
+}
+
+export interface WorkspaceCustomerItem {
+  id: string;
+  code: string;
+  name: string;
+  email: string;
+  phone: string;
+  credit_limit: string;
+  open_invoices: number;
+  outstanding: string;
+  is_active: boolean;
+}
+
+export interface WorkspaceInvoiceItem {
+  id: string;
+  invoice_number: string;
+  customer_name: string;
+  invoice_date: string;
+  due_date: string;
+  status: string;
+  total_amount: string;
+  paid_amount: string;
+  outstanding: string;
+}
+
+export interface WorkspaceTransactionItem {
+  id: string;
+  reference: string;
+  description: string;
+  transaction_date: string;
+  book_type: string;
+  state: string;
+  amount: string;
+}
+
+export interface ApprovalRequestItem {
+  id: string;
+  entity_type: string;
+  entity_id: string;
+  state: string;
+  summary: string;
+  amount_lkr: string;
+  submitted_at: string;
+}
