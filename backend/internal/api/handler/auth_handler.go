@@ -48,7 +48,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, resp)
 }
 
-// Login handles POST /api/v1/auth/login and returns an RS256 access token + refresh token.
+// Login handles POST /api/v1/auth/login and returns an RS256 access token + HttpOnly refresh cookie.
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	var in service.LoginInput
 	if err := DecodeJSON(w, r, &in); err != nil {
@@ -58,38 +58,58 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := h.authService.Login(r.Context(), in)
 	if err != nil {
+		if errors.Is(err, service.ErrMFARequired) {
+			writeJSON(w, http.StatusForbidden, map[string]any{
+				"error":        err.Error(),
+				"mfa_required": true,
+			})
+			return
+		}
 		HandleServiceError(w, err)
 		return
 	}
+	setRefreshCookie(w, r, resp.RefreshToken)
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// Refresh handles POST /api/v1/auth/refresh, rotating the one-time refresh token.
+// Refresh handles POST /api/v1/auth/refresh, rotating the one-time refresh token (body or HttpOnly cookie).
 func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		RefreshToken string `json:"refresh_token"`
 	}
-	if err := DecodeJSON(w, r, &body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
+	_ = DecodeJSON(w, r, &body)
+	rawToken := body.RefreshToken
+	if rawToken == "" {
+		rawToken = readRefreshCookie(r)
+	}
+	if rawToken == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing refresh token"})
 		return
 	}
 
-	resp, err := h.authService.Refresh(r.Context(), body.RefreshToken)
+	resp, err := h.authService.Refresh(r.Context(), rawToken)
 	if err != nil {
+		clearRefreshCookie(w, r)
 		HandleServiceError(w, err)
 		return
 	}
+	setRefreshCookie(w, r, resp.RefreshToken)
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// Logout handles POST /api/v1/auth/logout and revokes the provided refresh token.
+// Logout handles POST /api/v1/auth/logout and revokes the provided refresh token (body or HttpOnly cookie).
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		RefreshToken string `json:"refresh_token"`
 	}
 	_ = DecodeJSON(w, r, &body)
+	rawToken := body.RefreshToken
+	if rawToken == "" {
+		rawToken = readRefreshCookie(r)
+	}
 
-	if err := h.authService.Logout(r.Context(), body.RefreshToken); err != nil {
+	clearRefreshCookie(w, r)
+	if err := h.authService.Logout(r.Context(), rawToken); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to logout"})
 		return
 	}
@@ -215,7 +235,7 @@ func (h *AuthHandler) CreateTenant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tenant, err := h.authService.CreateChildTenant(r.Context(), ac.TenantID, body.ParentID, body.Type, body.Name)
+	tenant, err := h.authService.CreateChildTenant(r.Context(), ac.Role, ac.TenantID, body.ParentID, body.Type, body.Name)
 	if err != nil {
 		HandleServiceError(w, err)
 		return
@@ -263,7 +283,7 @@ func (h *AuthHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := h.authService.CreateUser(r.Context(), ac.Role, ac.TenantID, in)
+	user, err := h.authService.CreateUser(r.Context(), ac.UserID, ac.Email, ac.Role, ac.TenantID, in)
 	if err != nil {
 		HandleServiceError(w, err)
 		return
@@ -293,7 +313,7 @@ func (h *AuthHandler) UpdateUserStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := h.authService.UpdateUserStatus(r.Context(), ac.Role, ac.TenantID, userID, body.Status)
+	user, err := h.authService.UpdateUserStatus(r.Context(), ac.UserID, ac.Email, ac.Role, ac.TenantID, userID, body.Status)
 	if err != nil {
 		HandleServiceError(w, err)
 		return
@@ -447,7 +467,7 @@ func (h *AuthHandler) AdminCreateUser(w http.ResponseWriter, r *http.Request) {
 		Password string    `json:"password"`
 		Role     string    `json:"role"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := DecodeJSON(w, r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
@@ -474,7 +494,7 @@ func (h *AuthHandler) AdminResetUserPassword(w http.ResponseWriter, r *http.Requ
 	var req struct {
 		NewPassword string `json:"new_password"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := DecodeJSON(w, r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
@@ -500,7 +520,7 @@ func (h *AuthHandler) ResetUserPassword(w http.ResponseWriter, r *http.Request) 
 	var req struct {
 		NewPassword string `json:"new_password"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := DecodeJSON(w, r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
@@ -526,7 +546,7 @@ func (h *AuthHandler) ReassignUserTenant(w http.ResponseWriter, r *http.Request)
 	var req struct {
 		TenantID uuid.UUID `json:"tenant_id"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := DecodeJSON(w, r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
@@ -537,9 +557,174 @@ func (h *AuthHandler) ReassignUserTenant(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "tenant_reassigned"})
 }
 
+const refreshCookieName = "bk_refresh_token"
+
+func setRefreshCookie(w http.ResponseWriter, r *http.Request, token string) {
+	if token == "" {
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     refreshCookieName,
+		Value:    token,
+		Path:     "/api/v1/auth",
+		HttpOnly: true,
+		Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   30 * 24 * 3600,
+	})
+}
+
+func readRefreshCookie(r *http.Request) string {
+	c, err := r.Cookie(refreshCookieName)
+	if err != nil {
+		return ""
+	}
+	return c.Value
+}
+
+func clearRefreshCookie(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     refreshCookieName,
+		Value:    "",
+		Path:     "/api/v1/auth",
+		HttpOnly: true,
+		Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   -1,
+	})
+}
+
+// ListSessions handles GET /api/v1/auth/sessions for the authenticated user.
+func (h *AuthHandler) ListSessions(w http.ResponseWriter, r *http.Request) {
+	claims, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	sessions, err := h.authService.ListActiveSessions(r.Context(), claims.UserID)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	if sessions == nil {
+		sessions = []repository.ActiveSession{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
+}
+
+// RevokeSession handles DELETE /api/v1/auth/sessions/{id}.
+func (h *AuthHandler) RevokeSession(w http.ResponseWriter, r *http.Request) {
+	claims, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	sessionID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid session id"})
+		return
+	}
+	if err := h.authService.RevokeSession(r.Context(), claims.UserID, sessionID); err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "session_revoked"})
+}
+
+// LogoutAll handles POST /api/v1/auth/logout-all to sign out all devices.
+func (h *AuthHandler) LogoutAll(w http.ResponseWriter, r *http.Request) {
+	claims, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	if err := h.authService.LogoutAllDevices(r.Context(), claims.TenantID, claims.UserID, claims.Email, claims.Role); err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	clearRefreshCookie(w, r)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "logged_out_all"})
+}
+
+// SetupMFA handles POST /api/v1/auth/mfa/setup.
+func (h *AuthHandler) SetupMFA(w http.ResponseWriter, r *http.Request) {
+	claims, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	secret, uri, err := h.authService.SetupMFA(r.Context(), claims.UserID, claims.Email)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"secret": secret, "otpauth_uri": uri})
+}
+
+// EnableMFA handles POST /api/v1/auth/mfa/enable.
+func (h *AuthHandler) EnableMFA(w http.ResponseWriter, r *http.Request) {
+	claims, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	var req struct {
+		Code string `json:"code"`
+	}
+	if err := DecodeJSON(w, r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	if err := h.authService.EnableMFA(r.Context(), claims.TenantID, claims.UserID, claims.Email, claims.Role, req.Code); err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "mfa_enabled"})
+}
+
+// DisableMFA handles POST /api/v1/auth/mfa/disable (requires current_password verification).
+func (h *AuthHandler) DisableMFA(w http.ResponseWriter, r *http.Request) {
+	claims, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	var req struct {
+		CurrentPassword string `json:"current_password"`
+	}
+	if err := DecodeJSON(w, r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "current_password is required"})
+		return
+	}
+	if err := h.authService.DisableMFA(r.Context(), claims.TenantID, claims.UserID, claims.Email, claims.Role, req.CurrentPassword); err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "mfa_disabled"})
+}
+
+// ListMemberships handles GET /api/v1/auth/memberships for multi-branch users.
+func (h *AuthHandler) ListMemberships(w http.ResponseWriter, r *http.Request) {
+	claims, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	memberships, err := h.authService.ListUserMemberships(r.Context(), claims.UserID)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	if memberships == nil {
+		memberships = []repository.UserMembership{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"memberships": memberships})
+}
+
 func HandleServiceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, service.ErrInvalidInput),
+		errors.Is(err, service.ErrPasswordUnchanged),
 		errors.Is(err, utils.ErrWeakPassword),
 		errors.Is(err, utils.ErrPasswordTooLong),
 		errors.Is(err, models.ErrInvalidJournalEntry),

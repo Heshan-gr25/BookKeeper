@@ -26,7 +26,9 @@ import { formatDateTime, formatRoleLabel, ROLE_LABELS } from "../admin/admin-typ
 import { CustomSelect } from "../ui/custom-select";
 import { DataTable, type DataTableColumn } from "../ui/data-table";
 import { Drawer } from "../ui/drawer";
+import { PasswordStrengthChecklist } from "../ui/password-strength";
 import { Button, Card, Input, PageHeader, StatusBadge } from "../ui/primitives";
+import { generateCompliantPassword, strongPasswordSchema } from "@/lib/validation/schemas";
 
 interface FirmUsersPanelProps {
   accessToken: string;
@@ -46,15 +48,6 @@ const ROLE_RANK: Record<string, number> = {
   salesperson: 20,
   viewer: 10,
 };
-
-function generateTempPassword(): string {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%";
-  let out = "Bk!";
-  for (let i = 0; i < 11; i++) {
-    out += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return out;
-}
 
 export function FirmUsersPanel({
   accessToken,
@@ -176,6 +169,11 @@ export function FirmUsersPanel({
 
   async function handleCreateUser(e: FormEvent) {
     e.preventDefault();
+    const pwCheck = strongPasswordSchema.safeParse(newPassword);
+    if (!pwCheck.success) {
+      onNotify(pwCheck.error.issues[0]?.message ?? "Password does not meet security guidelines.");
+      return;
+    }
     setCreating(true);
     try {
       await workspaceCreateUser(accessToken, {
@@ -244,6 +242,11 @@ export function FirmUsersPanel({
   async function handleResetPassword(e: FormEvent) {
     e.preventDefault();
     if (!selectedUser || !resetPass.trim()) return;
+    const pwCheck = strongPasswordSchema.safeParse(resetPass);
+    if (!pwCheck.success) {
+      onNotify(pwCheck.error.issues[0]?.message ?? "Password does not meet security guidelines.");
+      return;
+    }
     setBusyAction(true);
     try {
       await workspaceResetUserPassword(accessToken, selectedUser.id, resetPass);
@@ -475,7 +478,7 @@ export function FirmUsersPanel({
               <button
                 type="button"
                 onClick={() => {
-                  setNewPassword(generateTempPassword());
+                  setNewPassword(generateCompliantPassword());
                   setShowNewPass(true);
                 }}
                 className="inline-flex items-center gap-1 text-xs font-semibold text-[#07865e] hover:underline"
@@ -503,6 +506,7 @@ export function FirmUsersPanel({
                 {showNewPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
             </div>
+            <PasswordStrengthChecklist password={newPassword} />
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
@@ -625,9 +629,24 @@ export function FirmUsersPanel({
               onSubmit={(e) => void handleResetPassword(e)}
               className="space-y-3 rounded-xl border border-[#e8efeb] bg-white p-4"
             >
-              <div className="flex items-center gap-2 text-[13.5px] font-bold text-[#16261e]">
-                <KeyRound className="h-4 w-4 text-[#07865e]" />
-                Reset Password &amp; Unlock
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[13.5px] font-bold text-[#16261e]">
+                  <KeyRound className="h-4 w-4 text-[#07865e]" />
+                  Reset Password &amp; Unlock
+                </div>
+                {canManageSelected && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetPass(generateCompliantPassword());
+                      setShowResetPass(true);
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-xs font-semibold text-[#07865e] hover:underline"
+                  >
+                    <KeyRound className="h-3 w-3" />
+                    Generate
+                  </button>
+                )}
               </div>
               <div className="relative">
                 <Input
@@ -636,7 +655,7 @@ export function FirmUsersPanel({
                   minLength={8}
                   value={resetPass}
                   onChange={(e) => setResetPass(e.target.value)}
-                  placeholder="New temporary password"
+                  placeholder="Min 8 chars, upper, lower, digit, symbol"
                   className="pr-10"
                   disabled={!canManageSelected}
                 />
@@ -649,6 +668,7 @@ export function FirmUsersPanel({
                   {showResetPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
+              <PasswordStrengthChecklist password={resetPass} />
               <Button
                 type="submit"
                 variant="primary"

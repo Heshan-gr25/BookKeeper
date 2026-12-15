@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { Plus, X } from "lucide-react";
 import {
   adminUpsertSubscriptionPlan,
@@ -63,7 +64,7 @@ export function PlanCatalogModal({
     return () => document.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!open || typeof document === "undefined") return null;
 
   function selectPlanForEdit(p: SubscriptionPlanItem) {
     setPlanId(p.id);
@@ -117,7 +118,7 @@ export function PlanCatalogModal({
     }
   }
 
-  return (
+  return createPortal(
     <div className="modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <section className="modal" style={{ width: "min(100%, 640px)", maxHeight: "88vh", overflowY: "auto" }} role="dialog" aria-modal="true" aria-label="Manage Subscription Plans">
         <div className="mb-4 flex items-start justify-between gap-3">
@@ -256,6 +257,7 @@ export function PlanCatalogModal({
           </div>
         </form>
       </section>
-    </div>
+    </div>,
+    document.body
   );
 }

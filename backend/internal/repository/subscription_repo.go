@@ -487,3 +487,54 @@ func (r *SubscriptionRepository) ListAllFirmSubscriptions(ctx context.Context) (
 	}
 	return result, rows.Err()
 }
+
+// FindReceiptOwnerTenant returns the tenant_id that owns a stored receipt filename.
+func (r *SubscriptionRepository) FindReceiptOwnerTenant(ctx context.Context, filename string) (uuid.UUID, error) {
+	var tenantID uuid.UUID
+	pattern := "%/" + filename
+	err := r.db.Pool.QueryRow(ctx, `
+		SELECT tenant_id
+		FROM subscription_payments
+		WHERE receipt_url = $1 OR receipt_url LIKE $2
+		ORDER BY created_at DESC
+		LIMIT 1
+	`, filename, pattern).Scan(&tenantID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, ErrNotFound
+	}
+	return tenantID, err
+}
+
+// GetEffectiveByTenant looks up a subscription on tenantID or its ancestor Firm/Business chain.
+func (r *SubscriptionRepository) GetEffectiveByTenant(ctx context.Context, tenantID uuid.UUID) (*models.Subscription, error) {
+	sub := &models.Subscription{}
+	err := r.db.Pool.QueryRow(ctx, `
+		WITH RECURSIVE ancestors AS (
+			SELECT id, parent_id, 0 AS depth
+			FROM tenants
+			WHERE id = $1
+			UNION ALL
+			SELECT t.id, t.parent_id, a.depth + 1
+			FROM tenants t
+			INNER JOIN ancestors a ON t.id = a.parent_id
+		)
+		SELECT s.id, s.tenant_id, s.plan, s.status, s.monthly_price_lkr,
+		       s.current_period_start, s.current_period_end,
+		       s.created_at, s.updated_at
+		FROM subscriptions s
+		INNER JOIN ancestors a ON a.id = s.tenant_id
+		ORDER BY a.depth ASC
+		LIMIT 1
+	`, tenantID).Scan(
+		&sub.ID, &sub.TenantID, &sub.Plan, &sub.Status, &sub.MonthlyPriceLKR,
+		&sub.CurrentPeriodStart, &sub.CurrentPeriodEnd,
+		&sub.CreatedAt, &sub.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return sub, nil
+}

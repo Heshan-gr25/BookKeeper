@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
 export interface DrawerProps {
@@ -21,6 +22,12 @@ export function Drawer({
   headerBadge,
   children,
 }: DrawerProps) {
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
   useEffect(() => {
     if (!open) return;
 
@@ -40,9 +47,11 @@ export function Drawer({
     };
   }, [open, onClose]);
 
-  return (
+  if (!mounted) return null;
+
+  return createPortal(
     <div
-      className={`fixed inset-0 z-50 flex justify-end transition-[visibility] ${
+      className={`fixed inset-0 z-50 flex justify-end overflow-hidden transition-[visibility] ${
         open
           ? "visible pointer-events-auto duration-0"
           : "invisible pointer-events-none delay-200 duration-0"
@@ -60,7 +69,7 @@ export function Drawer({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`relative z-10 flex h-full w-full max-w-[560px] flex-col border-l border-[#e4ebe7] bg-white/98 shadow-[-16px_0_48px_rgba(17,34,26,0.14)] backdrop-blur-md transition-transform duration-[280ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-opacity ${
+        className={`relative z-10 flex h-full w-full max-w-[520px] flex-col border-l border-[#e4ebe7] bg-white/98 shadow-[-16px_0_48px_rgba(17,34,26,0.14)] backdrop-blur-md transition-transform duration-[280ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-opacity ${
           open
             ? "translate-x-0 opacity-100"
             : "translate-x-full opacity-0 motion-reduce:translate-x-0"
@@ -90,6 +99,7 @@ export function Drawer({
 
         <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
       </aside>
-    </div>
+    </div>,
+    document.body
   );
 }

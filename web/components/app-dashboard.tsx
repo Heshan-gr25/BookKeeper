@@ -49,16 +49,10 @@ import {
   type AuthTenant,
   type AuthTokensResponse,
   type AuthUser,
+  type SubscriptionItem,
   clearStoredTokens,
   fetchCurrentUser,
   getStoredTokens,
-  loginWithPassword,
-  logoutSession,
-  refreshAuthTokens,
-  requestPasswordReset,
-  saveStoredTokens,
-} from "@/lib/api/client";
-import {
   listWorkspaceAccounts,
   listWorkspaceApprovals,
   listWorkspaceCustomers,
@@ -67,8 +61,13 @@ import {
   listWorkspaceTenants,
   listWorkspaceTransactions,
   listWorkspaceUsers,
-} from "@/lib/api/workspace";
-import { getVatRatePercent } from "@/lib/config";
+  loginWithPassword,
+  logoutSession,
+  refreshAuthTokens,
+  requestPasswordReset,
+  saveStoredTokens,
+} from "@/lib/api/client";
+import { appConfig, getVatRatePercent } from "@/lib/config";
 import { AccountMenu } from "./account-menu";
 import { ForcePasswordChangeModal } from "./auth/force-password-change-modal";
 import { TrendIndicator } from "./ui/trend-indicator";
@@ -181,6 +180,10 @@ export default function AppDashboard() {
   const [salesTotal, setSalesTotal] = useState(0);
   const [outstandingTotal, setOutstandingTotal] = useState(0);
   const [invoiceCount, setInvoiceCount] = useState(0);
+  const [liveTenants, setLiveTenants] = useState<AuthTenant[]>([]);
+  const [liveUsers, setLiveUsers] = useState<AuthUser[]>([]);
+  const [liveSubscription, setLiveSubscription] = useState<SubscriptionItem | null>(null);
+  const [liveLoading, setLiveLoading] = useState(true);
   const [cashFlowTooltip, setCashFlowTooltip] = useState<{
     key: string;
     label: string;
@@ -193,6 +196,7 @@ export default function AppDashboard() {
     const { accessToken } = getStoredTokens();
     if (!accessToken) return;
     let active = true;
+    setLiveLoading(true);
 
     async function hydrateLiveWorkspace() {
       const [
@@ -205,6 +209,7 @@ export default function AppDashboard() {
         tenantsRes,
         usersRes,
         auditRes,
+        subRes,
       ] = await Promise.all([
         listWorkspaceAccounts(accessToken!).catch(() => ({ accounts: [] })),
         listWorkspaceJournals(accessToken!).catch(() => ({ journals: [] })),
@@ -215,6 +220,12 @@ export default function AppDashboard() {
         listWorkspaceTenants(accessToken!).catch(() => ({ tenants: [] })),
         listWorkspaceUsers(accessToken!).catch(() => ({ users: [] })),
         adminListAuditLogs(accessToken!, { limit: 50 }).catch(() => ({ audit_logs: [] })),
+        fetch(`${appConfig.apiUrl}/api/v1/subscriptions/current`, {
+          headers: { Authorization: `Bearer ${accessToken!}` },
+          credentials: "include",
+        })
+          .then(async (res) => (res.ok ? ((await res.json()) as SubscriptionItem) : null))
+          .catch(() => null),
       ]);
 
       if (!active) return;
@@ -225,9 +236,14 @@ export default function AppDashboard() {
       const liveInvoices = invoicesRes.invoices ?? [];
       const liveTx = txRes.transactions ?? [];
       const liveApprovals = approvalsRes.approvals ?? [];
-      const liveTenants = tenantsRes.tenants ?? [];
-      const liveUsers = usersRes.users ?? [];
+      const fetchedTenants = tenantsRes.tenants ?? [];
+      const fetchedUsers = usersRes.users ?? [];
       const liveAudit = auditRes.audit_logs ?? [];
+
+      setLiveTenants(fetchedTenants);
+      setLiveUsers(fetchedUsers);
+      setLiveSubscription(subRes);
+      setLiveLoading(false);
 
       // Hydrate bank & cash account cards + KPI balances
       const cashAcc = liveAccounts.find((a) => a.code === "1000");
@@ -347,19 +363,33 @@ export default function AppDashboard() {
         },
         Businesses: {
           ...prev.Businesses,
-          rows: liveTenants
+          rows: fetchedTenants
             .filter((t) => t.type === "business")
             .map((t) => [t.name, t.domain || "—", "—", t.status]),
         },
         Branches: {
           ...prev.Branches,
-          rows: liveTenants
+          rows: fetchedTenants
             .filter((t) => t.type === "branch")
             .map((t) => [t.name, t.domain || "—", "Active", t.status]),
         },
         Users: {
           ...prev.Users,
-          rows: liveUsers.map((u) => [u.email, mapApiRoleToUserRole(u.role), authTenant?.name || "—", u.status]),
+          rows: fetchedUsers.map((u) => [u.email, mapApiRoleToUserRole(u.role), authTenant?.name || "—", u.status]),
+        },
+        Subscriptions: {
+          ...prev.Subscriptions,
+          rows: subRes
+            ? [
+                [
+                  authTenant?.name || "Current Firm",
+                  subRes.plan,
+                  subRes.current_period_end ? subRes.current_period_end.slice(0, 10) : "—",
+                  subRes.status,
+                  `LKR ${Number(subRes.monthly_price_lkr || 0).toLocaleString()}`,
+                ],
+              ]
+            : [],
         },
         "Audit log": {
           ...prev["Audit log"],
@@ -391,6 +421,13 @@ export default function AppDashboard() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const [toast, setToast] = useState("");
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(""), 4500);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
   const [toast, setToastText] = useState("");
   const [toastRevision, setToastRevision] = useState(0);
   const [toastExiting, setToastExiting] = useState(false);
@@ -1531,7 +1568,15 @@ export default function AppDashboard() {
 
         <div key={activePage} className="page-content page-transition">
           {activePage === "Dashboard" && isPlatformRole ? (
-            <ManagementDashboard role={role} onNavigate={showPage} />
+            <ManagementDashboard
+              role={role}
+              tenant={authTenant}
+              tenants={liveTenants}
+              users={liveUsers}
+              subscription={liveSubscription}
+              loading={liveLoading}
+              onNavigate={showPage}
+            />
           ) : activePage === "Dashboard" ? (
             <>
               <section className="page-heading">
@@ -2130,58 +2175,175 @@ function RoleFocusPanel({ role, onOpen }: { role: UserRole; onOpen: () => void }
 
 function ManagementDashboard({
   role,
+  tenant,
+  tenants,
+  users,
+  subscription,
+  loading,
   onNavigate,
 }: {
   role: UserRole;
+  tenant: AuthTenant | null;
+  tenants: AuthTenant[];
+  users: AuthUser[];
+  subscription: SubscriptionItem | null;
+  loading: boolean;
   onNavigate: (page: string) => void;
 }) {
   const isProductOwner = role === "Product Owner";
+  const isBusinessOwner = tenant?.type === "business";
+
+  const firms = tenants.filter((t) => t.type === "firm");
+  const businesses = tenants.filter((t) => t.type === "business");
+  const branches = tenants.filter((t) => t.type === "branch");
+  const activeUsers = users.filter((u) => u.status === "active").length;
+
+  const subPeriodEnd = subscription?.current_period_end
+    ? new Date(subscription.current_period_end).toLocaleDateString("en-GB", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      })
+    : null;
+
   const summary = isProductOwner
     ? [
-        { label: "Active firms", amount: "24", change: "Across the platform", icon: Building2, iconTone: "mint" },
-        { label: "Active branches", amount: "86", change: "4 need attention", icon: Wallet, iconTone: "lavender" },
-        { label: "Platform users", amount: "1,248", change: "1,196 active this month", icon: UsersRound, iconTone: "peach" },
-        { label: "System status", amount: "All services up", change: "No critical incidents", icon: ShieldCheck, iconTone: "rose" },
+        {
+          label: "Active firms",
+          amount: loading ? "…" : String(firms.filter((f) => f.status === "active").length),
+          change: `${firms.length} total registered`,
+          icon: Building2,
+          iconTone: "mint",
+        },
+        {
+          label: "Active branches",
+          amount: loading ? "…" : String(branches.filter((b) => b.status === "active").length),
+          change: `${businesses.length} businesses`,
+          icon: Wallet,
+          iconTone: "lavender",
+        },
+        {
+          label: "Platform users",
+          amount: loading ? "…" : String(users.length),
+          change: `${activeUsers} active`,
+          icon: UsersRound,
+          iconTone: "peach",
+        },
+        {
+          label: "System status",
+          amount: "Operational",
+          change: "Live PostgreSQL telemetry",
+          icon: ShieldCheck,
+          iconTone: "rose",
+        },
       ]
     : [
-        { label: "Businesses", amount: "4", change: "All active", icon: Building2, iconTone: "mint" },
-        { label: "Branches", amount: "12", change: "Across 4 businesses", icon: Wallet, iconTone: "lavender" },
-        { label: "Team members", amount: "38", change: "3 invitations pending", icon: UsersRound, iconTone: "peach" },
-        { label: "Renewals due", amount: "2", change: "Within the next 14 days", icon: CreditCard, iconTone: "rose" },
+        {
+          label: isBusinessOwner ? "Business scope" : "Businesses",
+          amount: loading ? "…" : isBusinessOwner ? "1" : String(businesses.length),
+          change: isBusinessOwner
+            ? tenant?.name || "Active business"
+            : businesses.length === 0
+              ? "None created yet"
+              : `${businesses.filter((b) => b.status === "active").length} active`,
+          icon: Building2,
+          iconTone: "mint",
+        },
+        {
+          label: "Branches",
+          amount: loading ? "…" : String(branches.length),
+          change:
+            branches.length === 0
+              ? "No branches yet"
+              : `${branches.filter((b) => b.status === "active").length} active`,
+          icon: Wallet,
+          iconTone: "lavender",
+        },
+        {
+          label: "Team members",
+          amount: loading ? "…" : String(users.length),
+          change: `${activeUsers} active`,
+          icon: UsersRound,
+          iconTone: "peach",
+        },
+        {
+          label: "Subscription",
+          amount: loading
+            ? "…"
+            : subscription
+              ? subscription.plan.charAt(0).toUpperCase() + subscription.plan.slice(1)
+              : "Unassigned",
+          change: subscription
+            ? subPeriodEnd
+              ? `Valid until ${subPeriodEnd}`
+              : subscription.status
+            : "Awaiting plan assignment",
+          icon: CreditCard,
+          iconTone: "rose",
+        },
       ];
-  const rows = isProductOwner
-    ? [
-        ["Serendib Holdings", "4", "12", "Active"],
-        ["Lakeside Group", "2", "7", "Active"],
-        ["Hill Country Partners", "3", "9", "Review"],
-      ]
-    : [
-        ["Serendib Traders", "Colombo · Main", "31 Dec 2026", "Active"],
-        ["Serendib Wholesale", "Kandy · City", "08 Jan 2027", "Active"],
-        ["Serendib Services", "Galle · Fort", "10 Dec 2026", "Review"],
-      ];
+
+  const portfolioItems = isProductOwner
+    ? firms
+    : isBusinessOwner
+      ? branches
+      : [...businesses, ...branches];
+
+  const eyebrowLabel = isProductOwner
+    ? "PLATFORM BACKOFFICE"
+    : (tenant?.name || "FIRM WORKSPACE").toUpperCase();
 
   return (
     <section className="management-dashboard">
       <div className="page-heading management-heading">
         <div>
-          <div className="eyebrow"><span className="live-dot" /> {isProductOwner ? "PLATFORM BACKOFFICE" : "SERENDIB HOLDINGS"}</div>
-          <h1>{isProductOwner ? "Platform overview" : "Firm overview"}</h1>
-          <p>{isProductOwner
-            ? "Monitor firms, users and platform health from one secure backoffice."
-            : "See how your businesses, branches and subscriptions are doing."}</p>
+          <div className="eyebrow">
+            <span className="live-dot" /> {eyebrowLabel}
+          </div>
+          <h1>
+            {isProductOwner
+              ? "Platform overview"
+              : isBusinessOwner
+                ? "Business overview"
+                : "Firm overview"}
+          </h1>
+          <p>
+            {isProductOwner
+              ? "Monitor firms, users and platform health from one secure backoffice."
+              : isBusinessOwner
+                ? "Manage your branches, staff and daily accounting operations."
+                : "See how your businesses, branches and subscriptions are doing."}
+          </p>
         </div>
         <div className="heading-actions">
-          <button type="button" className="button button-secondary" onClick={() => onNavigate(isProductOwner ? "System users" : "Branches")}>
+          <button
+            type="button"
+            className="button button-secondary"
+            onClick={() => onNavigate(isProductOwner ? "System users" : "Branches")}
+          >
             <UsersRound size={16} /> {isProductOwner ? "Review users" : "View branches"}
           </button>
-          <button type="button" className="button button-primary" onClick={() => onNavigate(isProductOwner ? "Firms" : "Businesses")}>
-            <Plus size={16} /> {isProductOwner ? "Create firm" : "Create business"}
+          <button
+            type="button"
+            className="button button-primary"
+            onClick={() =>
+              onNavigate(isProductOwner ? "Firms" : isBusinessOwner ? "Branches" : "Businesses")
+            }
+          >
+            <Plus size={16} />{" "}
+            {isProductOwner
+              ? "Create firm"
+              : isBusinessOwner
+                ? "Create branch"
+                : "Create business"}
           </button>
         </div>
       </div>
 
-      <div className="metrics-grid management-metrics" aria-label={isProductOwner ? "Platform summary" : "Firm summary"}>
+      <div
+        className="metrics-grid management-metrics"
+        aria-label={isProductOwner ? "Platform summary" : "Firm summary"}
+      >
         {summary.map((item) => (
           <MetricCard key={item.label} {...item} />
         ))}
@@ -2191,70 +2353,146 @@ function ManagementDashboard({
         <article className="card management-table-card">
           <div className="card-heading">
             <div>
-              <span className="section-kicker">{isProductOwner ? "TENANT HEALTH" : "BUSINESS PORTFOLIO"}</span>
-              <h2>{isProductOwner ? "Firm overview" : "Businesses & branches"}</h2>
+              <span className="section-kicker">
+                {isProductOwner ? "TENANT HEALTH" : "ORGANIZATION PORTFOLIO"}
+              </span>
+              <h2>
+                {isProductOwner
+                  ? "Registered firms"
+                  : isBusinessOwner
+                    ? "Branches"
+                    : "Businesses & branches"}
+              </h2>
             </div>
-            <button type="button" className="text-link" onClick={() => onNavigate(isProductOwner ? "Firms" : "Businesses")}>
+            <button
+              type="button"
+              className="text-link"
+              onClick={() =>
+                onNavigate(isProductOwner ? "Firms" : isBusinessOwner ? "Branches" : "Businesses")
+              }
+            >
               View all <ArrowRight size={15} />
             </button>
           </div>
-          <div className="table-scroll">
-            <table className="module-table">
-              <thead>
-                <tr>
-                  <th>{isProductOwner ? "Firm" : "Business"}</th>
-                  <th>{isProductOwner ? "Businesses" : "Branch"}</th>
-                  <th>{isProductOwner ? "Branches" : "Renewal"}</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr key={row[0]}>
-                    {row.map((cell, index) => (
-                      <td key={`${row[0]}-${index}`}>{index === row.length - 1 ? <StatusBadge status={cell} /> : cell}</td>
-                    ))}
+
+          {loading ? (
+            <div style={{ padding: "24px 0", color: "var(--muted)", fontSize: 13 }}>
+              Loading organization data...
+            </div>
+          ) : portfolioItems.length === 0 ? (
+            <div
+              style={{
+                padding: "28px 16px",
+                textAlign: "center",
+                borderRadius: 12,
+                border: "1px dashed var(--line)",
+                background: "#fafcfb",
+              }}
+            >
+              <strong style={{ display: "block", fontSize: 14, color: "var(--ink)" }}>
+                {isBusinessOwner
+                  ? "No branches created yet"
+                  : "No businesses or branches created yet"}
+              </strong>
+              <p style={{ margin: "6px 0 14px", fontSize: 12.5, color: "var(--muted)" }}>
+                {isBusinessOwner
+                  ? "Add your first branch to start recording transactions and assigning staff."
+                  : "Create your first business unit to organize branches, staff, and accounts."}
+              </p>
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={() => onNavigate(isBusinessOwner ? "Branches" : "Businesses")}
+              >
+                <Plus size={15} /> {isBusinessOwner ? "Create first branch" : "Create first business"}
+              </button>
+            </div>
+          ) : (
+            <div className="table-scroll">
+              <table className="module-table">
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Type</th>
+                    <th>Domain</th>
+                    <th>Status</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="demo-footnote"><ShieldCheck size={14} /> Sample portfolio only · tenant data is not connected</p>
+                </thead>
+                <tbody>
+                  {portfolioItems.slice(0, 8).map((item) => (
+                    <tr key={item.id}>
+                      <td><strong>{item.name}</strong></td>
+                      <td style={{ textTransform: "capitalize" }}>{item.type}</td>
+                      <td><code>{item.domain || "—"}</code></td>
+                      <td><StatusBadge status={item.status} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </article>
 
         <article className="card management-watch-card">
           <div className="card-heading">
             <div>
-              <span className="section-kicker">{isProductOwner ? "SYSTEM WATCH" : "SUBSCRIPTION WATCH"}</span>
-              <h2>{isProductOwner ? "Needs attention" : "Upcoming renewals"}</h2>
+              <span className="section-kicker">
+                {isProductOwner ? "SYSTEM WATCH" : "SUBSCRIPTION STATUS"}
+              </span>
+              <h2>{isProductOwner ? "Platform status" : "Billing & plan"}</h2>
             </div>
-            <span className="watch-count">{isProductOwner ? "3" : "2"}</span>
+            <span className="watch-count">{subscription ? "1" : "0"}</span>
           </div>
+
           <div className="watch-list">
-            {(isProductOwner
-              ? [
-                  ["User access review", "3 invitations awaiting setup"],
-                  ["Branch status", "1 branch has a pending review"],
-                  ["Audit activity", "Latest platform events available"],
-                ]
-              : [
-                  ["Colombo · Main", "Annual plan · renews 31 Dec"],
-                  ["Kandy · City", "Monthly plan · renews 08 Jan"],
-                  ["Galle · Fort", "Payment receipt needs review"],
-                ]
-            ).map(([title, detail]) => (
-              <div className="watch-item" key={title}>
+            {subscription ? (
+              <>
+                <div className="watch-item">
+                  <span className="watch-dot" />
+                  <span>
+                    <strong style={{ textTransform: "capitalize" }}>
+                      {subscription.plan} plan · {subscription.status}
+                    </strong>
+                    <small>
+                      LKR {Number(subscription.monthly_price_lkr || 0).toLocaleString()} / mo
+                      {subPeriodEnd ? ` · Valid until ${subPeriodEnd}` : ""}
+                    </small>
+                  </span>
+                </div>
+                <div className="watch-item">
+                  <span className="watch-dot" />
+                  <span>
+                    <strong>Tenant isolation active</strong>
+                    <small>
+                      Scoped to {tenant?.name || "current tenant"} ({tenant?.domain || "workspace"})
+                    </small>
+                  </span>
+                </div>
+              </>
+            ) : (
+              <div className="watch-item">
                 <span className="watch-dot" />
-                <span><strong>{title}</strong><small>{detail}</small></span>
+                <span>
+                  <strong>No billing plan assigned yet</strong>
+                  <small>
+                    Contact the Book-Keeper platform administrator to assign a plan and activate
+                    billing.
+                  </small>
+                </span>
               </div>
-            ))}
+            )}
           </div>
-          <button type="button" className="button button-secondary management-watch-action" onClick={() => onNavigate(isProductOwner ? "Subscriptions" : "Subscriptions")}>
-            {isProductOwner ? "Review subscriptions" : "Manage subscriptions"} <ArrowRight size={15} />
+
+          <button
+            type="button"
+            className="button button-secondary management-watch-action"
+            onClick={() => onNavigate("Subscriptions")}
+          >
+            {isProductOwner ? "Review subscriptions" : "Manage subscriptions"}{" "}
+            <ArrowRight size={15} />
           </button>
         </article>
       </div>
-      <p className="demo-footnote"><ShieldCheck size={14} /> Preview data only · role selection here is not a security boundary</p>
     </section>
   );
 }

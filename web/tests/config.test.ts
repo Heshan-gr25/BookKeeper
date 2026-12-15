@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getVatRatePercent } from "./config";
+import { getVatRatePercent } from "../lib/config";
 
 describe("VAT rate settings", () => {
   it("uses the effective 18% rate", () => {

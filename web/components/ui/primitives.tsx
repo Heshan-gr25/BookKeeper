@@ -82,6 +82,7 @@ export function StatusBadge({
   let tone = "bg-[#fef2f2] text-[#b91c1c] border-[#fecaca]";
   if (
     normalized === "active" ||
+    normalized === "healthy" ||
     normalized === "success" ||
     normalized === "ok" ||
     normalized === "posted" ||

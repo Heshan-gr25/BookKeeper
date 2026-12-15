@@ -10,7 +10,9 @@ import {
 import type { AuthUser } from "@/lib/api/types";
 import { CustomSelect } from "../ui/custom-select";
 import { Drawer } from "../ui/drawer";
+import { PasswordStrengthChecklist } from "../ui/password-strength";
 import { Button, Input, StatusBadge } from "../ui/primitives";
+import { generateCompliantPassword, strongPasswordSchema } from "@/lib/validation/schemas";
 import { formatDateTime, formatRoleLabel, ROLE_LABELS } from "./admin-types";
 
 interface UserDetailDrawerProps {
@@ -86,6 +88,11 @@ export function UserDetailDrawer({
   async function handleResetPassword(e: FormEvent) {
     e.preventDefault();
     if (!user || !newPassword.trim()) return;
+    const pwCheck = strongPasswordSchema.safeParse(newPassword);
+    if (!pwCheck.success) {
+      onNotify(pwCheck.error.issues[0]?.message ?? "Password does not meet security guidelines.", true);
+      return;
+    }
     setResettingPassword(true);
     try {
       await adminResetUserPassword(accessToken, user.id, newPassword);
@@ -185,9 +192,22 @@ export function UserDetailDrawer({
             onSubmit={(e) => void handleResetPassword(e)}
             className="space-y-3 rounded-xl border border-[#e8efeb] bg-white p-4"
           >
-            <div className="flex items-center gap-2 text-[13.5px] font-bold text-[#16261e]">
-              <KeyRound className="h-4 w-4 text-[#07865e]" />
-              Reset Password &amp; Unlock
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[13.5px] font-bold text-[#16261e]">
+                <KeyRound className="h-4 w-4 text-[#07865e]" />
+                Reset Password &amp; Unlock
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setNewPassword(generateCompliantPassword());
+                  setShowPassword(true);
+                }}
+                className="inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-xs font-semibold text-[#07865e] hover:underline"
+              >
+                <KeyRound className="h-3 w-3" />
+                Generate
+              </button>
             </div>
             <p className="text-xs text-[#6b7d73]">
               Sets a new temporary password, clears any login lockout, and revokes active sessions.
@@ -199,7 +219,7 @@ export function UserDetailDrawer({
                 minLength={8}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="New temporary password"
+                placeholder="Min 8 chars, upper, lower, digit, symbol"
                 className="pr-10"
               />
               <button
@@ -211,6 +231,7 @@ export function UserDetailDrawer({
                 {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
             </div>
+            <PasswordStrengthChecklist password={newPassword} />
             <Button type="submit" variant="primary" className="w-full" disabled={resettingPassword}>
               {resettingPassword ? "Resetting..." : "Reset Password"}
             </Button>

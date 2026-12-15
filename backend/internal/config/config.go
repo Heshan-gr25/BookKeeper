@@ -21,6 +21,8 @@ type Config struct {
 	ProductOwnerDomain   string
 	ProductOwnerEmail    string
 	ProductOwnerPassword string
+	AutoMigrate          bool
+	ReceiptStorageDir    string
 }
 
 // Load reads environment variables into a Config struct, falling back to local dev defaults.
@@ -48,7 +50,17 @@ func Load() *Config {
 		ProductOwnerDomain:   getEnv("PRODUCT_OWNER_DOMAIN", "platform"),
 		ProductOwnerEmail:    getEnv("PRODUCT_OWNER_EMAIL", defaultOwnerEmail),
 		ProductOwnerPassword: getEnv("PRODUCT_OWNER_PASSWORD", defaultOwnerPassword),
+		AutoMigrate:          getEnvBool("AUTO_MIGRATE", true),
+		ReceiptStorageDir:    getEnv("RECEIPT_STORAGE_DIR", "tmp/receipts"),
 	}
+}
+
+func getEnvBool(key string, fallback bool) bool {
+	val := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	if val == "" {
+		return fallback
+	}
+	return val == "1" || val == "true" || val == "yes"
 }
 
 func getEnv(key, fallback string) string {

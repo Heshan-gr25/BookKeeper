@@ -27,6 +27,11 @@ func RequireActiveSubscription(checker SubscriptionChecker) func(http.Handler) h
 				writeAuthError(w, http.StatusUnauthorized, "authentication required")
 				return
 			}
+			// Platform Product Owners are never blocked by tenant subscription expiry.
+			if ac.Role == "product_owner" {
+				next.ServeHTTP(w, r)
+				return
+			}
 
 			allowed, err := checker.IsWriteAllowed(r.Context(), ac.TenantID)
 			if err != nil {

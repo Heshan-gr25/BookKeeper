@@ -35,7 +35,9 @@ type Dependencies struct {
 	SubscriptionHandler *handler.SubscriptionHandler
 	ApprovalHandler     *handler.ApprovalHandler
 	JournalHandler      *handler.JournalHandler
-	WorkspaceHandler    *handler.WorkspaceHandler
+	WorkspaceHandler     *handler.WorkspaceHandler
+	SystemAdminHandler   *handler.SystemAdminHandler
+	TenantInspectHandler *handler.TenantInspectHandler
 }
 
 // NewRouter builds the Chi HTTP router with logging, recovery, CORS, health, and /api/v1 routes.
@@ -89,6 +91,13 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 					r.Use(middleware.Authenticate(deps.JWTManager))
 					r.Get("/me", deps.AuthHandler.Me)
 					r.Post("/change-password", deps.AuthHandler.ChangePassword)
+					r.Get("/sessions", deps.AuthHandler.ListSessions)
+					r.Delete("/sessions/{id}", deps.AuthHandler.RevokeSession)
+					r.Post("/logout-all", deps.AuthHandler.LogoutAll)
+					r.Post("/mfa/setup", deps.AuthHandler.SetupMFA)
+					r.Post("/mfa/enable", deps.AuthHandler.EnableMFA)
+					r.Post("/mfa/disable", deps.AuthHandler.DisableMFA)
+					r.Get("/memberships", deps.AuthHandler.ListMemberships)
 				})
 			})
 
@@ -99,25 +108,30 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 				r.Use(middleware.Authenticate(deps.JWTManager))
 
 				r.Get("/tenants", deps.AuthHandler.ListTenants)
-				r.With(middleware.RequirePermission(models.PermBusinessesManage)).
-					Post("/tenants", deps.AuthHandler.CreateTenant)
-				r.With(middleware.RequirePermission(models.PermBusinessesManage)).
-					Patch("/tenants/{id}", deps.AuthHandler.UpdateTenant)
-				r.With(middleware.RequirePermission(models.PermBusinessesManage)).
-					Patch("/tenants/{id}/status", deps.AuthHandler.UpdateTenantStatus)
+				r.Group(func(r chi.Router) {
+					if deps.SubscriptionChecker != nil {
+						r.Use(middleware.RequireActiveSubscription(deps.SubscriptionChecker))
+					}
+					r.With(middleware.RequireAnyPermission(models.PermBusinessesManage, models.PermBranchesManage)).
+						Post("/tenants", deps.AuthHandler.CreateTenant)
+					r.With(middleware.RequireAnyPermission(models.PermBusinessesManage, models.PermBranchesManage)).
+						Patch("/tenants/{id}", deps.AuthHandler.UpdateTenant)
+					r.With(middleware.RequireAnyPermission(models.PermBusinessesManage, models.PermBranchesManage)).
+						Patch("/tenants/{id}/status", deps.AuthHandler.UpdateTenantStatus)
 
-				r.With(middleware.RequirePermission(models.PermUsersManage)).
-					Get("/users", deps.AuthHandler.ListUsers)
-				r.With(middleware.RequirePermission(models.PermUsersManage)).
-					Post("/users", deps.AuthHandler.CreateUser)
-				r.With(middleware.RequirePermission(models.PermUsersManage)).
-					Patch("/users/{id}/status", deps.AuthHandler.UpdateUserStatus)
-				r.With(middleware.RequirePermission(models.PermUsersManage)).
-					Patch("/users/{id}/role", deps.AuthHandler.UpdateUserRole)
-				r.With(middleware.RequirePermission(models.PermUsersManage)).
-					Post("/users/{id}/reset-password", deps.AuthHandler.ResetUserPassword)
-				r.With(middleware.RequirePermission(models.PermUsersManage)).
-					Patch("/users/{id}/tenant", deps.AuthHandler.ReassignUserTenant)
+					r.With(middleware.RequirePermission(models.PermUsersManage)).
+						Get("/users", deps.AuthHandler.ListUsers)
+					r.With(middleware.RequirePermission(models.PermUsersManage)).
+						Post("/users", deps.AuthHandler.CreateUser)
+					r.With(middleware.RequirePermission(models.PermUsersManage)).
+						Patch("/users/{id}/status", deps.AuthHandler.UpdateUserStatus)
+					r.With(middleware.RequirePermission(models.PermUsersManage)).
+						Patch("/users/{id}/role", deps.AuthHandler.UpdateUserRole)
+					r.With(middleware.RequirePermission(models.PermUsersManage)).
+						Post("/users/{id}/reset-password", deps.AuthHandler.ResetUserPassword)
+					r.With(middleware.RequirePermission(models.PermUsersManage)).
+						Patch("/users/{id}/tenant", deps.AuthHandler.ReassignUserTenant)
+				})
 
 				// Product Owner Backoffice (platform-wide firm onboarding & user monitoring)
 				r.With(middleware.RequirePermission(models.PermFirmsManage)).
@@ -131,6 +145,25 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 				r.With(middleware.RequirePermission(models.PermFirmsManage)).
 					Post("/admin/users/{id}/reset-password", deps.AuthHandler.AdminResetUserPassword)
 
+				if deps.TenantInspectHandler != nil {
+					r.With(middleware.RequirePermission(models.PermFirmsManage)).
+						Get("/admin/tenants/{id}/inspect", deps.TenantInspectHandler.InspectTenant)
+					r.With(middleware.RequirePermission(models.PermFirmsManage)).
+						Patch("/admin/tenants/{id}/status", deps.TenantInspectHandler.UpdateTenantStatus)
+				}
+
+				if deps.SystemAdminHandler != nil {
+					r.Get("/system/banner", deps.SystemAdminHandler.GetBanner)
+					r.With(middleware.RequirePermission(models.PermFirmsManage)).
+						Get("/admin/system/health", deps.SystemAdminHandler.GetSystemHealth)
+					r.With(middleware.RequirePermission(models.PermFirmsManage)).
+						Get("/admin/security/alerts", deps.SystemAdminHandler.GetSecurityAlerts)
+					r.With(middleware.RequirePermission(models.PermFirmsManage)).
+						Get("/admin/settings", deps.SystemAdminHandler.GetSettings)
+					r.With(middleware.RequirePermission(models.PermFirmsManage)).
+						Put("/admin/settings", deps.SystemAdminHandler.UpdateSettings)
+				}
+
 				// Audit Logs (read-only compliance trail; supports ?format=csv)
 				if deps.AuditHandler != nil {
 					r.With(middleware.RequirePermission(models.PermAuditView)).
@@ -140,25 +173,28 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 				// Branch Subscriptions (always accessible even when expired so admins can renew)
 				if deps.SubscriptionHandler != nil {
 					r.Get("/subscriptions/plans", deps.SubscriptionHandler.ListPlans)
-					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
-						Post("/subscriptions/plans", deps.SubscriptionHandler.UpsertPlanDefinition)
 					r.Get("/subscriptions/current", deps.SubscriptionHandler.GetCurrent)
 					r.Get("/subscriptions/payments", deps.SubscriptionHandler.ListPayments)
-					r.Post("/subscriptions/receipts", deps.SubscriptionHandler.UploadReceipt)
+					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
+						Post("/subscriptions/receipts", deps.SubscriptionHandler.UploadReceipt)
 					r.Get("/subscriptions/receipts/{filename}", deps.SubscriptionHandler.ServeReceipt)
 					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
-						Get("/subscriptions", deps.SubscriptionHandler.ListAll)
-					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
-						Get("/subscriptions/expiring", deps.SubscriptionHandler.ListExpiring)
-					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
-						Put("/subscriptions", deps.SubscriptionHandler.UpsertPlan)
-					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
 						Post("/subscriptions/payments", deps.SubscriptionHandler.RecordPayment)
-					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
+
+					// Product Owner ONLY billing administration (prevents Firm Admins from self-verifying or altering global plans)
+					r.With(middleware.RequirePermission(models.PermFirmsManage)).
+						Post("/subscriptions/plans", deps.SubscriptionHandler.UpsertPlanDefinition)
+					r.With(middleware.RequirePermission(models.PermFirmsManage)).
+						Get("/subscriptions", deps.SubscriptionHandler.ListAll)
+					r.With(middleware.RequirePermission(models.PermFirmsManage)).
+						Get("/subscriptions/expiring", deps.SubscriptionHandler.ListExpiring)
+					r.With(middleware.RequirePermission(models.PermFirmsManage)).
+						Put("/subscriptions", deps.SubscriptionHandler.UpsertPlan)
+					r.With(middleware.RequirePermission(models.PermFirmsManage)).
 						Post("/subscriptions/payments/{id}/verify", deps.SubscriptionHandler.VerifyPayment)
-					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
+					r.With(middleware.RequirePermission(models.PermFirmsManage)).
 						Post("/subscriptions/payments/{id}/reject", deps.SubscriptionHandler.RejectPayment)
-					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
+					r.With(middleware.RequirePermission(models.PermFirmsManage)).
 						Patch("/subscriptions/status", deps.SubscriptionHandler.UpdateStatus)
 				}
 
@@ -205,13 +241,18 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 					})
 				}
 
-				// Workspace Read Endpoints (tenant-scoped live PostgreSQL datasets)
+				// Workspace Read Endpoints (tenant-scoped & role-permission-gated live PostgreSQL datasets)
 				if deps.WorkspaceHandler != nil {
-					r.Get("/accounts", deps.WorkspaceHandler.ListAccounts)
-					r.Get("/journals", deps.WorkspaceHandler.ListJournals)
-					r.Get("/customers", deps.WorkspaceHandler.ListCustomers)
-					r.Get("/invoices", deps.WorkspaceHandler.ListInvoices)
-					r.Get("/transactions", deps.WorkspaceHandler.ListTransactions)
+					r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite, models.PermCashBookWrite, models.PermSalesWrite)).
+						Get("/accounts", deps.WorkspaceHandler.ListAccounts)
+					r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite, models.PermJournalApprove)).
+						Get("/journals", deps.WorkspaceHandler.ListJournals)
+					r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite)).
+						Get("/customers", deps.WorkspaceHandler.ListCustomers)
+					r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite)).
+						Get("/invoices", deps.WorkspaceHandler.ListInvoices)
+					r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermCashBookWrite, models.PermJournalWrite, models.PermSalesWrite)).
+						Get("/transactions", deps.WorkspaceHandler.ListTransactions)
 				}
 			})
 		}
