@@ -5,6 +5,7 @@ export type AdminTab = "overview" | "firms" | "users" | "subscriptions" | "audit
 export const ROLE_LABELS: Record<string, string> = {
   product_owner: "Product Owner",
   firm_admin: "Firm Admin",
+  business_owner: "Business Owner",
   branch_admin: "Branch Admin",
   accountant: "Accountant",
   cashier: "Cashier",

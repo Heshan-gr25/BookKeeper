@@ -14,13 +14,14 @@ const (
 )
 
 const (
-	RoleProductOwner = "product_owner"
-	RoleFirmAdmin    = "firm_admin"
-	RoleBranchAdmin  = "branch_admin"
-	RoleAccountant   = "accountant"
-	RoleCashier      = "cashier"
-	RoleSalesperson  = "salesperson"
-	RoleViewer       = "viewer"
+	RoleProductOwner  = "product_owner"
+	RoleFirmAdmin     = "firm_admin"
+	RoleBusinessOwner = "business_owner"
+	RoleBranchAdmin   = "branch_admin"
+	RoleAccountant    = "accountant"
+	RoleCashier       = "cashier"
+	RoleSalesperson   = "salesperson"
+	RoleViewer        = "viewer"
 )
 
 const (
@@ -42,13 +43,14 @@ const (
 )
 
 var roleRank = map[string]int{
-	RoleProductOwner: 100,
-	RoleFirmAdmin:    80,
-	RoleBranchAdmin:  60,
-	RoleAccountant:   40,
-	RoleCashier:      20,
-	RoleSalesperson:  20,
-	RoleViewer:       10,
+	RoleProductOwner:  100,
+	RoleFirmAdmin:     80,
+	RoleBusinessOwner: 70,
+	RoleBranchAdmin:   60,
+	RoleAccountant:    40,
+	RoleCashier:       20,
+	RoleSalesperson:   20,
+	RoleViewer:        10,
 }
 
 var rolePermissions = map[string][]string{
@@ -59,6 +61,10 @@ var rolePermissions = map[string][]string{
 	RoleFirmAdmin: {
 		PermBusinessesManage, PermBranchesManage, PermUsersManage,
 		PermJournalApprove, PermReportsView, PermAuditView, PermSubscriptionAdmin,
+	},
+	RoleBusinessOwner: {
+		PermBranchesManage, PermUsersManage, PermJournalApprove,
+		PermReportsView, PermAuditView,
 	},
 	RoleBranchAdmin: {
 		PermUsersManage, PermJournalWrite, PermJournalApprove, PermJournalPost,

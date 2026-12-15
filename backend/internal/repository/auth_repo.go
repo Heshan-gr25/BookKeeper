@@ -667,6 +667,68 @@ func (r *AuthRepository) AdminResetPassword(ctx context.Context, userID uuid.UUI
 	return nil
 }
 
+// ListDescendantUsers returns all users in rootTenantID and its recursive child tenants.
+func (r *AuthRepository) ListDescendantUsers(ctx context.Context, rootTenantID uuid.UUID) ([]*models.User, error) {
+	rows, err := r.db.Pool.Query(ctx, `
+		WITH RECURSIVE tree AS (
+			SELECT id, name, domain FROM tenants WHERE id = $1
+			UNION ALL
+			SELECT t.id, t.name, t.domain FROM tenants t
+			INNER JOIN tree tr ON t.parent_id = tr.id
+		)
+		SELECT u.id, u.tenant_id, COALESCE(tr.name, ''), COALESCE(tr.domain, ''),
+		       u.email, u.password_hash, u.role, u.status,
+		       u.failed_login_attempts, u.locked_until, u.created_at, u.last_login_at
+		FROM users u
+		INNER JOIN tree tr ON tr.id = u.tenant_id
+		ORDER BY u.created_at DESC
+		LIMIT 500
+	`, rootTenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var users []*models.User
+	for rows.Next() {
+		u := &models.User{}
+		if err := rows.Scan(
+			&u.ID, &u.TenantID, &u.TenantName, &u.TenantDomain,
+			&u.Email, &u.PasswordHash, &u.Role, &u.Status,
+			&u.FailedLoginAttempts, &u.LockedUntil,
+			&u.CreatedAt, &u.LastLoginAt,
+		); err != nil {
+			return nil, err
+		}
+		u.Permissions = models.PermissionsForRole(u.Role)
+		users = append(users, u)
+	}
+	return users, rows.Err()
+}
+
+// GetUserScope returns a user's tenant_id and role for authorization checks.
+func (r *AuthRepository) GetUserScope(ctx context.Context, userID uuid.UUID) (uuid.UUID, string, error) {
+	var tenantID uuid.UUID
+	var role string
+	err := r.db.Pool.QueryRow(ctx, `SELECT tenant_id, role FROM users WHERE id = $1`, userID).Scan(&tenantID, &role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, "", ErrNotFound
+	}
+	return tenantID, role, err
+}
+
+// ReassignUserTenant moves a user to a different branch/business tenant.
+func (r *AuthRepository) ReassignUserTenant(ctx context.Context, userID, targetTenantID uuid.UUID) error {
+	tag, err := r.db.Pool.Exec(ctx, `UPDATE users SET tenant_id = $1 WHERE id = $2`, targetTenantID, userID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // EnsureProductOwner idempotently creates the platform 'owner' tenant and initial product_owner account.
 func (r *AuthRepository) EnsureProductOwner(ctx context.Context, domain, email, passwordHash string) error {
 	tx, err := r.db.Pool.Begin(ctx)

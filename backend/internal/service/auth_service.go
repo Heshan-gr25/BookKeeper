@@ -319,7 +319,6 @@ func (s *AuthService) CreateChildTenant(ctx context.Context, actorTenantID uuid.
 
 // ListUsers lists users in actorTenantID or a verified descendant targetTenantID.
 func (s *AuthService) ListUsers(ctx context.Context, actorTenantID uuid.UUID, targetTenantID *uuid.UUID) ([]*models.User, error) {
-	effectiveTenant := actorTenantID
 	if targetTenantID != nil {
 		allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, *targetTenantID)
 		if err != nil {
@@ -328,9 +327,9 @@ func (s *AuthService) ListUsers(ctx context.Context, actorTenantID uuid.UUID, ta
 		if !allowed {
 			return nil, ErrForbiddenTenant
 		}
-		effectiveTenant = *targetTenantID
+		return s.repo.ListDescendantUsers(ctx, *targetTenantID)
 	}
-	return s.repo.ListUsers(ctx, effectiveTenant)
+	return s.repo.ListDescendantUsers(ctx, actorTenantID)
 }
 
 // CreateUser creates a new user inside actorTenantID (or a verified child branch) while preventing role escalation.
@@ -530,6 +529,83 @@ func (s *AuthService) AdminResetUserPassword(
 		return err
 	}
 	s.logAudit(ctx, actorTenantID, &actorID, actorEmail, actorRole, "USER.PASSWORD_RESET", "users", targetUserID.String(), "UPDATE", "success", nil)
+	return nil
+}
+
+// TenantResetUserPassword lets a Firm Admin, Business Owner, or Branch Admin reset a subordinate user's password within their hierarchy.
+func (s *AuthService) TenantResetUserPassword(
+	ctx context.Context,
+	actorID, actorTenantID uuid.UUID,
+	actorEmail, actorRole string,
+	targetUserID uuid.UUID,
+	newPassword string,
+) error {
+	if targetUserID == uuid.Nil {
+		return ErrInvalidInput
+	}
+	if err := utils.ValidatePasswordStrength(newPassword); err != nil {
+		return err
+	}
+	targetTenantID, targetRole, err := s.repo.GetUserScope(ctx, targetUserID)
+	if err != nil {
+		return err
+	}
+	allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, targetTenantID)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return ErrForbiddenTenant
+	}
+	if !models.CanManageRole(actorRole, targetRole) {
+		return ErrForbiddenRole
+	}
+	hash, err := utils.HashPassword(newPassword)
+	if err != nil {
+		return err
+	}
+	if err := s.repo.AdminResetPassword(ctx, targetUserID, hash); err != nil {
+		return err
+	}
+	s.logAudit(ctx, targetTenantID, &actorID, actorEmail, actorRole, "USER.PASSWORD_RESET", "users", targetUserID.String(), "UPDATE", "success", nil)
+	return nil
+}
+
+// TenantReassignUserBranch moves a subordinate user to another business/branch within the actor's tenant hierarchy.
+func (s *AuthService) TenantReassignUserBranch(
+	ctx context.Context,
+	actorID, actorTenantID uuid.UUID,
+	actorEmail, actorRole string,
+	targetUserID, destTenantID uuid.UUID,
+) error {
+	if targetUserID == uuid.Nil || destTenantID == uuid.Nil {
+		return ErrInvalidInput
+	}
+	currentTenantID, targetRole, err := s.repo.GetUserScope(ctx, targetUserID)
+	if err != nil {
+		return err
+	}
+	inScopeCurrent, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, currentTenantID)
+	if err != nil {
+		return err
+	}
+	inScopeDest, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, destTenantID)
+	if err != nil {
+		return err
+	}
+	if !inScopeCurrent || !inScopeDest {
+		return ErrForbiddenTenant
+	}
+	if !models.CanManageRole(actorRole, targetRole) {
+		return ErrForbiddenRole
+	}
+	if err := s.repo.ReassignUserTenant(ctx, targetUserID, destTenantID); err != nil {
+		return err
+	}
+	s.logAudit(ctx, destTenantID, &actorID, actorEmail, actorRole, "USER.REASSIGN_TENANT", "users", targetUserID.String(), "UPDATE", "success", map[string]any{
+		"from_tenant_id": currentTenantID.String(),
+		"to_tenant_id":   destTenantID.String(),
+	})
 	return nil
 }
 
