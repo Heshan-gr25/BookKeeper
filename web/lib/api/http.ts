@@ -1,5 +1,5 @@
 import { appConfig } from "../config";
-import type { PageQuery } from "./types";
+import type { ApiErrorDetails, PageQuery } from "./types";
 import {
   clearStoredAdminTokens,
   clearStoredTokens,
@@ -15,6 +15,17 @@ export interface ApiFetchInit extends Omit<RequestInit, "headers"> {
   accessToken?: string | null;
   authScope?: AuthScope;
   headers?: Record<string, string>;
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly details: ApiErrorDetails | undefined,
+    message: string
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
 }
 
 const refreshInFlight: Partial<Record<AuthScope, Promise<string | null>>> = {};
@@ -78,18 +89,26 @@ async function refreshAccessToken(scope: AuthScope): Promise<string | null> {
   return pending;
 }
 
-async function readErrorMessage(res: Response): Promise<string> {
-  let message = `API ${res.status}: ${res.statusText}`;
-  try {
-    const body = (await res.json()) as { error?: string };
-    if (body?.error) message = body.error;
-  } catch {
-    // Keep the status message when the body is not JSON.
-  }
-  return message;
+function isApiErrorDetails(value: unknown): value is ApiErrorDetails {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promise<T> {
+async function readApiError(res: Response): Promise<ApiError> {
+  let details: ApiErrorDetails | undefined;
+  try {
+    const body: unknown = await res.json();
+    if (isApiErrorDetails(body)) details = body;
+  } catch {
+    // Keep the HTTP status when the body is not JSON.
+  }
+  const message =
+    (typeof details?.error === "string" && details.error) ||
+    (typeof details?.message === "string" && details.message) ||
+    `API ${res.status}: ${res.statusText}`;
+  return new ApiError(res.status, details, message);
+}
+
+async function apiRequest(path: string, init: ApiFetchInit): Promise<Response> {
   const {
     accessToken: explicitAccessToken,
     authScope = "workspace",
@@ -123,14 +142,25 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
   }
 
   if (!res.ok) {
-    throw new Error(await readErrorMessage(res));
+    throw await readApiError(res);
   }
 
+  return res;
+}
+
+export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promise<T> {
+  const res = await apiRequest(path, init);
   if (res.status === 204) {
     return undefined as T;
   }
 
   return (await res.json()) as T;
+}
+
+export async function apiFetchBlob(path: string, init: ApiFetchInit = {}): Promise<Blob> {
+  const res = await apiRequest(path, init);
+  if (res.status === 204) return new Blob();
+  return res.blob();
 }
 
 export function buildPageQuery(params?: PageQuery): string {

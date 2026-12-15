@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { changePassword, signOutAfterRevocation } from "../lib/api/auth";
 import { apiFetch, buildPageQuery } from "../lib/api/http";
+import { adminExportAuditLogsCsv } from "../lib/api/admin";
 import * as workspaceApi from "../lib/api/workspace";
 import {
   clearStoredAdminTokens,
@@ -119,6 +120,20 @@ describe("scoped in-memory authentication", () => {
     expect(getStoredTokens().accessToken).toBe("rotated-workspace-token");
   });
 
+  it.each([401, 402, 403])("preserves status and details for HTTP %i", async (status) => {
+    const body = { error: `request rejected ${status}`, code: `E${status}` };
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(body, status));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(apiFetch("/api/v1/test")).rejects.toMatchObject({
+      status,
+      details: body,
+      message: body.error,
+    });
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it("clears only the scope whose refresh cookie is rejected", async () => {
     saveStoredTokens("valid-workspace-token");
     saveStoredAdminTokens("expired-admin-token");
@@ -205,5 +220,30 @@ describe("workspace workflow mutations", () => {
     await expect(
       (action as (...values: unknown[]) => Promise<unknown>)(token, journalId)
     ).rejects.toThrow("entry is no longer pending");
+  });
+
+  it("requests workspace audit logs with workspace authentication scope", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ audit_logs: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const action = Reflect.get(workspaceApi, "listWorkspaceAuditLogs");
+    expect(action).toBeTypeOf("function");
+    if (typeof action !== "function") return;
+
+    await action(token, { limit: 25 });
+
+    const [requestUrl, requestInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(requestUrl).toContain("/api/v1/audit-logs?limit=25");
+    expect(new Headers(requestInit.headers).get("X-Auth-Scope")).toBe("workspace");
+  });
+
+  it("requests audit CSV exports with admin authentication scope", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("audit log", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(adminExportAuditLogsCsv("admin-token")).resolves.toBeInstanceOf(Blob);
+
+    const [requestUrl, requestInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(requestUrl).toContain("/api/v1/audit-logs?format=csv");
+    expect(new Headers(requestInit.headers).get("X-Auth-Scope")).toBe("admin");
   });
 });

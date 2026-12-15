@@ -49,9 +49,10 @@ export function AdminSubscriptionsPanel({
     setLoading(true);
     try {
       const subRes = await adminListSubscriptions(accessToken);
-      setRows(subRes.subscriptions ?? []);
-    } catch {
-      onNotify("Could not load subscriptions.", true);
+      setRows(subRes.subscriptions);
+    } catch (error) {
+      const reason = error instanceof Error ? ` ${error.message}` : "";
+      onNotify(`Could not load subscriptions.${reason}`, true);
     } finally {
       setLoading(false);
     }

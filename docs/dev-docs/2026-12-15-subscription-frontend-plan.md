@@ -118,6 +118,8 @@ Stage only the files listed above and commit with a conventional `fix(subscripti
 - Modify: `web/lib/api/workspace.ts`
 - Modify: `web/lib/api/types.ts`
 - Modify: `web/components/app-dashboard.tsx`
+- Modify: `web/app/(dashboard)/approvals/page.tsx`
+- Modify: `web/hooks/use-workspace-queries.ts`
 - Modify: `web/components/admin/admin-shell.tsx`
 - Modify: `web/components/admin/admin-subscriptions-panel.tsx`
 - Create: `web/lib/subscription-access.ts`
@@ -131,7 +133,7 @@ Stage only the files listed above and commit with a conventional `fix(subscripti
 
 - [ ] **Step 1: Add failing API and read-only state tests**
 
-Assert `apiFetch` preserves status for 401/402/403, retries a 401 once with the correct scope, and audit requests use the workspace scope when called from the workspace. Add `TestWorkspaceAccessState` for missing, readable, expired/read-only, and feature-denied states; confirm read-only disables writes and feature denial remains distinct from read-only mode.
+Assert `apiFetch` preserves status for 401/402/403, retries a 401 once with the correct scope, and audit requests use workspace/admin scopes correctly. Add `TestWorkspaceAccessState` for missing, readable, expired/read-only, and feature-denied states; confirm read-only disables writes and feature denial remains distinct from read-only mode.
 
 - [ ] **Step 2: Run frontend tests and verify failure**
 
@@ -140,7 +142,7 @@ Expected: FAIL because errors currently lose structured status and the workspace
 
 - [ ] **Step 3: Implement structured errors and visible read-only behavior**
 
-Remove empty-array fallbacks for failed in-scope requests. Display a read-only banner and actionable errors for 402/403 without disguising failures as empty results. Keep state derivation in a small pure helper so it can be tested using the existing Vitest setup.
+Remove empty-array fallbacks for failed in-scope requests. Display workspace read-only state and actionable 402/403 feedback, and disable approval actions when the subscription or feature is unavailable. Keep state derivation in a small pure helper so it can be tested using the existing Vitest setup.
 
 - [ ] **Step 4: Run frontend validation and rebuild**
 

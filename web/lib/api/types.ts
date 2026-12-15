@@ -67,6 +67,13 @@ export interface PageMeta {
   has_more: boolean;
 }
 
+export interface ApiErrorDetails {
+  code?: string;
+  error?: string;
+  message?: string;
+  [key: string]: unknown;
+}
+
 export interface AuditLogItem {
   id: string;
   tenant_id: string;

@@ -15,6 +15,7 @@ import {
   listWorkspaceCustomers,
   listWorkspaceInvoices,
   listWorkspaceJournals,
+  getWorkspaceSubscription,
   listWorkspaceTenants,
   listWorkspaceTransactions,
   listWorkspaceUsers,
@@ -31,6 +32,7 @@ export const workspaceKeys = {
   invoices: (params?: PageQuery) => [...workspaceKeys.all, "invoices", params ?? {}] as const,
   transactions: (params?: PageQuery) => [...workspaceKeys.all, "transactions", params ?? {}] as const,
   approvals: () => [...workspaceKeys.all, "approvals"] as const,
+  subscription: () => [...workspaceKeys.all, "subscription"] as const,
   tenants: () => [...workspaceKeys.all, "tenants"] as const,
   users: () => [...workspaceKeys.all, "users"] as const,
 };
@@ -80,6 +82,17 @@ export function useWorkspaceApprovals(accessToken: string | null, enabled = true
     queryKey: workspaceKeys.approvals(),
     queryFn: () => listWorkspaceApprovals(accessToken!),
     enabled: Boolean(accessToken) && enabled,
+  });
+}
+
+export function useWorkspaceSubscription(accessToken: string | null) {
+  return useQuery({
+    queryKey: workspaceKeys.subscription(),
+    queryFn: () => {
+      if (!accessToken) throw new Error("Workspace session is unavailable.");
+      return getWorkspaceSubscription(accessToken);
+    },
+    enabled: Boolean(accessToken),
   });
 }
 

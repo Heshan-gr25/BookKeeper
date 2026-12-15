@@ -1,5 +1,4 @@
-import { appConfig } from "../config";
-import { apiFetch } from "./http";
+import { apiFetch, apiFetchBlob } from "./http";
 import type {
   AdminSubscriptionSummary,
   AuditLogItem,
@@ -168,14 +167,11 @@ export async function adminExportAuditLogsCsv(
   const qs = new URLSearchParams({ format: "csv", limit: "500" });
   if (params?.event_type) qs.set("event_type", params.event_type);
   if (params?.resource_type) qs.set("resource_type", params.resource_type);
-  const res = await fetch(`${appConfig.apiUrl}/api/v1/audit-logs?${qs.toString()}`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
+  return apiFetchBlob(`/api/v1/audit-logs?${qs.toString()}`, {
+    accessToken,
+    authScope: "admin",
     cache: "no-store",
   });
-  if (!res.ok) {
-    throw new Error(`Export failed (${res.status})`);
-  }
-  return res.blob();
 }
 
 export function adminListExpiringSubscriptions(
@@ -286,22 +282,12 @@ export async function uploadSubscriptionReceipt(
 ): Promise<{ receipt_url: string; filename: string }> {
   const form = new FormData();
   form.append("receipt", file);
-  const res = await fetch(`${appConfig.apiUrl}/api/v1/subscriptions/receipts`, {
+  return apiFetch<{ receipt_url: string; filename: string }>("/api/v1/subscriptions/receipts", {
     method: "POST",
-    headers: { Authorization: `Bearer ${accessToken}` },
+    accessToken,
+    authScope: "admin",
     body: form,
   });
-  if (!res.ok) {
-    let message = `Upload failed (${res.status})`;
-    try {
-      const errBody = (await res.json()) as { error?: string };
-      if (errBody?.error) message = errBody.error;
-    } catch {
-      // ignore
-    }
-    throw new Error(message);
-  }
-  return res.json() as Promise<{ receipt_url: string; filename: string }>;
 }
 
 export function adminRecordSubscriptionPayment(

@@ -9,8 +9,10 @@ import {
   useRejectWorkspaceApprovalMutation,
   useResubmitWorkspaceApprovalMutation,
   useWorkspaceApprovals,
+  useWorkspaceSubscription,
 } from "@/hooks/use-workspace-queries";
 import type { ApprovalRequestItem } from "@/lib/api/types";
+import { getWorkspaceAccessMessage, getWorkspaceAccessState } from "@/lib/subscription-access";
 import { Button, Card, PageHeader, StatusBadge } from "@/components/ui/primitives";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 
@@ -26,6 +28,7 @@ export default function ApprovalsPage() {
   const { accessToken, user } = useWorkspaceSession();
   const canApprove = user?.permissions?.includes("journal:approve") ?? false;
   const approvalsQuery = useWorkspaceApprovals(accessToken, canApprove);
+  const subscriptionQuery = useWorkspaceSubscription(accessToken);
   const approve = useApproveWorkspaceApprovalMutation(accessToken);
   const reject = useRejectWorkspaceApprovalMutation(accessToken);
   const post = usePostWorkspaceApprovalMutation(accessToken);
@@ -48,6 +51,22 @@ export default function ApprovalsPage() {
     cancel.error,
     resubmit.error,
   ].find((error) => error !== null);
+  const accessMutationError = [
+    approve.error,
+    reject.error,
+    post.error,
+    cancel.error,
+    resubmit.error,
+  ].find((error) => {
+    if (!error || typeof error !== "object" || !("status" in error)) return false;
+    return error.status === 402 || error.status === 403;
+  });
+  const accessState = getWorkspaceAccessState(
+    subscriptionQuery.data,
+    subscriptionQuery.error ?? approvalsQuery.error ?? accessMutationError,
+    subscriptionQuery.isLoading || !accessToken
+  );
+  const accessMessage = getWorkspaceAccessMessage(accessState);
 
   const columns = useMemo<DataTableColumn<ApprovalRequestItem>[]>(
     () => [
@@ -113,7 +132,7 @@ export default function ApprovalsPage() {
                 key="approve"
                 size="sm"
                 variant="primary"
-                disabled={mutationPending}
+                disabled={mutationPending || !accessState.canUseApprovalWorkflow}
                 onClick={() => approve.mutate(item.id)}
               >
                 Approve
@@ -122,7 +141,7 @@ export default function ApprovalsPage() {
                 key="reject"
                 size="sm"
                 variant="danger"
-                disabled={mutationPending}
+                disabled={mutationPending || !accessState.canUseApprovalWorkflow}
                 onClick={() => {
                   const reason = window.prompt("Why are you rejecting this journal?");
                   if (reason?.trim()) reject.mutate({ approvalId: item.id, reason: reason.trim() });
@@ -139,7 +158,7 @@ export default function ApprovalsPage() {
                 key="post"
                 size="sm"
                 variant="primary"
-                disabled={mutationPending}
+                disabled={mutationPending || !accessState.canUseApprovalWorkflow}
                 onClick={() => post.mutate(item.id)}
               >
                 Post
@@ -153,7 +172,7 @@ export default function ApprovalsPage() {
                 key="cancel"
                 size="sm"
                 variant="secondary"
-                disabled={mutationPending}
+                disabled={mutationPending || !accessState.canUseApprovalWorkflow}
                 onClick={() => cancel.mutate(item.id)}
               >
                 Cancel
@@ -167,7 +186,7 @@ export default function ApprovalsPage() {
                 key="resubmit"
                 size="sm"
                 variant="primary"
-                disabled={mutationPending}
+                disabled={mutationPending || !accessState.canUseApprovalWorkflow}
                 onClick={() => resubmit.mutate(item.id)}
               >
                 Resubmit
@@ -193,6 +212,7 @@ export default function ApprovalsPage() {
       canPost,
       canWrite,
       cancel,
+      accessState.canUseApprovalWorkflow,
       isPrivilegedSubmitter,
       mutationPending,
       post,
@@ -204,6 +224,7 @@ export default function ApprovalsPage() {
 
   const queryError = errorMessage(approvalsQuery.error);
   const actionError = errorMessage(mutationError);
+  const visibleError = accessMessage ?? actionError ?? queryError;
 
   if (!canApprove) {
     return (
@@ -230,9 +251,9 @@ export default function ApprovalsPage() {
           entries are immutable and must be corrected with a reversal.
         </p>
       </Card>
-      {(queryError || actionError) && (
+      {visibleError && (
         <Card className="border-[#fecaca] bg-[#fef2f2] py-3" role="alert">
-          <p className="text-sm text-[#b91c1c]">{actionError ?? queryError}</p>
+          <p className="text-sm text-[#b91c1c]">{visibleError}</p>
           {queryError && (
             <Button className="mt-2" size="sm" onClick={() => void approvalsQuery.refetch()}>
               Try again
@@ -241,13 +262,15 @@ export default function ApprovalsPage() {
         </Card>
       )}
       <Card>
-        <DataTable
-          columns={columns}
-          data={approvalsQuery.data?.approvals ?? []}
-          loading={approvalsQuery.isLoading}
-          emptyTitle="No journal approvals"
-          emptyDescription="Journal entries awaiting review will appear here."
-        />
+        {!approvalsQuery.isError && (
+          <DataTable
+            columns={columns}
+            data={approvalsQuery.data?.approvals ?? []}
+            loading={approvalsQuery.isLoading}
+            emptyTitle="No journal approvals"
+            emptyDescription="Journal entries awaiting review will appear here."
+          />
+        )}
       </Card>
     </div>
   );

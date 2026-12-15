@@ -304,7 +304,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
 
         {toast && (
           <div
-            role="status"
+            role={toast.isError ? "alert" : "status"}
             className={`fixed right-5 bottom-5 z-50 rounded-xl border px-4 py-3 text-xs font-semibold backdrop-blur-md shadow-[var(--popover-shadow)] animate-[toast-enter_240ms_var(--ease-out)] ${
               toast.isError
                 ? "border-[#fecaca] bg-[#fef2f2]/95 text-[#b91c1c]"
