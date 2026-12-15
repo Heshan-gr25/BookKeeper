@@ -3,7 +3,6 @@ package storage_test
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -126,11 +125,10 @@ type cancelOnReadReader struct {
 }
 
 func (r *cancelOnReadReader) Read(p []byte) (int, error) {
-	if r.read {
-		return 0, io.EOF
+	if !r.read {
+		r.read = true
+		return copy(p, r.data), nil
 	}
-	r.read = true
-	n := copy(p, r.data)
 	r.cancel()
-	return n, nil
+	return 0, nil
 }

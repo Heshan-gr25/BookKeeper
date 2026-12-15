@@ -56,6 +56,9 @@ func (s *LocalReceiptStore) Save(ctx context.Context, filename string, r io.Read
 	if err := os.MkdirAll(s.BaseDir, 0o750); err != nil {
 		return "", fmt.Errorf("prepare receipt storage: %w", err)
 	}
+	if err := os.Chmod(s.BaseDir, 0o750); err != nil {
+		return "", fmt.Errorf("set receipt storage permissions: %w", err)
+	}
 	path := filepath.Join(s.BaseDir, clean)
 	dst, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
 	if err != nil {
