@@ -82,7 +82,7 @@ export function AdminAuditPanel({ accessToken, onNotify }: AdminAuditPanelProps)
               Immutable Audit Trail ({logs.length})
             </h2>
             <p style={{ margin: "2px 0 0", fontSize: 12.5, color: "#5c6f64" }}>
-              Append-only security and compliance log stored in PostgreSQL.
+              Append-only security and compliance log.
             </p>
           </div>
         </div>
