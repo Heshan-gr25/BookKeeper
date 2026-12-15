@@ -95,6 +95,7 @@ func main() {
 	journalHandler := handler.NewJournalHandler(journalSvc)
 	workspaceHandler := handler.NewWorkspaceHandler(workspaceSvc)
 	systemAdminHandler := handler.NewSystemAdminHandler(db, auditSvc)
+	tenantInspectHandler := handler.NewTenantInspectHandler(db, auditSvc)
 
 	router := api.NewRouter(cfg, &api.Dependencies{
 		JWTManager:          jwtMgr,
@@ -106,7 +107,8 @@ func main() {
 		ApprovalHandler:     approvalHandler,
 		JournalHandler:      journalHandler,
 		WorkspaceHandler:    workspaceHandler,
-		SystemAdminHandler:  systemAdminHandler,
+		SystemAdminHandler:   systemAdminHandler,
+		TenantInspectHandler: tenantInspectHandler,
 	})
 
 	srv := &http.Server{

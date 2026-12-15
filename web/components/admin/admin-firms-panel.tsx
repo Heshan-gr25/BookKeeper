@@ -80,7 +80,12 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
         header: "Firm",
         cell: ({ row }) => (
           <div>
-            <p className="font-semibold text-[#16261e]">{row.original.name}</p>
+            <Link
+              href={`/admin/firms/${row.original.id}`}
+              className="font-semibold text-[#16261e] transition-colors hover:text-[#07865e] hover:underline"
+            >
+              {row.original.name}
+            </Link>
             <p className="text-xs text-[#6b7d73]">{row.original.domain ?? "—"}</p>
           </div>
         ),

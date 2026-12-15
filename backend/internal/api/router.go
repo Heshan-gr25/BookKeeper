@@ -35,8 +35,9 @@ type Dependencies struct {
 	SubscriptionHandler *handler.SubscriptionHandler
 	ApprovalHandler     *handler.ApprovalHandler
 	JournalHandler      *handler.JournalHandler
-	WorkspaceHandler    *handler.WorkspaceHandler
-	SystemAdminHandler  *handler.SystemAdminHandler
+	WorkspaceHandler     *handler.WorkspaceHandler
+	SystemAdminHandler   *handler.SystemAdminHandler
+	TenantInspectHandler *handler.TenantInspectHandler
 }
 
 // NewRouter builds the Chi HTTP router with logging, recovery, CORS, health, and /api/v1 routes.
@@ -138,6 +139,13 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 					Post("/admin/users", deps.AuthHandler.AdminCreateUser)
 				r.With(middleware.RequirePermission(models.PermFirmsManage)).
 					Post("/admin/users/{id}/reset-password", deps.AuthHandler.AdminResetUserPassword)
+
+				if deps.TenantInspectHandler != nil {
+					r.With(middleware.RequirePermission(models.PermFirmsManage)).
+						Get("/admin/tenants/{id}/inspect", deps.TenantInspectHandler.InspectTenant)
+					r.With(middleware.RequirePermission(models.PermFirmsManage)).
+						Patch("/admin/tenants/{id}/status", deps.TenantInspectHandler.UpdateTenantStatus)
+				}
 
 				if deps.SystemAdminHandler != nil {
 					r.Get("/system/banner", deps.SystemAdminHandler.GetBanner)
