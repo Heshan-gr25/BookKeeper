@@ -41,6 +41,52 @@ export function adminListUsers(accessToken: string): Promise<{ users: AuthUser[]
   });
 }
 
+export function adminCreateUser(
+  accessToken: string,
+  payload: {
+    tenant_id: string;
+    email: string;
+    password: string;
+    role: string;
+  }
+): Promise<{ user: AuthUser }> {
+  return apiFetch<{ user: AuthUser }>("/api/v1/admin/users", {
+    method: "POST",
+    accessToken,
+    authScope: "admin",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function adminUpdateUserRole(
+  accessToken: string,
+  userId: string,
+  role: string
+): Promise<{ status: string }> {
+  return apiFetch<{ status: string }>(`/api/v1/users/${encodeURIComponent(userId)}/role`, {
+    method: "PATCH",
+    accessToken,
+    authScope: "admin",
+    body: JSON.stringify({ role }),
+  });
+}
+
+export function adminResetUserPassword(
+  accessToken: string,
+  userId: string,
+  newPassword: string
+): Promise<{ status: string }> {
+  return apiFetch<{ status: string }>(
+    `/api/v1/admin/users/${encodeURIComponent(userId)}/reset-password`,
+    {
+      method: "POST",
+      accessToken,
+      authScope: "admin",
+      body: JSON.stringify({ new_password: newPassword }),
+    }
+  );
+}
+
 export function adminUpdateTenantStatus(
   accessToken: string,
   tenantId: string,

@@ -483,6 +483,56 @@ func (s *AuthService) ListAllPlatformUsers(ctx context.Context) ([]*models.User,
 	return s.repo.ListAllPlatformUsers(ctx)
 }
 
+// AdminCreateUser lets a Product Owner create a user in any firm/tenant with bcrypt cost 12.
+func (s *AuthService) AdminCreateUser(
+	ctx context.Context,
+	actorID uuid.UUID,
+	actorEmail, actorRole string,
+	targetTenantID uuid.UUID,
+	email, password, role string,
+) (*models.User, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	role = strings.ToLower(strings.TrimSpace(role))
+	if targetTenantID == uuid.Nil || email == "" || !strings.Contains(email, "@") || !models.IsValidRole(role) {
+		return nil, ErrInvalidInput
+	}
+	hash, err := utils.HashPassword(password)
+	if err != nil {
+		return nil, err
+	}
+	user, err := s.repo.CreateUser(ctx, targetTenantID, email, hash, role)
+	if err != nil {
+		return nil, err
+	}
+	s.logAudit(ctx, targetTenantID, &actorID, actorEmail, actorRole, "USER.ADMIN_CREATE", "users", user.ID.String(), "CREATE", "success", map[string]any{
+		"email": user.Email,
+		"role":  user.Role,
+	})
+	return user, nil
+}
+
+// AdminResetUserPassword resets a user's password, clears lockouts, and revokes active refresh tokens.
+func (s *AuthService) AdminResetUserPassword(
+	ctx context.Context,
+	actorID, actorTenantID uuid.UUID,
+	actorEmail, actorRole string,
+	targetUserID uuid.UUID,
+	newPassword string,
+) error {
+	if targetUserID == uuid.Nil {
+		return ErrInvalidInput
+	}
+	hash, err := utils.HashPassword(newPassword)
+	if err != nil {
+		return err
+	}
+	if err := s.repo.AdminResetPassword(ctx, targetUserID, hash); err != nil {
+		return err
+	}
+	s.logAudit(ctx, actorTenantID, &actorID, actorEmail, actorRole, "USER.PASSWORD_RESET", "users", targetUserID.String(), "UPDATE", "success", nil)
+	return nil
+}
+
 func (s *AuthService) logAudit(ctx context.Context, tenantID uuid.UUID, actorID *uuid.UUID, email, role, eventType, resourceType, resourceID, action, status string, meta map[string]any) {
 	if s.audit == nil {
 		return

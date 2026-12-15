@@ -130,13 +130,15 @@ type Tenant struct {
 type User struct {
 	ID                  uuid.UUID  `json:"id"`
 	TenantID            uuid.UUID  `json:"tenant_id"`
+	TenantName          string     `json:"tenant_name,omitempty"`
+	TenantDomain        string     `json:"tenant_domain,omitempty"`
 	Email               string     `json:"email"`
 	PasswordHash        string     `json:"-"`
 	Role                string     `json:"role"`
 	Status              string     `json:"status"`
 	Permissions         []string   `json:"permissions,omitempty"`
 	FailedLoginAttempts int        `json:"-"`
-	LockedUntil         *time.Time `json:"-"`
+	LockedUntil         *time.Time `json:"locked_until,omitempty"`
 	CreatedAt           time.Time  `json:"created_at"`
 	LastLoginAt         *time.Time `json:"last_login_at,omitempty"`
 }
