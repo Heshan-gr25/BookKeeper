@@ -114,6 +114,10 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 					Patch("/users/{id}/status", deps.AuthHandler.UpdateUserStatus)
 				r.With(middleware.RequirePermission(models.PermUsersManage)).
 					Patch("/users/{id}/role", deps.AuthHandler.UpdateUserRole)
+				r.With(middleware.RequirePermission(models.PermUsersManage)).
+					Post("/users/{id}/reset-password", deps.AuthHandler.ResetUserPassword)
+				r.With(middleware.RequirePermission(models.PermUsersManage)).
+					Patch("/users/{id}/tenant", deps.AuthHandler.ReassignUserTenant)
 
 				// Product Owner Backoffice (platform-wide firm onboarding & user monitoring)
 				r.With(middleware.RequirePermission(models.PermFirmsManage)).

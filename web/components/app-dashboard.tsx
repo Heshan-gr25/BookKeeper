@@ -66,6 +66,7 @@ import {
 import { getVatRatePercent } from "@/lib/config";
 import { AccountMenu } from "./account-menu";
 import { CustomSelect } from "./ui/custom-select";
+import { FirmUsersPanel } from "./workspace/firm-users-panel";
 
 import { LoginScreen } from "@/features/auth/login-screen";
 import {
@@ -1712,6 +1713,14 @@ export default function AppDashboard() {
                 <span>Book-Keeper · {profile.title} preview</span>
               </footer>
             </>
+          ) : activePage === "Users" && authUser && getStoredTokens().accessToken ? (
+            <FirmUsersPanel
+              accessToken={getStoredTokens().accessToken ?? ""}
+              currentUserId={authUser.id}
+              actorRole={authUser.role}
+              actorTenant={authTenant}
+              onNotify={(msg) => setToast(msg)}
+            />
           ) : activePage === "Reports" ? (
             <ReportsPage role={role} dataByModule={previewModules} onExport={exportPreview} />
           ) : (

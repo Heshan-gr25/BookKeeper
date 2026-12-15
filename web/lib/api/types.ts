@@ -8,6 +8,7 @@ export interface HealthResponse {
 export type ApiRole =
   | "product_owner"
   | "firm_admin"
+  | "business_owner"
   | "branch_admin"
   | "accountant"
   | "cashier"
