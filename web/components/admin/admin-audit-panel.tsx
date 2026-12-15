@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Download, RefreshCw, ScrollText } from "lucide-react";
+import { CustomSelect } from "../ui/custom-select";
 import {
   adminExportAuditLogsCsv,
   adminListAuditLogs,
@@ -87,19 +88,21 @@ export function AdminAuditPanel({ accessToken, onNotify }: AdminAuditPanelProps)
         </div>
 
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-          <select
-            aria-label="Filter by resource type"
+          <CustomSelect
+            ariaLabel="Filter by resource type"
             value={resourceType}
-            onChange={(e) => setResourceType(e.target.value)}
-            style={adminInputStyle}
-          >
-            <option value="">All resources</option>
-            <option value="user">User</option>
-            <option value="tenant">Tenant / Firm</option>
-            <option value="subscription">Subscription</option>
-            <option value="approval">Approval</option>
-            <option value="journal">Journal</option>
-          </select>
+            options={[
+              { value: "", label: "All resources" },
+              { value: "user", label: "User" },
+              { value: "tenant", label: "Tenant / Firm" },
+              { value: "subscription", label: "Subscription" },
+              { value: "approval", label: "Approval" },
+              { value: "journal", label: "Journal" },
+            ]}
+            onChange={setResourceType}
+            align="right"
+            variant="toolbar"
+          />
           <input
             type="text"
             placeholder="Filter event (e.g. auth.login)"

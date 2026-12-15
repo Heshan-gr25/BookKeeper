@@ -2,17 +2,24 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { AlertTriangle, CreditCard, Plus, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
+import { CustomSelect } from "../ui/custom-select";
 import {
   adminGetSubscription,
   adminListExpiringSubscriptions,
   adminListSubscriptionPayments,
   adminRecordSubscriptionPayment,
+  adminRejectSubscriptionPayment,
   adminUpdateSubscriptionStatus,
   adminUpsertSubscription,
+  adminVerifySubscriptionPayment,
+  listSubscriptionPlans,
+  uploadSubscriptionReceipt,
   type AuthTenant,
   type SubscriptionItem,
   type SubscriptionPaymentItem,
+  type SubscriptionPlanItem,
 } from "../../lib/api/client";
+import { appConfig } from "../../lib/config";
 import {
   adminCardStyle,
   adminInputStyle,
@@ -39,6 +46,11 @@ export function AdminSubscriptionsPanel({ accessToken, firms, onNotify }: AdminS
   const [savingPlan, setSavingPlan] = useState(false);
   const [recordingPayment, setRecordingPayment] = useState(false);
 
+  // Plan catalog from backend (falls back to PLAN_CATALOG until loaded)
+  const [plans, setPlans] = useState<SubscriptionPlanItem[]>(
+    PLAN_CATALOG.map((p) => ({ id: p.id, label: p.label, price_lkr: p.priceLKR, summary: p.summary }))
+  );
+
   // Plan assignment form
   const [plan, setPlan] = useState<"starter" | "professional" | "business" | "enterprise">("professional");
   const [periodDays, setPeriodDays] = useState("30");
@@ -48,6 +60,11 @@ export function AdminSubscriptionsPanel({ accessToken, firms, onNotify }: AdminS
   const [paymentMethod, setPaymentMethod] = useState("bank_transfer");
   const [referenceNumber, setReferenceNumber] = useState("");
   const [periodMonths, setPeriodMonths] = useState("1");
+  const [receiptFile, setReceiptFile] = useState<File | null>(null);
+
+  // Inline rejection reason state
+  const [rejectingId, setRejectingId] = useState<string | null>(null);
+  const [rejectionReason, setRejectionReason] = useState("");
 
   const firmNameById = new Map(firms.map((f) => [f.id, f.name]));
 
@@ -86,7 +103,14 @@ export function AdminSubscriptionsPanel({ accessToken, firms, onNotify }: AdminS
 
   useEffect(() => {
     void loadExpiring();
-  }, [loadExpiring]);
+    listSubscriptionPlans(accessToken)
+      .then((res) => {
+        if (res.plans?.length) setPlans(res.plans);
+      })
+      .catch(() => {
+        // Keep fallback catalog if endpoint unavailable.
+      });
+  }, [accessToken, loadExpiring]);
 
   useEffect(() => {
     if (selectedTenantId) {
@@ -99,12 +123,12 @@ export function AdminSubscriptionsPanel({ accessToken, firms, onNotify }: AdminS
     if (!selectedTenantId) return;
     setSavingPlan(true);
     try {
-      const selectedPlanMeta = PLAN_CATALOG.find((p) => p.id === plan);
+      const selectedPlanMeta = plans.find((p) => p.id === plan);
       await adminUpsertSubscription(accessToken, {
         tenant_id: selectedTenantId,
         plan,
         status: "active",
-        monthly_price_lkr: selectedPlanMeta?.priceLKR ?? "15000",
+        monthly_price_lkr: selectedPlanMeta?.price_lkr ?? "15000",
         period_days: Math.max(1, Number(periodDays) || 30),
       });
       onNotify(`Subscription plan updated to ${plan}.`);
@@ -125,14 +149,21 @@ export function AdminSubscriptionsPanel({ accessToken, firms, onNotify }: AdminS
     }
     setRecordingPayment(true);
     try {
+      let receiptUrl: string | undefined;
+      if (receiptFile) {
+        const uploaded = await uploadSubscriptionReceipt(accessToken, receiptFile);
+        receiptUrl = uploaded.receipt_url;
+      }
       await adminRecordSubscriptionPayment(accessToken, {
         tenant_id: selectedTenantId,
         amount_lkr: amountLkr.trim() || "15000",
         payment_method: paymentMethod,
         reference_number: referenceNumber.trim(),
+        receipt_url: receiptUrl,
         period_months: Math.max(1, Number(periodMonths) || 1),
       });
       setReferenceNumber("");
+      setReceiptFile(null);
       onNotify("Payment verified and billing period extended.");
       await Promise.all([loadTenantSubscription(selectedTenantId), loadExpiring()]);
     } catch (err) {
@@ -150,6 +181,31 @@ export function AdminSubscriptionsPanel({ accessToken, firms, onNotify }: AdminS
       await Promise.all([loadTenantSubscription(selectedTenantId), loadExpiring()]);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Could not update subscription status.", true);
+    }
+  }
+
+  async function handleVerifyPayment(paymentId: string) {
+    if (!selectedTenantId) return;
+    try {
+      await adminVerifySubscriptionPayment(accessToken, paymentId, selectedTenantId);
+      onNotify("Payment verified and subscription extended.");
+      await Promise.all([loadTenantSubscription(selectedTenantId), loadExpiring()]);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Could not verify payment.", true);
+    }
+  }
+
+  async function handleRejectPayment(paymentId: string) {
+    if (!selectedTenantId) return;
+    const reason = rejectionReason.trim() || "Receipt verification failed";
+    try {
+      await adminRejectSubscriptionPayment(accessToken, paymentId, selectedTenantId, reason);
+      setRejectingId(null);
+      setRejectionReason("");
+      onNotify("Payment rejected.");
+      await Promise.all([loadTenantSubscription(selectedTenantId), loadExpiring()]);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Could not reject payment.", true);
     }
   }
 
@@ -241,18 +297,14 @@ export function AdminSubscriptionsPanel({ accessToken, firms, onNotify }: AdminS
             <label htmlFor="sub-firm-select" style={{ fontSize: 13, fontWeight: 600, color: "#2b3d33" }}>
               Firm
             </label>
-            <select
-              id="sub-firm-select"
+            <CustomSelect
+              ariaLabel="Select firm"
               value={selectedTenantId}
-              onChange={(e) => setSelectedTenantId(e.target.value)}
-              style={{ ...adminInputStyle, minWidth: 220 }}
-            >
-              {firms.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.name} ({f.domain})
-                </option>
-              ))}
-            </select>
+              options={firms.map((f) => ({ value: f.id, label: `${f.name} (${f.domain})` }))}
+              onChange={setSelectedTenantId}
+              align="right"
+              variant="toolbar"
+            />
           </div>
         </div>
 
@@ -343,22 +395,18 @@ export function AdminSubscriptionsPanel({ accessToken, firms, onNotify }: AdminS
             </div>
             <div style={{ display: "grid", gap: 5 }}>
               <label style={{ fontSize: 12.5, fontWeight: 600, color: "#2b3d33" }}>Plan Tier</label>
-              <select
+              <CustomSelect
+                ariaLabel="Plan Tier"
                 value={plan}
-                onChange={(e) => {
-                  const next = e.target.value as "starter" | "professional" | "business" | "enterprise";
+                options={plans.map((p) => ({ value: p.id, label: `${p.label} — ${p.summary}` }))}
+                onChange={(val) => {
+                  const next = val as "starter" | "professional" | "business" | "enterprise";
                   setPlan(next);
-                  const found = PLAN_CATALOG.find((p) => p.id === next);
-                  if (found) setAmountLkr(found.priceLKR);
+                  const found = plans.find((p) => p.id === next);
+                  if (found) setAmountLkr(found.price_lkr);
                 }}
-                style={adminInputStyle}
-              >
-                {PLAN_CATALOG.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label} — {p.summary}
-                  </option>
-                ))}
-              </select>
+                variant="form"
+              />
             </div>
             <div style={{ display: "grid", gap: 5 }}>
               <label style={{ fontSize: 12.5, fontWeight: 600, color: "#2b3d33" }}>Billing Period (days)</label>
@@ -369,6 +417,15 @@ export function AdminSubscriptionsPanel({ accessToken, firms, onNotify }: AdminS
                 value={periodDays}
                 onChange={(e) => setPeriodDays(e.target.value)}
                 style={adminInputStyle}
+              />
+            </div>
+            <div style={{ display: "grid", gap: 5 }}>
+              <label style={{ fontSize: 12.5, fontWeight: 600, color: "#2b3d33" }}>Receipt Slip (PDF / PNG / JPG, optional)</label>
+              <input
+                type="file"
+                accept=".pdf,.png,.jpg,.jpeg"
+                onChange={(e) => setReceiptFile(e.target.files?.[0] ?? null)}
+                style={{ fontSize: 12.5, color: "#2b3d33" }}
               />
             </div>
             <button
@@ -424,15 +481,17 @@ export function AdminSubscriptionsPanel({ accessToken, firms, onNotify }: AdminS
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
               <div style={{ display: "grid", gap: 5 }}>
                 <label style={{ fontSize: 12.5, fontWeight: 600, color: "#2b3d33" }}>Method</label>
-                <select
+                <CustomSelect
+                  ariaLabel="Payment method"
                   value={paymentMethod}
-                  onChange={(e) => setPaymentMethod(e.target.value)}
-                  style={adminInputStyle}
-                >
-                  <option value="bank_transfer">Bank transfer</option>
-                  <option value="cash">Cash</option>
-                  <option value="cheque">Cheque</option>
-                </select>
+                  options={[
+                    { value: "bank_transfer", label: "Bank transfer" },
+                    { value: "cash", label: "Cash" },
+                    { value: "cheque", label: "Cheque" },
+                  ]}
+                  onChange={setPaymentMethod}
+                  variant="form"
+                />
               </div>
               <div style={{ display: "grid", gap: 5 }}>
                 <label style={{ fontSize: 12.5, fontWeight: 600, color: "#2b3d33" }}>Reference #</label>
@@ -444,6 +503,15 @@ export function AdminSubscriptionsPanel({ accessToken, firms, onNotify }: AdminS
                   style={adminInputStyle}
                 />
               </div>
+            </div>
+            <div style={{ display: "grid", gap: 5 }}>
+              <label style={{ fontSize: 12.5, fontWeight: 600, color: "#2b3d33" }}>Receipt Slip (PDF / PNG / JPG, optional)</label>
+              <input
+                type="file"
+                accept=".pdf,.png,.jpg,.jpeg"
+                onChange={(e) => setReceiptFile(e.target.files?.[0] ?? null)}
+                style={{ fontSize: 12.5, color: "#2b3d33" }}
+              />
             </div>
             <button
               type="submit"
@@ -483,18 +551,88 @@ export function AdminSubscriptionsPanel({ accessToken, firms, onNotify }: AdminS
                   <th style={{ padding: "8px 10px" }}>Date</th>
                   <th style={{ padding: "8px 10px" }}>Reference</th>
                   <th style={{ padding: "8px 10px" }}>Method</th>
+                  <th style={{ padding: "8px 10px" }}>Status</th>
                   <th style={{ padding: "8px 10px" }}>Amount</th>
+                  <th style={{ padding: "8px 10px", textAlign: "right" }}>Action</th>
                 </tr>
               </thead>
               <tbody>
-                {payments.map((p) => (
-                  <tr key={p.id} style={{ borderBottom: "1px solid #f1f5f3", fontSize: 13.5 }}>
-                    <td style={{ padding: "10px", color: "#5c6f64" }}>{formatDateTime(p.paid_at ?? p.created_at)}</td>
-                    <td style={{ padding: "10px", fontFamily: "monospace", fontSize: 12.5 }}>{p.reference_number}</td>
-                    <td style={{ padding: "10px", textTransform: "capitalize" }}>{p.payment_method.replace(/_/g, " ")}</td>
-                    <td style={{ padding: "10px", fontWeight: 600, color: "#0b6e4f" }}>{formatLKR(p.amount_lkr)}</td>
-                  </tr>
-                ))}
+                {payments.map((p) => {
+                  const pStatus = p.status ?? "verified";
+                  return (
+                    <tr key={p.id} style={{ borderBottom: "1px solid #f1f5f3", fontSize: 13.5 }}>
+                      <td style={{ padding: "10px", color: "#5c6f64" }}>{formatDateTime(p.paid_at ?? p.created_at)}</td>
+                      <td style={{ padding: "10px", fontFamily: "monospace", fontSize: 12.5 }}>
+                        {p.reference_number}
+                        {p.receipt_url && (
+                          <a
+                            href={`${appConfig.apiUrl}${p.receipt_url}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ display: "block", fontSize: 11.5, color: "#07865e", fontFamily: "sans-serif", marginTop: 2 }}
+                          >
+                            View receipt
+                          </a>
+                        )}
+                      </td>
+                      <td style={{ padding: "10px", textTransform: "capitalize" }}>{p.payment_method.replace(/_/g, " ")}</td>
+                      <td style={{ padding: "10px" }}>
+                        <span style={{ padding: "3px 9px", borderRadius: 999, fontSize: 11.5, fontWeight: 600, textTransform: "capitalize", ...getStatusPillStyle(pStatus === "verified" ? "active" : pStatus) }}>
+                          {pStatus}
+                        </span>
+                      </td>
+                      <td style={{ padding: "10px", fontWeight: 600, color: "#0b6e4f" }}>{formatLKR(p.amount_lkr)}</td>
+                      <td style={{ padding: "10px", textAlign: "right" }}>
+                        {pStatus === "pending" ? (
+                          rejectingId === p.id ? (
+                            <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                              <input
+                                type="text"
+                                placeholder="Reason (e.g. amount mismatch)"
+                                value={rejectionReason}
+                                onChange={(e) => setRejectionReason(e.target.value)}
+                                style={{ ...adminInputStyle, height: 30, fontSize: 12, width: 170 }}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => void handleRejectPayment(p.id)}
+                                style={{ padding: "4px 10px", borderRadius: 7, border: 0, background: "#b91c1c", color: "#fff", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => { setRejectingId(null); setRejectionReason(""); }}
+                                style={{ padding: "4px 8px", borderRadius: 7, border: "1px solid #dce5e0", background: "#fff", color: "#2b3d33", fontSize: 12, cursor: "pointer" }}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <div style={{ display: "inline-flex", gap: 6 }}>
+                              <button
+                                type="button"
+                                onClick={() => void handleVerifyPayment(p.id)}
+                                style={{ padding: "4px 10px", borderRadius: 7, border: 0, background: "#07865e", color: "#fff", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
+                              >
+                                Verify
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => { setRejectingId(p.id); setRejectionReason(""); }}
+                                style={{ padding: "4px 10px", borderRadius: 7, border: "1px solid #fecaca", background: "#fef2f2", color: "#b91c1c", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          )
+                        ) : (
+                          <span style={{ fontSize: 12, color: "#9aa8a0" }}>{p.rejection_reason || "—"}</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

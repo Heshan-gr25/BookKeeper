@@ -49,6 +49,7 @@ import { AdminAuditPanel } from "../../components/admin/admin-audit-panel";
 import { AdminSecurityPanel } from "../../components/admin/admin-security-panel";
 import { AdminSubscriptionsPanel } from "../../components/admin/admin-subscriptions-panel";
 import { AccountMenu } from "../../components/account-menu";
+import { CustomSelect } from "../../components/ui/custom-select";
 import {
   adminCardStyle,
   adminInputStyle,
@@ -525,7 +526,7 @@ export default function ProductOwnerAdminPage() {
               {authError && <p className="form-error" role="alert">{authError}</p>}
 
               <button type="submit" className="button button-primary auth-signin" disabled={submittingLogin}>
-                {submittingLogin ? "Signing in..." : "Sign in to Backoffice"} <ArrowRight size={16} />
+                {submittingLogin ? "Signing in..." : "Sign in to Backoffice"}
               </button>
             </form>
           </section>
@@ -1135,17 +1136,19 @@ export default function ProductOwnerAdminPage() {
                         style={{ ...adminInputStyle, paddingLeft: 32, width: 220 }}
                       />
                     </div>
-                    <select
-                      aria-label="Filter firms by status"
+                    <CustomSelect
+                      ariaLabel="Filter firms by status"
                       value={firmStatusFilter}
-                      onChange={(e) => setFirmStatusFilter(e.target.value)}
-                      style={adminInputStyle}
-                    >
-                      <option value="all">All statuses</option>
-                      <option value="active">Active</option>
-                      <option value="suspended">Suspended</option>
-                      <option value="inactive">Inactive</option>
-                    </select>
+                      options={[
+                        { value: "all", label: "All statuses" },
+                        { value: "active", label: "Active" },
+                        { value: "suspended", label: "Suspended" },
+                        { value: "inactive", label: "Inactive" },
+                      ]}
+                      onChange={setFirmStatusFilter}
+                      align="right"
+                      variant="toolbar"
+                    />
                   </div>
                 </div>
 
@@ -1226,32 +1229,36 @@ export default function ProductOwnerAdminPage() {
                       style={{ ...adminInputStyle, paddingLeft: 32, width: 220 }}
                     />
                   </div>
-                  <select
-                    aria-label="Filter users by role"
+                  <CustomSelect
+                    ariaLabel="Filter users by role"
                     value={userRoleFilter}
-                    onChange={(e) => setUserRoleFilter(e.target.value)}
-                    style={adminInputStyle}
-                  >
-                    <option value="all">All roles</option>
-                    <option value="product_owner">Product Owner</option>
-                    <option value="firm_admin">Firm Admin</option>
-                    <option value="branch_admin">Branch Admin</option>
-                    <option value="accountant">Accountant</option>
-                    <option value="cashier">Cashier</option>
-                    <option value="salesperson">Salesperson</option>
-                    <option value="viewer">Viewer</option>
-                  </select>
-                  <select
-                    aria-label="Filter users by status"
+                    options={[
+                      { value: "all", label: "All roles" },
+                      { value: "product_owner", label: "Product Owner" },
+                      { value: "firm_admin", label: "Firm Admin" },
+                      { value: "branch_admin", label: "Branch Admin" },
+                      { value: "accountant", label: "Accountant" },
+                      { value: "cashier", label: "Cashier" },
+                      { value: "salesperson", label: "Salesperson" },
+                      { value: "viewer", label: "Viewer" },
+                    ]}
+                    onChange={setUserRoleFilter}
+                    align="right"
+                    variant="toolbar"
+                  />
+                  <CustomSelect
+                    ariaLabel="Filter users by status"
                     value={userStatusFilter}
-                    onChange={(e) => setUserStatusFilter(e.target.value)}
-                    style={adminInputStyle}
-                  >
-                    <option value="all">All statuses</option>
-                    <option value="active">Active</option>
-                    <option value="inactive">Inactive</option>
-                    <option value="locked">Locked</option>
-                  </select>
+                    options={[
+                      { value: "all", label: "All statuses" },
+                      { value: "active", label: "Active" },
+                      { value: "inactive", label: "Inactive" },
+                      { value: "locked", label: "Locked" },
+                    ]}
+                    onChange={setUserStatusFilter}
+                    align="right"
+                    variant="toolbar"
+                  />
                 </div>
               </div>
 

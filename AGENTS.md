@@ -6,6 +6,7 @@ Book-Keeper: multi-tenant SaaS accounting platform (Sri Lanka, LKR, 15% VAT defa
 | Task | Command |
 |------|---------|
 | Start Postgres & Redis | `docker compose up -d` |
+| Seed database | `cd backend && go run ./cmd/seed` |
 | Backend dev | `cd backend && go run ./cmd/server` |
 | Backend test | `cd backend && go test -count=1 ./tests/...` |
 | Backend vet | `cd backend && go vet ./...` |
@@ -43,10 +44,11 @@ Book-Keeper: multi-tenant SaaS accounting platform (Sri Lanka, LKR, 15% VAT defa
 - Passwords: bcrypt cost 12, never exposed. JWT RS256, refresh token rotation (30 days).
 - Access token lifetime conflicts across docs: 15 min (`Non-Functional-Requirements.md`, `Golden-Path.md`, `system-architecture.md`) vs 24h (`README.md`, `CLAUDE.md`, `login.md`). Use 15 min; confirm with the team.
 - Layering: HTTP handler → application → domain → repository.
-- Tests: always place backend test files in `backend/tests/` (and frontend tests in `web/tests/`), never alongside source files in `backend/internal/`.
+- Tests: always place backend test files in `backend/tests/` and frontend test files in `web/tests/`, never alongside source files.
+- Seeders: always place database seeder entrypoints in `backend/cmd/seed/` (and any static seed data/SQL in `backend/seeds/`), keeping all seeders idempotent.
 - Docs: NEVER edit original specification docs under `docs/01.*`–`docs/06.*`; put all new or updated development documentation in `docs/dev-docs/`.
-- Gitignore: always keep `.gitignore` updated whenever new tools, generated files, or local-only folders are introduced.
-- Git workflow: never push directly to `main` or `develop`; branch from `develop`, PR into `develop`, delete after merge.
+- Gitignore: always update `.gitignore` continuously as you develop whenever new tools, generated files, logs, build artifacts, or local-only folders are introduced.
+- Git workflow: for every completed and verified change, commit on a dedicated scoped branch (`feat/*`, `fix/*`, `polish/*`, `chore/*`) branched from `develop` (create the branch if it does not exist), push that branch to `origin`, then merge it into `develop` and push `develop` to `origin`. Never push directly to `main`.
 - Goose migrations: require `-- +goose Up`/`-- +goose Down`, and wrap PL/pgSQL `$$ ... $$` blocks in `-- +goose StatementBegin`/`-- +goose StatementEnd`.
 - Audit logs: `audit_logs.action` must be uppercase (`CREATE`, `READ`, `UPDATE`, `DELETE`, `SUBMIT`, `APPROVE`, `REJECT`, `POST`, `CANCEL`, `LOGIN`, `LOGOUT`).
 - Tenant isolation: never trust client `tenant_id`; read `middleware.FromContext(r.Context())` and wrap queries in `db.WithTenantTx(...)`.
