@@ -13,18 +13,34 @@ import (
 )
 
 var (
-	ErrInvalidTransition = errors.New("invalid approval state transition")
-	ErrSelfApproval      = errors.New("submitter cannot approve their own request")
+	ErrInvalidTransition         = errors.New("invalid approval state transition")
+	ErrSelfApproval              = errors.New("submitter cannot approve their own request")
+	ErrUnsupportedApprovalEntity = errors.New("approval workflow supports journal entries only")
 )
 
-// ApprovalService enforces the accounting approval state machine and writes an audit event on every transition.
-type ApprovalService struct {
-	repo  *repository.ApprovalRepository
-	audit *AuditService
+type ApprovalWorkflowStore interface {
+	List(context.Context, uuid.UUID, string) ([]*models.ApprovalRequest, error)
+	FindByID(context.Context, uuid.UUID, uuid.UUID) (*models.ApprovalRequest, error)
+	FindByEntity(context.Context, uuid.UUID, string, uuid.UUID) (*models.ApprovalRequest, error)
+	SubmitJournal(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, *models.AuditLog) (*models.ApprovalRequest, error)
+	TransitionJournalByID(context.Context, uuid.UUID, uuid.UUID, string, uuid.UUID, string, *models.AuditLog) (*models.ApprovalRequest, error)
+	TransitionJournalByEntry(context.Context, uuid.UUID, uuid.UUID, string, uuid.UUID, string, *models.AuditLog) (*models.ApprovalRequest, error)
 }
 
-func NewApprovalService(repo *repository.ApprovalRepository, audit *AuditService) *ApprovalService {
-	return &ApprovalService{repo: repo, audit: audit}
+type JournalApprovalWorkflow interface {
+	SubmitJournal(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, string) (*models.ApprovalRequest, error)
+	ApproveJournal(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, string) (*models.ApprovalRequest, error)
+	PostJournal(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, string) (*models.ApprovalRequest, error)
+	CancelJournal(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, string) (*models.ApprovalRequest, error)
+}
+
+// ApprovalService owns the journal approval workflow shared by approval and journal routes.
+type ApprovalService struct {
+	repo ApprovalWorkflowStore
+}
+
+func NewApprovalService(repo ApprovalWorkflowStore, _ ...*AuditService) *ApprovalService {
+	return &ApprovalService{repo: repo}
 }
 
 type SubmitApprovalInput struct {
@@ -34,32 +50,45 @@ type SubmitApprovalInput struct {
 	AmountLKR  decimal.Decimal `json:"amount_lkr"`
 }
 
-// Submit creates a new approval request in pending_approval state and logs BUS.SUBMIT.
-func (s *ApprovalService) Submit(ctx context.Context, actorID, tenantID uuid.UUID, actorEmail, actorRole string, in SubmitApprovalInput) (*models.ApprovalRequest, error) {
+// Submit creates a queue request from a persisted journal entry.
+func (s *ApprovalService) Submit(
+	ctx context.Context,
+	actorID, tenantID uuid.UUID,
+	actorEmail, actorRole string,
+	in SubmitApprovalInput,
+) (*models.ApprovalRequest, error) {
 	entityType := strings.ToLower(strings.TrimSpace(in.EntityType))
-	if !models.IsValidApprovalEntity(entityType) || in.EntityID == uuid.Nil || in.AmountLKR.IsNegative() {
+	if !models.IsValidApprovalEntity(entityType) {
+		return nil, ErrUnsupportedApprovalEntity
+	}
+	if in.EntityID == uuid.Nil || in.AmountLKR.IsNegative() {
 		return nil, ErrInvalidInput
 	}
+	return s.submitJournal(ctx, actorID, tenantID, in.EntityID, actorEmail, actorRole)
+}
 
-	req := &models.ApprovalRequest{
-		TenantID:    tenantID,
-		EntityType:  entityType,
-		EntityID:    in.EntityID,
-		State:       models.ApprovalStatePendingApproval,
-		Summary:     strings.TrimSpace(in.Summary),
-		AmountLKR:   in.AmountLKR,
-		SubmittedBy: actorID,
+func (s *ApprovalService) SubmitJournal(
+	ctx context.Context,
+	actorID, tenantID, entryID uuid.UUID,
+	actorEmail, actorRole string,
+) (*models.ApprovalRequest, error) {
+	return s.submitJournal(ctx, actorID, tenantID, entryID, actorEmail, actorRole)
+}
+
+func (s *ApprovalService) submitJournal(
+	ctx context.Context,
+	actorID, tenantID, entryID uuid.UUID,
+	actorEmail, actorRole string,
+) (*models.ApprovalRequest, error) {
+	if !models.HasPermission(actorRole, models.PermJournalWrite) {
+		return nil, ErrAccountingForbidden
 	}
-
-	if err := s.repo.Create(ctx, req); err != nil {
-		return nil, err
+	if actorID == uuid.Nil || tenantID == uuid.Nil || entryID == uuid.Nil {
+		return nil, ErrInvalidInput
 	}
-
-	s.logAudit(ctx, tenantID, actorID, actorEmail, actorRole, "BUS.SUBMIT", entityType, in.EntityID.String(), "SUBMIT", map[string]any{
-		"approval_id": req.ID.String(),
-		"amount_lkr":  req.AmountLKR.String(),
-	})
-	return req, nil
+	audit := approvalAudit(tenantID, actorID, actorEmail, actorRole, "ACC.JOURNAL_SUBMITTED", entryID, "SUBMIT")
+	req, err := s.repo.SubmitJournal(ctx, tenantID, entryID, actorID, audit)
+	return req, normalizeApprovalWorkflowError(err)
 }
 
 // List returns the tenant's approval queue, optionally filtered by state.
@@ -72,135 +101,203 @@ func (s *ApprovalService) GetByID(ctx context.Context, tenantID, approvalID uuid
 	return s.repo.FindByID(ctx, tenantID, approvalID)
 }
 
-// Approve transitions a pending_approval request to approved, enforcing separation of duties and logging BUS.APPROVE.
-func (s *ApprovalService) Approve(ctx context.Context, actorID, tenantID uuid.UUID, actorEmail, actorRole string, approvalID uuid.UUID) (*models.ApprovalRequest, error) {
-	current, err := s.repo.FindByID(ctx, tenantID, approvalID)
-	if err != nil {
-		return nil, err
-	}
-	// Separation of duties: staff cannot approve their own submission (firm_admin & product_owner may override).
-	if current.SubmittedBy == actorID && actorRole != models.RoleFirmAdmin && actorRole != models.RoleProductOwner {
-		return nil, ErrSelfApproval
-	}
-	if !models.CanTransitionApproval(current.State, models.ApprovalStateApproved) {
-		return nil, ErrInvalidTransition
-	}
-
-	updated, err := s.repo.Transition(ctx, tenantID, approvalID, models.ApprovalStateApproved, &actorID, nil, "")
-	if err != nil {
-		return nil, err
-	}
-
-	s.logAudit(ctx, tenantID, actorID, actorEmail, actorRole, "BUS.APPROVE", updated.EntityType, updated.EntityID.String(), "APPROVE", map[string]any{
-		"approval_id": updated.ID.String(),
-		"from_state":  current.State,
-		"to_state":    updated.State,
-	})
-	return updated, nil
+func (s *ApprovalService) Approve(
+	ctx context.Context,
+	actorID, tenantID uuid.UUID,
+	actorEmail, actorRole string,
+	approvalID uuid.UUID,
+) (*models.ApprovalRequest, error) {
+	return s.transition(ctx, actorID, tenantID, approvalID, uuid.Nil, false, actorEmail, actorRole,
+		models.ApprovalStateApproved, "")
 }
 
-// Reject transitions a pending_approval request to rejected with a mandatory reason and logs BUS.REJECT.
-func (s *ApprovalService) Reject(ctx context.Context, actorID, tenantID uuid.UUID, actorEmail, actorRole string, approvalID uuid.UUID, reason string) (*models.ApprovalRequest, error) {
+func (s *ApprovalService) Reject(
+	ctx context.Context,
+	actorID, tenantID uuid.UUID,
+	actorEmail, actorRole string,
+	approvalID uuid.UUID,
+	reason string,
+) (*models.ApprovalRequest, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		return nil, ErrInvalidInput
 	}
-	current, err := s.repo.FindByID(ctx, tenantID, approvalID)
+	return s.transition(ctx, actorID, tenantID, approvalID, uuid.Nil, false, actorEmail, actorRole,
+		models.ApprovalStateRejected, reason)
+}
+
+func (s *ApprovalService) Post(
+	ctx context.Context,
+	actorID, tenantID uuid.UUID,
+	actorEmail, actorRole string,
+	approvalID uuid.UUID,
+) (*models.ApprovalRequest, error) {
+	return s.transition(ctx, actorID, tenantID, approvalID, uuid.Nil, false, actorEmail, actorRole,
+		models.ApprovalStatePosted, "")
+}
+
+func (s *ApprovalService) Cancel(
+	ctx context.Context,
+	actorID, tenantID uuid.UUID,
+	actorEmail, actorRole string,
+	approvalID uuid.UUID,
+) (*models.ApprovalRequest, error) {
+	return s.transition(ctx, actorID, tenantID, approvalID, uuid.Nil, false, actorEmail, actorRole,
+		models.ApprovalStateCancelled, "")
+}
+
+func (s *ApprovalService) Resubmit(
+	ctx context.Context,
+	actorID, tenantID uuid.UUID,
+	actorEmail, actorRole string,
+	approvalID uuid.UUID,
+) (*models.ApprovalRequest, error) {
+	return s.transition(ctx, actorID, tenantID, approvalID, uuid.Nil, false, actorEmail, actorRole,
+		models.ApprovalStatePendingApproval, "")
+}
+
+func (s *ApprovalService) ApproveJournal(
+	ctx context.Context,
+	actorID, tenantID, entryID uuid.UUID,
+	actorEmail, actorRole string,
+) (*models.ApprovalRequest, error) {
+	return s.transition(ctx, actorID, tenantID, uuid.Nil, entryID, true, actorEmail, actorRole,
+		models.ApprovalStateApproved, "")
+}
+
+func (s *ApprovalService) PostJournal(
+	ctx context.Context,
+	actorID, tenantID, entryID uuid.UUID,
+	actorEmail, actorRole string,
+) (*models.ApprovalRequest, error) {
+	return s.transition(ctx, actorID, tenantID, uuid.Nil, entryID, true, actorEmail, actorRole,
+		models.ApprovalStatePosted, "")
+}
+
+func (s *ApprovalService) CancelJournal(
+	ctx context.Context,
+	actorID, tenantID, entryID uuid.UUID,
+	actorEmail, actorRole string,
+) (*models.ApprovalRequest, error) {
+	return s.transition(ctx, actorID, tenantID, uuid.Nil, entryID, true, actorEmail, actorRole,
+		models.ApprovalStateCancelled, "")
+}
+
+func (s *ApprovalService) transition(
+	ctx context.Context,
+	actorID, tenantID, approvalID, entryID uuid.UUID,
+	byEntry bool,
+	actorEmail, actorRole, newState, rejectionReason string,
+) (*models.ApprovalRequest, error) {
+	permission := models.PermJournalWrite
+	if newState == models.ApprovalStateApproved || newState == models.ApprovalStateRejected {
+		permission = models.PermJournalApprove
+	} else if newState == models.ApprovalStatePosted {
+		permission = models.PermJournalPost
+	}
+	if !models.HasPermission(actorRole, permission) {
+		return nil, ErrAccountingForbidden
+	}
+	if actorID == uuid.Nil || tenantID == uuid.Nil || (!byEntry && approvalID == uuid.Nil) || (byEntry && entryID == uuid.Nil) {
+		return nil, ErrInvalidInput
+	}
+
+	var current *models.ApprovalRequest
+	var err error
+	if byEntry {
+		current, err = s.repo.FindByEntity(ctx, tenantID, "journal_entry", entryID)
+	} else {
+		current, err = s.repo.FindByID(ctx, tenantID, approvalID)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if !models.CanTransitionApproval(current.State, models.ApprovalStateRejected) {
+	if current.EntityType != "journal_entry" {
+		return nil, ErrUnsupportedApprovalEntity
+	}
+	if newState == models.ApprovalStateApproved &&
+		current.SubmittedBy == actorID && actorRole != models.RoleFirmAdmin && actorRole != models.RoleProductOwner {
+		return nil, ErrSelfApproval
+	}
+	if !models.CanTransitionApproval(current.State, newState) {
 		return nil, ErrInvalidTransition
 	}
 
-	updated, err := s.repo.Transition(ctx, tenantID, approvalID, models.ApprovalStateRejected, nil, nil, reason)
-	if err != nil {
-		return nil, err
+	eventType, action := approvalAuditAction(newState)
+	audit := approvalAudit(tenantID, actorID, actorEmail, actorRole, eventType, current.EntityID, action)
+	audit.Metadata["approval_id"] = current.ID.String()
+	audit.Metadata["from_state"] = current.State
+	audit.Metadata["to_state"] = newState
+	if rejectionReason != "" {
+		audit.Metadata["reason"] = rejectionReason
 	}
 
-	s.logAudit(ctx, tenantID, actorID, actorEmail, actorRole, "BUS.REJECT", updated.EntityType, updated.EntityID.String(), "REJECT", map[string]any{
-		"approval_id": updated.ID.String(),
-		"reason":      reason,
-	})
-	return updated, nil
+	if byEntry {
+		req, err := s.repo.TransitionJournalByEntry(ctx, tenantID, entryID, newState, actorID, rejectionReason, audit)
+		return req, normalizeApprovalWorkflowError(err)
+	}
+	req, err := s.repo.TransitionJournalByID(ctx, tenantID, approvalID, newState, actorID, rejectionReason, audit)
+	return req, normalizeApprovalWorkflowError(err)
 }
 
-// Post transitions an approved request to posted (final, immutable state) and logs BUS.POST.
-func (s *ApprovalService) Post(ctx context.Context, actorID, tenantID uuid.UUID, actorEmail, actorRole string, approvalID uuid.UUID) (*models.ApprovalRequest, error) {
-	current, err := s.repo.FindByID(ctx, tenantID, approvalID)
-	if err != nil {
-		return nil, err
+func normalizeApprovalWorkflowError(err error) error {
+	switch {
+	case errors.Is(err, repository.ErrInvalidApprovalTransition):
+		return ErrInvalidTransition
+	case errors.Is(err, repository.ErrUnsupportedApprovalEntity):
+		return ErrUnsupportedApprovalEntity
+	default:
+		return err
 	}
-	if !models.CanTransitionApproval(current.State, models.ApprovalStatePosted) {
-		return nil, ErrInvalidTransition
-	}
-
-	updated, err := s.repo.Transition(ctx, tenantID, approvalID, models.ApprovalStatePosted, nil, &actorID, "")
-	if err != nil {
-		return nil, err
-	}
-
-	s.logAudit(ctx, tenantID, actorID, actorEmail, actorRole, "BUS.POST", updated.EntityType, updated.EntityID.String(), "POST", map[string]any{
-		"approval_id": updated.ID.String(),
-	})
-	return updated, nil
 }
 
-// Cancel transitions a non-posted request to cancelled and logs BUS.CANCEL.
-func (s *ApprovalService) Cancel(ctx context.Context, actorID, tenantID uuid.UUID, actorEmail, actorRole string, approvalID uuid.UUID) (*models.ApprovalRequest, error) {
-	current, err := s.repo.FindByID(ctx, tenantID, approvalID)
-	if err != nil {
-		return nil, err
-	}
-	if !models.CanTransitionApproval(current.State, models.ApprovalStateCancelled) {
-		return nil, ErrInvalidTransition
-	}
-
-	updated, err := s.repo.Transition(ctx, tenantID, approvalID, models.ApprovalStateCancelled, nil, nil, "")
-	if err != nil {
-		return nil, err
-	}
-
-	s.logAudit(ctx, tenantID, actorID, actorEmail, actorRole, "BUS.CANCEL", updated.EntityType, updated.EntityID.String(), "CANCEL", map[string]any{
-		"approval_id": updated.ID.String(),
-	})
-	return updated, nil
-}
-
-// Resubmit transitions a rejected approval request back to pending_approval after corrections.
-func (s *ApprovalService) Resubmit(ctx context.Context, actorID, tenantID uuid.UUID, actorEmail, actorRole string, approvalID uuid.UUID) (*models.ApprovalRequest, error) {
-	current, err := s.repo.FindByID(ctx, tenantID, approvalID)
-	if err != nil {
-		return nil, err
-	}
-	if !models.CanTransitionApproval(current.State, models.ApprovalStatePendingApproval) {
-		return nil, ErrInvalidTransition
-	}
-	updated, err := s.repo.Transition(ctx, tenantID, approvalID, models.ApprovalStatePendingApproval, nil, nil, "")
-	if err != nil {
-		return nil, err
-	}
-	s.logAudit(ctx, tenantID, actorID, actorEmail, actorRole, "BUS.SUBMIT", updated.EntityType, updated.EntityID.String(), "SUBMIT", map[string]any{
-		"approval_id": updated.ID.String(),
-		"resubmitted": true,
-	})
-	return updated, nil
-}
-
-func (s *ApprovalService) logAudit(ctx context.Context, tenantID, actorID uuid.UUID, email, role, eventType, resourceType, resourceID, action string, meta map[string]any) {
-	if s.audit == nil {
-		return
-	}
-	_ = s.audit.Log(ctx, &models.AuditLog{
+func approvalAudit(
+	tenantID, actorID uuid.UUID,
+	actorEmail, actorRole, eventType string,
+	entryID uuid.UUID,
+	action string,
+) *models.AuditLog {
+	return &models.AuditLog{
 		TenantID:     tenantID,
 		EventType:    eventType,
 		ActorID:      &actorID,
-		ActorEmail:   email,
-		ActorRole:    role,
-		ResourceType: resourceType,
-		ResourceID:   resourceID,
+		ActorEmail:   actorEmail,
+		ActorRole:    actorRole,
+		ResourceType: "journal_entry",
+		ResourceID:   entryID.String(),
 		Action:       action,
 		Status:       "success",
-		Metadata:     meta,
-	})
+		Metadata:     map[string]any{},
+	}
 }
+
+func approvalAuditAction(state string) (string, string) {
+	switch state {
+	case models.ApprovalStateApproved:
+		return "ACC.JOURNAL_APPROVED", "APPROVE"
+	case models.ApprovalStateRejected:
+		return "ACC.JOURNAL_REJECTED", "REJECT"
+	case models.ApprovalStatePosted:
+		return "ACC.JOURNAL_POSTED", "POST"
+	case models.ApprovalStateCancelled:
+		return "ACC.JOURNAL_CANCELLED", "CANCEL"
+	default:
+		return "ACC.JOURNAL_SUBMITTED", "SUBMIT"
+	}
+}
+
+func (s *ApprovalService) RejectJournal(
+	ctx context.Context,
+	actorID, tenantID, entryID uuid.UUID,
+	actorEmail, actorRole, reason string,
+) (*models.ApprovalRequest, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return nil, ErrInvalidInput
+	}
+	return s.transition(ctx, actorID, tenantID, uuid.Nil, entryID, true, actorEmail, actorRole,
+		models.ApprovalStateRejected, reason)
+}
+
+var _ JournalApprovalWorkflow = (*ApprovalService)(nil)
+var _ ApprovalWorkflowStore = (*repository.ApprovalRepository)(nil)

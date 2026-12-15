@@ -131,45 +131,6 @@ func (r *JournalRepository) FindByID(ctx context.Context, tenantID, id uuid.UUID
 	return entry, nil
 }
 
-// Transition applies one legal lifecycle transition. PostgreSQL rechecks balance at
-// transaction commit when the state enters pending_approval, approved, or posted.
-func (r *JournalRepository) Transition(
-	ctx context.Context,
-	tenantID, id uuid.UUID,
-	from, to models.JournalState,
-	actorID uuid.UUID,
-) error {
-	if !models.CanTransitionJournal(from, to) {
-		return errors.New("invalid journal state transition")
-	}
-	return r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		var approvedBy, postedBy *uuid.UUID
-		if to == models.JournalStateApproved {
-			approvedBy = &actorID
-		}
-		if to == models.JournalStatePosted {
-			postedBy = &actorID
-		}
-		tag, err := tx.Exec(ctx, `
-			UPDATE journal_entries
-			SET state = $3,
-			    approved_by = COALESCE($4, approved_by),
-			    approved_at = CASE WHEN $4 IS NOT NULL THEN NOW() ELSE approved_at END,
-			    posted_by = COALESCE($5, posted_by),
-			    posted_at = CASE WHEN $5 IS NOT NULL THEN NOW() ELSE posted_at END,
-			    updated_at = NOW()
-			WHERE id = $1 AND tenant_id = $2 AND state = $6
-		`, id, tenantID, to, approvedBy, postedBy, from)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return ErrNotFound
-		}
-		return nil
-	})
-}
-
 func accountIDs(lines []models.JournalLineItem) []uuid.UUID {
 	ids := make([]uuid.UUID, len(lines))
 	for i, line := range lines {

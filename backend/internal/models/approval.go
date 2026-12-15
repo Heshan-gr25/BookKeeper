@@ -18,12 +18,7 @@ const (
 
 // IsValidApprovalEntity reports whether entityType can enter the approval queue.
 func IsValidApprovalEntity(entityType string) bool {
-	switch entityType {
-	case "journal_entry", "invoice", "petty_cash", "adjustment":
-		return true
-	default:
-		return false
-	}
+	return entityType == "journal_entry"
 }
 
 // CanTransitionApproval enforces the strict accounting approval state machine:

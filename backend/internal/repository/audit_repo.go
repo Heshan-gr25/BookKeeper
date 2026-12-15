@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -22,28 +23,43 @@ func NewAuditRepository(db *database.DB) *AuditRepository {
 
 // Append inserts a single immutable audit event into audit_logs.
 func (r *AuditRepository) Append(ctx context.Context, entry *models.AuditLog) error {
-	beforeBytes, _ := marshalOptionalJSON(entry.BeforeJSON)
-	afterBytes, _ := marshalOptionalJSON(entry.AfterJSON)
-	metaBytes, _ := json.Marshal(entry.Metadata)
+	if entry == nil {
+		return errors.New("audit entry is required")
+	}
+	return r.db.WithTenantTx(ctx, entry.TenantID, func(tx pgx.Tx) error {
+		return appendAuditTx(ctx, tx, entry)
+	})
+}
+
+func appendAuditTx(ctx context.Context, tx pgx.Tx, entry *models.AuditLog) error {
+	beforeBytes, err := marshalOptionalJSON(entry.BeforeJSON)
+	if err != nil {
+		return err
+	}
+	afterBytes, err := marshalOptionalJSON(entry.AfterJSON)
+	if err != nil {
+		return err
+	}
+	metaBytes, err := json.Marshal(entry.Metadata)
+	if err != nil {
+		return err
+	}
 	if len(metaBytes) == 0 || string(metaBytes) == "null" {
 		metaBytes = []byte("{}")
 	}
-
-	return r.db.WithTenantTx(ctx, entry.TenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `
-			INSERT INTO audit_logs (
-				tenant_id, event_type, actor_id, actor_email, actor_role,
-				resource_type, resource_id, action, status,
-				ip_address, user_agent, before_json, after_json, metadata
-			)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-			RETURNING id, created_at
-		`,
-			entry.TenantID, entry.EventType, entry.ActorID, entry.ActorEmail, entry.ActorRole,
-			entry.ResourceType, entry.ResourceID, entry.Action, entry.Status,
-			entry.IPAddress, entry.UserAgent, beforeBytes, afterBytes, metaBytes,
-		).Scan(&entry.ID, &entry.CreatedAt)
-	})
+	return tx.QueryRow(ctx, `
+		INSERT INTO audit_logs (
+			tenant_id, event_type, actor_id, actor_email, actor_role,
+			resource_type, resource_id, action, status,
+			ip_address, user_agent, before_json, after_json, metadata
+		)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+		RETURNING id, created_at
+	`,
+		entry.TenantID, entry.EventType, entry.ActorID, entry.ActorEmail, entry.ActorRole,
+		entry.ResourceType, entry.ResourceID, entry.Action, entry.Status,
+		entry.IPAddress, entry.UserAgent, beforeBytes, afterBytes, metaBytes,
+	).Scan(&entry.ID, &entry.CreatedAt)
 }
 
 // List returns tenant-scoped audit logs ordered newest-first with optional filters.

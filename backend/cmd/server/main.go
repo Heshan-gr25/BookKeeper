@@ -77,7 +77,7 @@ func main() {
 	authSvc := service.NewAuthService(authRepo, jwtMgr, auditSvc, cfg.JWTRefreshTTLDays, cfg.AppEnv)
 	subSvc := service.NewSubscriptionService(subRepo, authRepo, auditSvc)
 	approvalSvc := service.NewApprovalService(approvalRepo, auditSvc)
-	journalSvc := service.NewJournalService(journalRepo, auditSvc)
+	journalSvc := service.NewJournalService(journalRepo, auditSvc, approvalSvc)
 	workspaceSvc := service.NewWorkspaceService(workspaceRepo)
 
 	if err := authSvc.BootstrapProductOwner(ctx, cfg.ProductOwnerDomain, cfg.ProductOwnerEmail, cfg.ProductOwnerPassword); err != nil {

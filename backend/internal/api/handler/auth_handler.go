@@ -753,6 +753,8 @@ func (h *AuthHandler) ListMemberships(w http.ResponseWriter, r *http.Request) {
 
 func HandleServiceError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, service.ErrUnsupportedApprovalEntity):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 	case errors.Is(err, service.ErrInvalidInput),
 		errors.Is(err, service.ErrPasswordUnchanged),
 		errors.Is(err, utils.ErrWeakPassword),
