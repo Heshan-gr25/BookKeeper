@@ -330,21 +330,32 @@ func (s *AuthService) CreateChildTenant(ctx context.Context, actorRole string, a
 	if name == "" || (tenantType != models.TenantTypeBusiness && tenantType != models.TenantTypeBranch) {
 		return nil, ErrInvalidInput
 	}
-	// Business Owners can only create Branches inside their Business (never sibling Businesses).
-	if actorRole == models.RoleBusinessOwner && tenantType != models.TenantTypeBranch {
+	requiredPermission := models.PermBusinessesManage
+	if tenantType == models.TenantTypeBranch {
+		requiredPermission = models.PermBranchesManage
+	}
+	if !models.HasPermission(actorRole, requiredPermission) {
 		return nil, ErrForbiddenRole
 	}
 
 	effectiveParent := actorTenantID
 	if parentID != nil {
-		allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, *parentID)
+		effectiveParent = *parentID
+		allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, effectiveParent)
 		if err != nil {
 			return nil, err
 		}
 		if !allowed {
 			return nil, ErrForbiddenTenant
 		}
-		effectiveParent = *parentID
+	}
+
+	parent, err := s.repo.FindTenantByID(ctx, effectiveParent)
+	if err != nil {
+		return nil, err
+	}
+	if !models.CanCreateChildTenant(actorRole, parent.Type, tenantType) {
+		return nil, ErrForbiddenRole
 	}
 
 	return s.repo.CreateChildTenant(ctx, effectiveParent, tenantType, name)

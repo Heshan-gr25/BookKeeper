@@ -56,11 +56,13 @@ var roleRank = map[string]int{
 var rolePermissions = map[string][]string{
 	RoleProductOwner: {
 		PermFirmsManage, PermBusinessesManage, PermBranchesManage, PermUsersManage,
+		PermJournalWrite, PermJournalApprove, PermJournalPost,
 		PermReportsView, PermAuditView, PermSettingsManage, PermSubscriptionAdmin,
 	},
 	RoleFirmAdmin: {
 		PermBusinessesManage, PermBranchesManage, PermUsersManage,
-		PermJournalApprove, PermReportsView, PermAuditView, PermSubscriptionAdmin,
+		PermJournalWrite, PermJournalApprove, PermJournalPost,
+		PermReportsView, PermAuditView, PermSubscriptionAdmin,
 	},
 	RoleBusinessOwner: {
 		PermBranchesManage, PermUsersManage, PermJournalApprove,
@@ -116,6 +118,18 @@ func HasPermission(role, permission string) bool {
 		}
 	}
 	return false
+}
+
+// CanCreateChildTenant reports whether the actor can create a tenant of childType under parentType.
+func CanCreateChildTenant(actorRole, parentType, childType string) bool {
+	switch {
+	case parentType == TenantTypeFirm && childType == TenantTypeBusiness:
+		return HasPermission(actorRole, PermBusinessesManage)
+	case parentType == TenantTypeBusiness && childType == TenantTypeBranch:
+		return HasPermission(actorRole, PermBranchesManage)
+	default:
+		return false
+	}
 }
 
 // Tenant represents an organization node in the Firm -> Business -> Branch hierarchy.

@@ -5,13 +5,42 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/api/handler"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/middleware"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/repository"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/service"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/utils"
+	"github.com/google/uuid"
 )
+
+func TestCreateTenantRejectsBranchAdminBeforePersistence(t *testing.T) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			t.Fatalf("unauthorized tenant creation reached persistence: %v", recovered)
+		}
+	}()
+
+	authService := service.NewAuthService(nil, nil, nil, 30, "test")
+	authHandler := handler.NewAuthHandler(authService)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/tenants",
+		strings.NewReader(`{"type":"branch","name":"Unauthorized Branch"}`))
+	req = req.WithContext(middleware.WithAuthContext(req.Context(), &middleware.AuthContext{
+		UserID:   uuid.New(),
+		TenantID: uuid.New(),
+		Role:     models.RoleBranchAdmin,
+	}))
+	rec := httptest.NewRecorder()
+
+	authHandler.CreateTenant(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("CreateTenant status = %d, want %d", rec.Code, http.StatusForbidden)
+	}
+}
 
 func TestHandleServiceErrorStatusMapping(t *testing.T) {
 	cases := []struct {
