@@ -385,3 +385,4 @@ type JournalEntryService struct {
   3. Push the scoped branch to `origin`.
   4. Merge the scoped branch into `develop` and push `develop` to `origin`.
 - Never commit or push directly to `main`.
+- After every UI change in `web/`, rebuild and restart the `bookkeeper-web` Docker container (`docker compose up -d --build web`) so `localhost:3000` reflects the latest UI.

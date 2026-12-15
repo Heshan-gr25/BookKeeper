@@ -49,6 +49,7 @@ Book-Keeper: multi-tenant SaaS accounting platform (Sri Lanka, LKR, 15% VAT defa
 - Docs: NEVER edit original specification docs under `docs/01.*`–`docs/06.*`; put all new or updated development documentation in `docs/dev-docs/`.
 - Gitignore: always update `.gitignore` continuously as you develop whenever new tools, generated files, logs, build artifacts, or local-only folders are introduced.
 - Git workflow: for every completed and verified change, commit on a dedicated scoped branch (`feat/*`, `fix/*`, `polish/*`, `chore/*`) branched from `develop` (create the branch if it does not exist), push that branch to `origin`, then merge it into `develop` and push `develop` to `origin`. Never push directly to `main`.
+- Frontend Docker rebuild: after every UI change in `web/`, rebuild and restart the `bookkeeper-web` container (`docker compose up -d --build web`) so `localhost:3000` always serves the latest build.
 - Goose migrations: require `-- +goose Up`/`-- +goose Down`, and wrap PL/pgSQL `$$ ... $$` blocks in `-- +goose StatementBegin`/`-- +goose StatementEnd`.
 - Audit logs: `audit_logs.action` must be uppercase (`CREATE`, `READ`, `UPDATE`, `DELETE`, `SUBMIT`, `APPROVE`, `REJECT`, `POST`, `CANCEL`, `LOGIN`, `LOGOUT`).
 - Tenant isolation: never trust client `tenant_id`; read `middleware.FromContext(r.Context())` and wrap queries in `db.WithTenantTx(...)`.
