@@ -204,6 +204,12 @@ func (s *AuthService) Refresh(ctx context.Context, rawRefreshToken string) (*Aut
 	if err != nil || user.Status != "active" {
 		return nil, ErrUserInactive
 	}
+	if _, err := s.repo.VerifyAccessIdentity(ctx, user.ID, tenant.ID, user.Role); err != nil {
+		if errors.Is(err, models.ErrStaleAccessIdentity) {
+			return nil, ErrTenantInactive
+		}
+		return nil, err
+	}
 
 	return s.issueTokens(ctx, tenant, user)
 }
@@ -410,14 +416,12 @@ func (s *AuthService) CreateUser(ctx context.Context, actorID uuid.UUID, actorEm
 	if err != nil {
 		return nil, err
 	}
-	created, err := s.repo.CreateUser(ctx, targetTenant, email, hash, in.Role)
+	created, err := s.repo.CreateUserWithAudit(ctx, targetTenant, email, hash, in.Role, &models.AuditLog{
+		EventType: "DATA.USER_CREATE", ActorID: &actorID, ActorEmail: actorEmail, ActorRole: actorRole,
+		ResourceType: "users", Action: "CREATE", Status: "success",
+		Metadata: map[string]any{"email": email, "role": in.Role},
+	})
 	if err != nil {
-		return nil, err
-	}
-	if err := s.logAudit(ctx, targetTenant, &actorID, actorEmail, actorRole, "DATA.USER_CREATE", "users", created.ID.String(), "CREATE", "success", map[string]any{
-		"email": created.Email,
-		"role":  created.Role,
-	}); err != nil {
 		return nil, err
 	}
 	return created, nil
@@ -570,14 +574,12 @@ func (s *AuthService) AdminCreateUser(
 	if err != nil {
 		return nil, err
 	}
-	user, err := s.repo.CreateUser(ctx, targetTenantID, email, hash, role)
+	user, err := s.repo.CreateUserWithAudit(ctx, targetTenantID, email, hash, role, &models.AuditLog{
+		EventType: "USER.ADMIN_CREATE", ActorID: &actorID, ActorEmail: actorEmail, ActorRole: actorRole,
+		ResourceType: "users", Action: "CREATE", Status: "success",
+		Metadata: map[string]any{"email": email, "role": role},
+	})
 	if err != nil {
-		return nil, err
-	}
-	if err := s.logAudit(ctx, targetTenantID, &actorID, actorEmail, actorRole, "USER.ADMIN_CREATE", "users", user.ID.String(), "CREATE", "success", map[string]any{
-		"email": user.Email,
-		"role":  user.Role,
-	}); err != nil {
 		return nil, err
 	}
 	return user, nil

@@ -541,9 +541,21 @@ func (r *AuthRepository) CreateChildTenant(ctx context.Context, parentID uuid.UU
 
 // CreateUser inserts a new staff user with a bcrypt password hash inside tenantID.
 func (r *AuthRepository) CreateUser(ctx context.Context, tenantID uuid.UUID, email, passwordHash, role string) (*models.User, error) {
+	return r.createUser(ctx, tenantID, email, passwordHash, role, nil)
+}
+
+// CreateUserWithAudit inserts a new user and its audit event in one tenant transaction.
+func (r *AuthRepository) CreateUserWithAudit(ctx context.Context, tenantID uuid.UUID, email, passwordHash, role string, audit *models.AuditLog) (*models.User, error) {
+	if audit == nil {
+		return nil, errors.New("audit entry is required")
+	}
+	return r.createUser(ctx, tenantID, email, passwordHash, role, audit)
+}
+
+func (r *AuthRepository) createUser(ctx context.Context, tenantID uuid.UUID, email, passwordHash, role string, audit *models.AuditLog) (*models.User, error) {
 	user := &models.User{}
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `
+		if err := tx.QueryRow(ctx, `
 			INSERT INTO users (tenant_id, email, password_hash, role, status, must_change_password)
 			VALUES ($1, $2, $3, $4, 'active', TRUE)
 			RETURNING id, tenant_id, email, password_hash, role, status, failed_login_attempts, locked_until, must_change_password, mfa_enabled, created_at, last_login_at
@@ -551,7 +563,15 @@ func (r *AuthRepository) CreateUser(ctx context.Context, tenantID uuid.UUID, ema
 			&user.ID, &user.TenantID, &user.Email, &user.PasswordHash,
 			&user.Role, &user.Status, &user.FailedLoginAttempts, &user.LockedUntil,
 			&user.MustChangePassword, &user.MFAEnabled, &user.CreatedAt, &user.LastLoginAt,
-		)
+		); err != nil {
+			return err
+		}
+		if audit == nil {
+			return nil
+		}
+		audit.TenantID = tenantID
+		audit.ResourceID = user.ID.String()
+		return appendAuditTx(ctx, tx, audit)
 	})
 	if err != nil {
 		return nil, mapPGError(err)
