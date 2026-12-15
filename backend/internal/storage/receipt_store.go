@@ -45,27 +45,81 @@ func sanitizeFilename(filename string) (string, error) {
 	return clean, nil
 }
 
-func (s *LocalReceiptStore) Save(_ context.Context, filename string, r io.Reader) (string, error) {
+func (s *LocalReceiptStore) Save(ctx context.Context, filename string, r io.Reader) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	clean, err := sanitizeFilename(filename)
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(s.BaseDir, 0o755); err != nil {
+	if err := os.MkdirAll(s.BaseDir, 0o750); err != nil {
 		return "", fmt.Errorf("prepare receipt storage: %w", err)
 	}
-	dst, err := os.Create(filepath.Join(s.BaseDir, clean))
+	path := filepath.Join(s.BaseDir, clean)
+	dst, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
 	if err != nil {
 		return "", fmt.Errorf("create receipt file: %w", err)
 	}
-	defer dst.Close()
 
-	if _, err := io.Copy(dst, r); err != nil {
-		return "", fmt.Errorf("write receipt file: %w", err)
+	buf := make([]byte, 32*1024)
+	for {
+		if err := ctx.Err(); err != nil {
+			_ = dst.Close()
+			_ = os.Remove(path)
+			return "", err
+		}
+
+		n, readErr := r.Read(buf)
+		if err := ctx.Err(); err != nil {
+			_ = dst.Close()
+			_ = os.Remove(path)
+			return "", err
+		}
+		if n > 0 {
+			written, writeErr := dst.Write(buf[:n])
+			if writeErr != nil {
+				_ = dst.Close()
+				_ = os.Remove(path)
+				return "", fmt.Errorf("write receipt file: %w", writeErr)
+			}
+			if written != n {
+				_ = dst.Close()
+				_ = os.Remove(path)
+				return "", fmt.Errorf("write receipt file: %w", io.ErrShortWrite)
+			}
+			if err := ctx.Err(); err != nil {
+				_ = dst.Close()
+				_ = os.Remove(path)
+				return "", err
+			}
+		}
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
+			_ = dst.Close()
+			_ = os.Remove(path)
+			return "", fmt.Errorf("write receipt file: %w", readErr)
+		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		_ = dst.Close()
+		_ = os.Remove(path)
+		return "", err
+	}
+	if err := dst.Close(); err != nil {
+		_ = os.Remove(path)
+		return "", fmt.Errorf("close receipt file: %w", err)
 	}
 	return strings.TrimRight(s.URLPrefix, "/") + "/" + clean, nil
 }
 
-func (s *LocalReceiptStore) Open(_ context.Context, filename string) (io.ReadCloser, error) {
+func (s *LocalReceiptStore) Open(ctx context.Context, filename string) (io.ReadCloser, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	clean, err := sanitizeFilename(filename)
 	if err != nil {
 		return nil, err
