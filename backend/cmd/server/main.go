@@ -40,19 +40,31 @@ func main() {
 	slog.SetDefault(logger)
 
 	// 2. Connect to PostgreSQL and apply embedded SQL migrations in lexical order.
-	db, err := database.Connect(ctx, cfg.DatabaseURL)
-	if err != nil {
-		logger.Error("database connection failed", slog.Any("error", err))
+	if err := cfg.ValidateServer(); err != nil {
+		logger.Error("database configuration rejected", slog.Any("error", err))
 		os.Exit(1)
 	}
-	defer db.Close()
 
 	if cfg.AutoMigrate {
-		if err := db.RunMigrations(ctx); err != nil {
+		migrationDB, err := database.Connect(ctx, cfg.MigrationDatabaseURL)
+		if err != nil {
+			logger.Error("migration database connection failed", slog.Any("error", err))
+			os.Exit(1)
+		}
+		if err := migrationDB.RunMigrations(ctx); err != nil {
+			migrationDB.Close()
 			logger.Error("database migrations failed", slog.Any("error", err))
 			os.Exit(1)
 		}
+		migrationDB.Close()
 	}
+
+	db, err := database.Connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		logger.Error("runtime database connection failed", slog.Any("error", err))
+		os.Exit(1)
+	}
+	defer db.Close()
 
 	// 3. Initialize RS256 JWT manager (loads PEM keys from env or generates a dev keypair).
 	jwtMgr, err := utils.NewJWTManager(
@@ -98,15 +110,15 @@ func main() {
 	tenantInspectHandler := handler.NewTenantInspectHandler(db, auditSvc)
 
 	router := api.NewRouter(cfg, &api.Dependencies{
-		JWTManager:          jwtMgr,
-		SubscriptionChecker: cachedSubChecker,
-		RateLimitStore:      middleware.NewMemoryRateLimitStore(),
-		AuthHandler:         authHandler,
-		AuditHandler:        auditHandler,
-		SubscriptionHandler: subHandler,
-		ApprovalHandler:     approvalHandler,
-		JournalHandler:      journalHandler,
-		WorkspaceHandler:    workspaceHandler,
+		JWTManager:           jwtMgr,
+		SubscriptionChecker:  cachedSubChecker,
+		RateLimitStore:       middleware.NewMemoryRateLimitStore(),
+		AuthHandler:          authHandler,
+		AuditHandler:         auditHandler,
+		SubscriptionHandler:  subHandler,
+		ApprovalHandler:      approvalHandler,
+		JournalHandler:       journalHandler,
+		WorkspaceHandler:     workspaceHandler,
 		SystemAdminHandler:   systemAdminHandler,
 		TenantInspectHandler: tenantInspectHandler,
 	})

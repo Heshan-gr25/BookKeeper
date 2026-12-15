@@ -30,14 +30,29 @@ pnpm type-check
 docker compose --profile local-db up -d
 docker compose ps
 
-# 2. Start Go API (auto-applies Goose migrations 001–006 on startup)
+# 2. Start Goose migrations separately (recommended for production)
 cd backend
+go run ./cmd/migrate
+
+# 3. Start Go API with the runtime database URL
+set AUTO_MIGRATE=false
 go run ./cmd/server
 
-# 3. In a second terminal, start Next.js frontend
+# 4. In a second terminal, start Next.js frontend
 cd web
 pnpm dev
 ```
+
+Database connection split:
+
+- `DATABASE_URL` is used only by API runtime queries.
+- `MIGRATION_DATABASE_URL` is used by Goose, automatic migrations, and local seed
+  data.
+- Local development may omit `MIGRATION_DATABASE_URL`; config falls back to
+  `DATABASE_URL` only when `APP_ENV=development`.
+- Production must set both URLs and keep `AUTO_MIGRATE=true` on only when they
+  differ. The supported production deployment uses `AUTO_MIGRATE=false`, runs
+  `go run ./cmd/migrate` first, and then starts the API.
 
 - Backend health: `http://localhost:8080/api/v1/health`
 - Frontend app: `http://localhost:3000`
