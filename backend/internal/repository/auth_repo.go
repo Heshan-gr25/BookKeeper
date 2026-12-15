@@ -336,6 +336,18 @@ func (r *AuthRepository) ListUsers(ctx context.Context, tenantID uuid.UUID) ([]*
 
 // UpdateUserStatus updates a user's active/inactive status and revokes refresh tokens on deactivation.
 func (r *AuthRepository) UpdateUserStatus(ctx context.Context, tenantID, userID uuid.UUID, status string) (*models.User, error) {
+	return r.updateUserStatus(ctx, tenantID, userID, status, nil)
+}
+
+// UpdateUserStatusWithAudit updates a user's status and writes its audit event atomically.
+func (r *AuthRepository) UpdateUserStatusWithAudit(ctx context.Context, tenantID, userID uuid.UUID, status string, audit *models.AuditLog) (*models.User, error) {
+	if audit == nil {
+		return nil, errors.New("audit entry is required")
+	}
+	return r.updateUserStatus(ctx, tenantID, userID, status, audit)
+}
+
+func (r *AuthRepository) updateUserStatus(ctx context.Context, tenantID, userID uuid.UUID, status string, audit *models.AuditLog) (*models.User, error) {
 	user := &models.User{}
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `
@@ -355,9 +367,16 @@ func (r *AuthRepository) UpdateUserStatus(ctx context.Context, tenantID, userID 
 				UPDATE refresh_tokens SET revoked_at = NOW()
 				WHERE user_id = $1 AND revoked_at IS NULL
 			`, userID)
-			return err
+			if err != nil {
+				return err
+			}
 		}
-		return nil
+		if audit == nil {
+			return nil
+		}
+		audit.TenantID = tenantID
+		audit.ResourceID = user.ID.String()
+		return appendAuditTx(ctx, tx, audit)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -582,6 +601,18 @@ func (r *AuthRepository) createUser(ctx context.Context, tenantID uuid.UUID, ema
 
 // UpdateUserRole changes a user's RBAC role and revokes active refresh tokens so new permissions take effect immediately.
 func (r *AuthRepository) UpdateUserRole(ctx context.Context, tenantID, userID uuid.UUID, newRole string) (*models.User, error) {
+	return r.updateUserRole(ctx, tenantID, userID, newRole, nil)
+}
+
+// UpdateUserRoleWithAudit changes a user's role, revokes refresh tokens, and audits atomically.
+func (r *AuthRepository) UpdateUserRoleWithAudit(ctx context.Context, tenantID, userID uuid.UUID, newRole string, audit *models.AuditLog) (*models.User, error) {
+	if audit == nil {
+		return nil, errors.New("audit entry is required")
+	}
+	return r.updateUserRole(ctx, tenantID, userID, newRole, audit)
+}
+
+func (r *AuthRepository) updateUserRole(ctx context.Context, tenantID, userID uuid.UUID, newRole string, audit *models.AuditLog) (*models.User, error) {
 	user := &models.User{}
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `
@@ -600,7 +631,15 @@ func (r *AuthRepository) UpdateUserRole(ctx context.Context, tenantID, userID uu
 			UPDATE refresh_tokens SET revoked_at = NOW()
 			WHERE user_id = $1 AND revoked_at IS NULL
 		`, userID)
-		return err
+		if err != nil {
+			return err
+		}
+		if audit == nil {
+			return nil
+		}
+		audit.TenantID = tenantID
+		audit.ResourceID = user.ID.String()
+		return appendAuditTx(ctx, tx, audit)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound

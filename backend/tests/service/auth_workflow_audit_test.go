@@ -77,6 +77,110 @@ func TestAuthServiceCreateUserRollsBackWhenAuditFails(t *testing.T) {
 	}
 }
 
+func TestAuthServiceUpdateUserStatusRollsBackWhenAuditFails(t *testing.T) {
+	db := connectAuthWorkflowTestDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	firmID, _, branchID, targetUserID := createAuthWorkflowFixture(t, ctx, db)
+
+	authRepo := repository.NewAuthRepository(db)
+	auth := service.NewAuthService(
+		authRepo, nil,
+		service.NewAuditService(repository.NewAuditRepository(db), authRepo),
+		30, "test",
+	)
+	tokenHash := "status-audit-rollback-" + uuid.NewString()
+	if err := authRepo.SaveRefreshToken(ctx, branchID, targetUserID, tokenHash, time.Now().Add(time.Hour)); err != nil {
+		t.Fatalf("create target refresh token: %v", err)
+	}
+
+	if _, err := auth.UpdateUserStatus(ctx, uuid.New(), "missing-actor@example.test", models.RoleFirmAdmin,
+		firmID, targetUserID, "inactive"); err == nil {
+		t.Fatal("status update succeeded despite audit actor foreign-key failure")
+	}
+	var status string
+	if err := db.Pool.QueryRow(ctx, "SELECT status FROM users WHERE id = $1", targetUserID).Scan(&status); err != nil {
+		t.Fatalf("read user status after audit failure: %v", err)
+	}
+	if status != "active" {
+		t.Fatalf("user status = %q after audit failure, want active", status)
+	}
+	assertRefreshTokenUnrevoked(t, ctx, db, tokenHash)
+}
+
+func TestAuthServiceUpdateUserRoleAuditsBeforeRevokingRefreshTokens(t *testing.T) {
+	db := connectAuthWorkflowTestDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	firmID, _, branchID, targetUserID := createAuthWorkflowFixture(t, ctx, db)
+
+	authRepo := repository.NewAuthRepository(db)
+	auth := service.NewAuthService(
+		authRepo, nil,
+		service.NewAuditService(repository.NewAuditRepository(db), authRepo),
+		30, "test",
+	)
+	tokenHash := "role-audit-rollback-" + uuid.NewString()
+	if err := authRepo.SaveRefreshToken(ctx, branchID, targetUserID, tokenHash, time.Now().Add(time.Hour)); err != nil {
+		t.Fatalf("create target refresh token: %v", err)
+	}
+
+	if _, err := auth.UpdateUserRole(ctx, uuid.New(), "missing-actor@example.test", models.RoleFirmAdmin,
+		firmID, targetUserID, models.RoleAccountant); err == nil {
+		t.Fatal("role update succeeded despite audit actor foreign-key failure")
+	}
+	var role string
+	if err := db.Pool.QueryRow(ctx, "SELECT role FROM users WHERE id = $1", targetUserID).Scan(&role); err != nil {
+		t.Fatalf("read user role after audit failure: %v", err)
+	}
+	if role != models.RoleBranchAdmin {
+		t.Fatalf("user role = %q after audit failure, want %q", role, models.RoleBranchAdmin)
+	}
+	assertRefreshTokenUnrevoked(t, ctx, db, tokenHash)
+
+	actorID := uuid.New()
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO users (id, tenant_id, email, password_hash, role, status)
+		VALUES ($1, $2, $3, 'test-hash', $4, 'active')
+	`, actorID, firmID, "firm-admin-"+actorID.String()+"@example.test", models.RoleFirmAdmin); err != nil {
+		t.Fatalf("create firm admin actor: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM users WHERE id = $1", actorID)
+	})
+	updated, err := auth.UpdateUserRole(ctx, actorID, "firm-admin@example.test", models.RoleFirmAdmin,
+		firmID, targetUserID, models.RoleAccountant)
+	if err != nil {
+		t.Fatalf("update user role with valid audit actor: %v", err)
+	}
+	if updated.Role != models.RoleAccountant {
+		t.Fatalf("updated role = %q, want %q", updated.Role, models.RoleAccountant)
+	}
+	assertRefreshTokenRevoked(t, ctx, db, tokenHash)
+}
+
+func assertRefreshTokenUnrevoked(t *testing.T, ctx context.Context, db *database.DB, tokenHash string) {
+	t.Helper()
+	var revokedAt *time.Time
+	if err := db.Pool.QueryRow(ctx, "SELECT revoked_at FROM refresh_tokens WHERE token_hash = $1", tokenHash).Scan(&revokedAt); err != nil {
+		t.Fatalf("read refresh token revocation: %v", err)
+	}
+	if revokedAt != nil {
+		t.Fatalf("refresh token revoked at %s after failed mutation, want unrevoked", revokedAt)
+	}
+}
+
+func assertRefreshTokenRevoked(t *testing.T, ctx context.Context, db *database.DB, tokenHash string) {
+	t.Helper()
+	var revokedAt *time.Time
+	if err := db.Pool.QueryRow(ctx, "SELECT revoked_at FROM refresh_tokens WHERE token_hash = $1", tokenHash).Scan(&revokedAt); err != nil {
+		t.Fatalf("read refresh token revocation: %v", err)
+	}
+	if revokedAt == nil {
+		t.Fatal("refresh token was not revoked after successful role change")
+	}
+}
+
 func connectAuthWorkflowTestDB(t *testing.T) *database.DB {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")

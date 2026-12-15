@@ -77,9 +77,11 @@ transition returns an API error and must not be shown as successful.
   `APPROVE`, `POST`, `CANCEL`, `LOGIN`, and `LOGOUT`.
 - Successful critical state changes must surface audit persistence failures
   rather than report an unaudited success. Journal creation, journal workflow
-  transitions, single-session logout, user creation, and subscription plan,
-  payment, and status mutations append their audit events atomically with the
-  state change; an audit failure rolls back the mutation.
+  transitions, single-session logout, user creation/status/role changes, and
+  subscription plan, payment, and status mutations append their audit events
+  atomically with the state change; an audit failure rolls back the mutation.
+  Role changes revoke the user's outstanding refresh tokens in that same
+  transaction.
 - Failed-login and failed-MFA audit events are best-effort in the current
   implementation; their absence does not prove that no failed attempt
   occurred.

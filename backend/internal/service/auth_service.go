@@ -445,13 +445,12 @@ func (s *AuthService) UpdateUserStatus(ctx context.Context, actorID uuid.UUID, a
 		return nil, ErrForbiddenRole
 	}
 
-	updated, err := s.repo.UpdateUserStatus(ctx, target.TenantID, targetUserID, status)
+	updated, err := s.repo.UpdateUserStatusWithAudit(ctx, target.TenantID, targetUserID, status, &models.AuditLog{
+		EventType: "DATA.USER_STATUS_CHANGE", ActorID: &actorID, ActorEmail: actorEmail, ActorRole: actorRole,
+		ResourceType: "users", Action: "UPDATE", Status: "success",
+		Metadata: map[string]any{"status": status},
+	})
 	if err != nil {
-		return nil, err
-	}
-	if err := s.logAudit(ctx, target.TenantID, &actorID, actorEmail, actorRole, "DATA.USER_STATUS_CHANGE", "users", targetUserID.String(), "UPDATE", "success", map[string]any{
-		"status": status,
-	}); err != nil {
 		return nil, err
 	}
 	return updated, nil
@@ -474,14 +473,12 @@ func (s *AuthService) UpdateUserRole(ctx context.Context, actorID uuid.UUID, act
 		return nil, ErrForbiddenRole
 	}
 
-	updated, err := s.repo.UpdateUserRole(ctx, target.TenantID, targetUserID, newRole)
+	updated, err := s.repo.UpdateUserRoleWithAudit(ctx, target.TenantID, targetUserID, newRole, &models.AuditLog{
+		EventType: "DATA.USER_ROLE_CHANGE", ActorID: &actorID, ActorEmail: actorEmail, ActorRole: actorRole,
+		ResourceType: "users", Action: "UPDATE", Status: "success",
+		Metadata: map[string]any{"from_role": target.Role, "to_role": newRole},
+	})
 	if err != nil {
-		return nil, err
-	}
-	if err := s.logAudit(ctx, target.TenantID, &actorID, actorEmail, actorRole, "DATA.USER_ROLE_CHANGE", "users", targetUserID.String(), "UPDATE", "success", map[string]any{
-		"from_role": target.Role,
-		"to_role":   newRole,
-	}); err != nil {
 		return nil, err
 	}
 	return updated, nil
