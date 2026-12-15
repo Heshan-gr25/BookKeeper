@@ -35,6 +35,7 @@ type Dependencies struct {
 	SubscriptionHandler *handler.SubscriptionHandler
 	ApprovalHandler     *handler.ApprovalHandler
 	JournalHandler      *handler.JournalHandler
+	InvoiceHandler      *handler.InvoiceHandler
 	WorkspaceHandler    *handler.WorkspaceHandler
 }
 
@@ -212,6 +213,16 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 					r.Get("/customers", deps.WorkspaceHandler.ListCustomers)
 					r.Get("/invoices", deps.WorkspaceHandler.ListInvoices)
 					r.Get("/transactions", deps.WorkspaceHandler.ListTransactions)
+				}
+
+				if deps.InvoiceHandler != nil {
+					r.Group(func(r chi.Router) {
+						if deps.SubscriptionChecker != nil {
+							r.Use(middleware.RequireActiveSubscription(deps.SubscriptionChecker))
+						}
+						r.With(middleware.RequirePermission(models.PermSalesWrite)).
+							Post("/invoices", deps.InvoiceHandler.CreateDraft)
+					})
 				}
 			})
 		}
