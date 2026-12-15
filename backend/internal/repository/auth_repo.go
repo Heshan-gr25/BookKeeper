@@ -449,13 +449,43 @@ func (r *AuthRepository) ConsumeRefreshToken(ctx context.Context, tokenHash stri
 	return rt, nil
 }
 
-// RevokeRefreshToken marks a refresh token as revoked during logout.
+// RevokeRefreshToken revokes a refresh token and records the logout in the same tenant transaction.
 func (r *AuthRepository) RevokeRefreshToken(ctx context.Context, tokenHash string) error {
-	_, err := r.db.Pool.Exec(ctx, `
-		UPDATE refresh_tokens SET revoked_at = NOW()
+	var tenantID, userID uuid.UUID
+	err := r.db.Pool.QueryRow(ctx, `
+		SELECT tenant_id, user_id
+		FROM refresh_tokens
 		WHERE token_hash = $1 AND revoked_at IS NULL
-	`, tokenHash)
-	return err
+	`, tokenHash).Scan(&tenantID, &userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	audit := &models.AuditLog{
+		TenantID:     tenantID,
+		EventType:    "AUTH.LOGOUT",
+		ActorID:      &userID,
+		ResourceType: "users",
+		ResourceID:   userID.String(),
+		Action:       "LOGOUT",
+		Status:       "success",
+	}
+	return r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE refresh_tokens SET revoked_at = NOW()
+			WHERE token_hash = $1 AND tenant_id = $2 AND user_id = $3 AND revoked_at IS NULL
+		`, tokenHash, tenantID, userID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return nil
+		}
+		return appendAuditTx(ctx, tx, audit)
+	})
 }
 
 // SavePasswordResetToken stores a SHA-256 hashed one-time password reset token.

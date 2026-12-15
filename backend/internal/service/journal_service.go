@@ -27,11 +27,11 @@ type JournalStore interface {
 // lifecycle transitions, and audit events. HTTP handlers should call this layer.
 type JournalService struct {
 	journals JournalStore
-	audit    *AuditService
+	audit    AuditLogger
 	workflow JournalApprovalWorkflow
 }
 
-func NewJournalService(journals JournalStore, audit *AuditService, workflow JournalApprovalWorkflow) *JournalService {
+func NewJournalService(journals JournalStore, audit AuditLogger, workflow JournalApprovalWorkflow) *JournalService {
 	return &JournalService{journals: journals, audit: audit, workflow: workflow}
 }
 
@@ -59,7 +59,9 @@ func (s *JournalService) CreateJournalEntry(
 	if err := s.journals.Create(ctx, entry); err != nil {
 		return nil, err
 	}
-	s.logAccountingAudit(ctx, tenantID, actorID, actorEmail, actorRole, "ACC.JOURNAL_CREATED", entry, "CREATE")
+	if err := s.logAccountingAudit(ctx, tenantID, actorID, actorEmail, actorRole, "ACC.JOURNAL_CREATED", entry, "CREATE"); err != nil {
+		return nil, err
+	}
 	return entry, nil
 }
 
@@ -145,11 +147,11 @@ func (s *JournalService) logAccountingAudit(
 	email, role, eventType string,
 	entry *models.JournalEntry,
 	action string,
-) {
+) error {
 	if s.audit == nil {
-		return
+		return nil
 	}
-	_ = s.audit.Log(ctx, &models.AuditLog{
+	return s.audit.Log(ctx, &models.AuditLog{
 		TenantID:     tenantID,
 		ActorID:      &actorID,
 		ActorEmail:   strings.TrimSpace(email),

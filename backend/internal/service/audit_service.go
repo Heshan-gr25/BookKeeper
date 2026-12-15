@@ -10,6 +10,10 @@ import (
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/repository"
 )
 
+type AuditLogger interface {
+	Log(context.Context, *models.AuditLog) error
+}
+
 // AuditService provides append-only audit logging and filtered querying for compliance dashboards.
 type AuditService struct {
 	repo *repository.AuditRepository

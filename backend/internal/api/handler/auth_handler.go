@@ -111,11 +111,11 @@ func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rawToken := readRefreshCookie(r, scope)
-	clearRefreshCookie(w, r, scope)
 	if err := h.authService.Logout(r.Context(), rawToken); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to logout"})
 		return
 	}
+	clearRefreshCookie(w, r, scope)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "logged_out"})
 }
 

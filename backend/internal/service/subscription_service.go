@@ -17,10 +17,10 @@ import (
 type SubscriptionService struct {
 	repo     *repository.SubscriptionRepository
 	authRepo *repository.AuthRepository
-	audit    *AuditService
+	audit    AuditLogger
 }
 
-func NewSubscriptionService(repo *repository.SubscriptionRepository, authRepo *repository.AuthRepository, audit *AuditService) *SubscriptionService {
+func NewSubscriptionService(repo *repository.SubscriptionRepository, authRepo *repository.AuthRepository, audit AuditLogger) *SubscriptionService {
 	return &SubscriptionService{repo: repo, authRepo: authRepo, audit: audit}
 }
 
@@ -100,12 +100,14 @@ func (s *SubscriptionService) UpsertPlanDefinition(ctx context.Context, actorID,
 	if err != nil {
 		return nil, err
 	}
-	s.logAudit(ctx, actorTenantID, actorID, actorEmail, actorRole, "SUB.PLAN_UPSERT", "subscription_plans", plan.ID, "UPDATE", map[string]any{
+	if err := s.logAudit(ctx, actorTenantID, actorID, actorEmail, actorRole, "SUB.PLAN_UPSERT", "subscription_plans", plan.ID, "UPDATE", map[string]any{
 		"label":         plan.Label,
 		"price_lkr":     plan.PriceLKR.String(),
 		"billing_model": plan.BillingModel,
 		"is_active":     plan.IsActive,
-	})
+	}); err != nil {
+		return nil, err
+	}
 	return plan, nil
 }
 
@@ -150,10 +152,12 @@ func (s *SubscriptionService) UpsertPlan(ctx context.Context, actorID, actorTena
 		return nil, err
 	}
 
-	s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.UPSERT", "subscriptions", sub.ID.String(), "UPDATE", map[string]any{
+	if err := s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.UPSERT", "subscriptions", sub.ID.String(), "UPDATE", map[string]any{
 		"plan":   sub.Plan,
 		"status": sub.Status,
-	})
+	}); err != nil {
+		return nil, err
+	}
 	return sub, nil
 }
 
@@ -189,11 +193,13 @@ func (s *SubscriptionService) RecordManualPayment(ctx context.Context, actorID, 
 		return nil, nil, err
 	}
 
-	s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.PAYMENT_RECORDED", "subscription_payments", pay.ID.String(), "CREATE", map[string]any{
+	if err := s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.PAYMENT_RECORDED", "subscription_payments", pay.ID.String(), "CREATE", map[string]any{
 		"amount_lkr":    pay.AmountLKR.String(),
 		"period_months": pay.PeriodMonths,
 		"status":        pay.Status,
-	})
+	}); err != nil {
+		return nil, nil, err
+	}
 	return sub, pay, nil
 }
 
@@ -207,10 +213,12 @@ func (s *SubscriptionService) VerifyPayment(ctx context.Context, actorID, actorT
 	if err != nil {
 		return nil, nil, err
 	}
-	s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.PAYMENT_VERIFIED", "subscription_payments", pay.ID.String(), "APPROVE", map[string]any{
+	if err := s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.PAYMENT_VERIFIED", "subscription_payments", pay.ID.String(), "APPROVE", map[string]any{
 		"amount_lkr":    pay.AmountLKR.String(),
 		"period_months": pay.PeriodMonths,
-	})
+	}); err != nil {
+		return nil, nil, err
+	}
 	return sub, pay, nil
 }
 
@@ -224,9 +232,11 @@ func (s *SubscriptionService) RejectPayment(ctx context.Context, actorID, actorT
 	if err != nil {
 		return nil, err
 	}
-	s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.PAYMENT_REJECTED", "subscription_payments", pay.ID.String(), "REJECT", map[string]any{
+	if err := s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.PAYMENT_REJECTED", "subscription_payments", pay.ID.String(), "REJECT", map[string]any{
 		"reason": pay.RejectionReason,
-	})
+	}); err != nil {
+		return nil, err
+	}
 	return pay, nil
 }
 
@@ -244,9 +254,11 @@ func (s *SubscriptionService) SetStatus(ctx context.Context, actorID, actorTenan
 	if err != nil {
 		return nil, err
 	}
-	s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.STATUS_CHANGED", "subscriptions", sub.ID.String(), "UPDATE", map[string]any{
+	if err := s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.STATUS_CHANGED", "subscriptions", sub.ID.String(), "UPDATE", map[string]any{
 		"status": status,
-	})
+	}); err != nil {
+		return nil, err
+	}
 	return sub, nil
 }
 
@@ -299,11 +311,11 @@ func (s *SubscriptionService) resolveTenant(ctx context.Context, actorTenantID u
 	return *targetTenantID, nil
 }
 
-func (s *SubscriptionService) logAudit(ctx context.Context, tenantID, actorID uuid.UUID, email, role, eventType, resourceType, resourceID, action string, meta map[string]any) {
+func (s *SubscriptionService) logAudit(ctx context.Context, tenantID, actorID uuid.UUID, email, role, eventType, resourceType, resourceID, action string, meta map[string]any) error {
 	if s.audit == nil {
-		return
+		return nil
 	}
-	_ = s.audit.Log(ctx, &models.AuditLog{
+	return s.audit.Log(ctx, &models.AuditLog{
 		TenantID:     tenantID,
 		EventType:    eventType,
 		ActorID:      &actorID,
