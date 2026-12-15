@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { changePassword } from "../lib/api/auth";
+import { changePassword, signOutAfterRevocation } from "../lib/api/auth";
 import { apiFetch, buildPageQuery } from "../lib/api/http";
 import * as workspaceApi from "../lib/api/workspace";
 import {
@@ -71,6 +71,33 @@ describe("scoped in-memory authentication", () => {
       refreshToken: null,
     });
     expect(localStorage.setItem).not.toHaveBeenCalled();
+  });
+
+  it("keeps local credentials when server logout revocation fails", async () => {
+    saveStoredTokens("workspace-access-token");
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({ error: "failed to logout" }, 500)
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const clearLocalSession = vi.fn(clearStoredTokens);
+
+    await expect(
+      signOutAfterRevocation("workspace", clearLocalSession)
+    ).rejects.toThrow("failed to logout");
+
+    expect(clearLocalSession).not.toHaveBeenCalled();
+    expect(getStoredTokens().accessToken).toBe("workspace-access-token");
+  });
+
+  it("clears local credentials after server logout revocation succeeds", async () => {
+    saveStoredTokens("workspace-access-token");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ status: "logged_out" })));
+    const clearLocalSession = vi.fn(clearStoredTokens);
+
+    await signOutAfterRevocation("workspace", clearLocalSession);
+
+    expect(clearLocalSession).toHaveBeenCalledOnce();
+    expect(getStoredTokens().accessToken).toBeNull();
   });
 
   it("refreshes with the scope cookie and retries the request only once", async () => {

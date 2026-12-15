@@ -207,8 +207,10 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 						if deps.SubscriptionChecker != nil {
 							r.Use(middleware.RequireActiveSubscription(deps.SubscriptionChecker))
 						}
-						r.Get("/approvals", deps.ApprovalHandler.List)
-						r.Get("/approvals/{id}", deps.ApprovalHandler.GetByID)
+						r.With(middleware.RequirePermission(models.PermJournalApprove)).
+							Get("/approvals", deps.ApprovalHandler.List)
+						r.With(middleware.RequirePermission(models.PermJournalApprove)).
+							Get("/approvals/{id}", deps.ApprovalHandler.GetByID)
 						r.With(middleware.RequirePermission(models.PermJournalWrite)).
 							Post("/approvals", deps.ApprovalHandler.Submit)
 						r.With(middleware.RequirePermission(models.PermJournalApprove)).

@@ -22,6 +22,7 @@ import {
   loginWithPassword,
   logoutSession,
   refreshAuthTokens,
+  signOutAfterRevocation,
 } from "@/lib/api/auth";
 import {
   clearStoredAdminTokens,
@@ -154,16 +155,13 @@ export function AdminShell({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
-    clearStoredAdminTokens();
-    try {
-      await logoutSession("admin");
-    } catch {
-      // Local admin tokens are already cleared.
-    }
-    setAccessToken(null);
-    setUser(null);
-    setTenant(null);
-    queryClient.removeQueries({ queryKey: adminKeys.all });
+    await signOutAfterRevocation("admin", () => {
+      clearStoredAdminTokens();
+      setAccessToken(null);
+      setUser(null);
+      setTenant(null);
+      queryClient.removeQueries({ queryKey: adminKeys.all });
+    });
   }, [queryClient]);
 
   if (checking) {
@@ -276,7 +274,16 @@ export function AdminShell({ children }: { children: ReactNode }) {
                 scopeLabel={tenant.name}
                 initials={user.email.slice(0, 2).toUpperCase()}
                 onOpenSecurity={() => router.push("/admin/security")}
-                onSignOut={() => void signOut()}
+                onSignOut={async () => {
+                  try {
+                    await signOut();
+                  } catch (error) {
+                    notify(
+                      error instanceof Error ? `Sign out failed: ${error.message}` : "Sign out failed.",
+                      true
+                    );
+                  }
+                }}
               />
             </div>
           </header>

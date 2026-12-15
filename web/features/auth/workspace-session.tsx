@@ -7,6 +7,7 @@ import {
   loginWithPassword,
   logoutSession,
   refreshAuthTokens,
+  signOutAfterRevocation,
 } from "@/lib/api/auth";
 import { clearStoredTokens, getStoredTokens, saveStoredTokens } from "@/lib/api/tokens";
 import type { AuthTenant, AuthUser } from "@/lib/api/types";
@@ -103,16 +104,13 @@ export function WorkspaceSessionProvider({ children }: { children: ReactNode }) 
   }, []);
 
   const signOut = useCallback(async () => {
-    clearStoredTokens();
-    try {
-      await logoutSession("workspace");
-    } catch {
-      // Local tokens are already cleared.
-    }
-    setAccessToken(null);
-    setUser(null);
-    setTenant(null);
-    queryClient.removeQueries({ queryKey: workspaceKeys.all });
+    await signOutAfterRevocation("workspace", () => {
+      clearStoredTokens();
+      setAccessToken(null);
+      setUser(null);
+      setTenant(null);
+      queryClient.removeQueries({ queryKey: workspaceKeys.all });
+    });
   }, [queryClient]);
 
   return (

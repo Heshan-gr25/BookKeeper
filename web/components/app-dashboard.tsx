@@ -41,6 +41,7 @@ import {
 } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { signOutAfterRevocation } from "@/lib/api/auth";
 import {
   adminListAuditLogs,
   type ApiRole,
@@ -1246,27 +1247,28 @@ export default function AppDashboard() {
   }
 
   async function handleSignOut() {
-    clearStoredTokens();
     try {
-      await logoutSession("workspace");
-    } catch {
-      // Local tokens are already cleared even if the backend is unreachable.
+      await signOutAfterRevocation("workspace", () => {
+        clearStoredTokens();
+        setAuthUser(null);
+        setAuthTenant(null);
+        setActivePage("Dashboard");
+        setSearch("");
+        setActivity(initialActivity);
+        setPreviewModules(moduleRows);
+        setPettyCashBalance(35400);
+        setDialog(null);
+        setWorkflowDialog(null);
+        setWorkflowInitialValues({});
+        setEditingRecord(null);
+        setBillPaymentKey(null);
+        setSearchOpen(false);
+        setNotificationsOpen(false);
+        setToast("");
+      });
+    } catch (error) {
+      setToast(error instanceof Error ? `Sign out failed: ${error.message}` : "Sign out failed.");
     }
-    setAuthUser(null);
-    setAuthTenant(null);
-    setActivePage("Dashboard");
-    setSearch("");
-    setActivity(initialActivity);
-    setPreviewModules(moduleRows);
-    setPettyCashBalance(35400);
-    setDialog(null);
-    setWorkflowDialog(null);
-    setWorkflowInitialValues({});
-    setEditingRecord(null);
-    setBillPaymentKey(null);
-    setSearchOpen(false);
-    setNotificationsOpen(false);
-    setToast("");
   }
 
   const pageData = previewModules[activePage];

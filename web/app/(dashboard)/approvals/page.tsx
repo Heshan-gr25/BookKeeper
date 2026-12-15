@@ -14,7 +14,6 @@ import type { ApprovalRequestItem } from "@/lib/api/types";
 import { Button, Card, PageHeader, StatusBadge } from "@/components/ui/primitives";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 
-const APPROVAL_ROLES = ["product_owner", "firm_admin", "business_owner", "branch_admin", "accountant"];
 const WRITE_ROLES = ["product_owner", "firm_admin", "branch_admin", "accountant"];
 const POST_ROLES = ["product_owner", "firm_admin", "branch_admin"];
 const SELF_APPROVAL_ROLES = ["product_owner", "firm_admin"];
@@ -25,14 +24,14 @@ function errorMessage(error: Error | null | undefined): string | null {
 
 export default function ApprovalsPage() {
   const { accessToken, user } = useWorkspaceSession();
-  const approvalsQuery = useWorkspaceApprovals(accessToken);
+  const canApprove = user?.permissions?.includes("journal:approve") ?? false;
+  const approvalsQuery = useWorkspaceApprovals(accessToken, canApprove);
   const approve = useApproveWorkspaceApprovalMutation(accessToken);
   const reject = useRejectWorkspaceApprovalMutation(accessToken);
   const post = usePostWorkspaceApprovalMutation(accessToken);
   const cancel = useCancelWorkspaceApprovalMutation(accessToken);
   const resubmit = useResubmitWorkspaceApprovalMutation(accessToken);
 
-  const canApprove = APPROVAL_ROLES.includes(user?.role ?? "");
   const canWrite = WRITE_ROLES.includes(user?.role ?? "");
   const canPost = POST_ROLES.includes(user?.role ?? "");
   const isPrivilegedSubmitter = SELF_APPROVAL_ROLES.includes(user?.role ?? "");
@@ -205,6 +204,19 @@ export default function ApprovalsPage() {
 
   const queryError = errorMessage(approvalsQuery.error);
   const actionError = errorMessage(mutationError);
+
+  if (!canApprove) {
+    return (
+      <div className="space-y-5">
+        <PageHeader title="Approval queue" />
+        <Card className="border-[#fecaca] bg-[#fef2f2] py-3" role="alert">
+          <p className="text-sm text-[#b91c1c]">
+            You do not have permission to view journal approvals.
+          </p>
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">

@@ -87,14 +87,13 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	}
 	rawToken := readRefreshCookie(r, scope)
 	if rawToken == "" {
-		clearRefreshCookie(w, r, scope)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing refresh token"})
 		return
 	}
 
 	resp, err := h.authService.Refresh(r.Context(), rawToken)
 	if err != nil {
-		clearRefreshCookie(w, r, scope)
+		// A stale concurrent refresh must not clear a cookie rotated by another request.
 		HandleServiceError(w, err)
 		return
 	}

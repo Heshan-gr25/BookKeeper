@@ -51,6 +51,14 @@ export function logoutSession(authScope: AuthScope): Promise<{ status: string }>
   });
 }
 
+export async function signOutAfterRevocation(
+  authScope: AuthScope,
+  clearLocalSession: () => void
+): Promise<void> {
+  await logoutSession(authScope);
+  clearLocalSession();
+}
+
 export function requestPasswordReset(
   tenantDomain: string,
   email: string

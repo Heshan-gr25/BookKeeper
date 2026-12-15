@@ -75,11 +75,11 @@ export function useWorkspaceTransactions(accessToken: string | null, params?: Pa
   });
 }
 
-export function useWorkspaceApprovals(accessToken: string | null) {
+export function useWorkspaceApprovals(accessToken: string | null, enabled = true) {
   return useQuery({
     queryKey: workspaceKeys.approvals(),
     queryFn: () => listWorkspaceApprovals(accessToken!),
-    enabled: Boolean(accessToken),
+    enabled: Boolean(accessToken) && enabled,
   });
 }
 

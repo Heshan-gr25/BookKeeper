@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/api/handler"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/database"
@@ -40,7 +41,7 @@ func TestAuthTokensResponseOmitsRefreshToken(t *testing.T) {
 	}
 }
 
-func TestRefreshMissingAdminCookieClearsOnlyAdminScope(t *testing.T) {
+func TestRefreshMissingAdminCookieDoesNotSetCookies(t *testing.T) {
 	authHandler := handler.NewAuthHandler(nil)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh", nil)
 	req.Header.Set("X-Auth-Scope", "admin")
@@ -52,12 +53,41 @@ func TestRefreshMissingAdminCookieClearsOnlyAdminScope(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("refresh status = %d, want %d", rec.Code, http.StatusUnauthorized)
 	}
-	cookies := rec.Result().Cookies()
-	if len(cookies) != 1 {
-		t.Fatalf("refresh set %d cookies, want only the failed scope cookie", len(cookies))
+	if cookies := rec.Result().Cookies(); len(cookies) != 0 {
+		t.Fatalf("refresh set cookies for a missing token: %#v", cookies)
 	}
-	if cookies[0].Name != "bk_admin_refresh_token" || cookies[0].MaxAge >= 0 {
-		t.Fatalf("cleared cookie = %#v, want expired admin refresh cookie", cookies[0])
+}
+
+func TestRefreshFailureDoesNotClearCookie(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	poolConfig, err := pgxpool.ParseConfig("postgres://test:test@127.0.0.1:1/bookkeeper?sslmode=disable&connect_timeout=1")
+	if err != nil {
+		t.Fatalf("parse test database config: %v", err)
+	}
+	poolConfig.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
+	if err != nil {
+		t.Fatalf("create test database pool: %v", err)
+	}
+	defer pool.Close()
+
+	authService := service.NewAuthService(repository.NewAuthRepository(&database.DB{Pool: pool}), nil, nil, 30, "test")
+	authHandler := handler.NewAuthHandler(authService)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh", nil)
+	req.Header.Set("X-Auth-Scope", "workspace")
+	req.AddCookie(&http.Cookie{Name: "bk_workspace_refresh_token", Value: "stale-refresh-token"})
+	rec := httptest.NewRecorder()
+
+	authHandler.Refresh(rec, req)
+
+	if rec.Code == http.StatusOK {
+		t.Fatal("refresh unexpectedly succeeded without a valid refresh token")
+	}
+	for _, cookie := range rec.Result().Cookies() {
+		if cookie.Name == "bk_workspace_refresh_token" && cookie.MaxAge < 0 {
+			t.Fatal("failed refresh cleared the cookie, which can erase a concurrent rotation")
+		}
 	}
 }
 
