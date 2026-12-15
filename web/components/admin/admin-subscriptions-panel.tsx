@@ -3,13 +3,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { CreditCard, RefreshCw, Search, SlidersHorizontal } from "lucide-react";
-import {
-  adminListSubscriptions,
-  listSubscriptionPlans,
-  type AdminSubscriptionSummary,
-  type AuthTenant,
-  type SubscriptionPlanItem,
-} from "@/lib/api/client";
+import { adminListSubscriptions, listSubscriptionPlans } from "@/lib/api/admin";
+import type {
+  AdminSubscriptionSummary,
+  AuthTenant,
+  SubscriptionPlanItem,
+} from "@/lib/api/types";
 import { DataTable, type DataTableColumn } from "../ui/data-table";
 import { Button, Card, Input, PageHeader, StatusBadge } from "../ui/primitives";
 import { formatDateShort, formatLKR, PLAN_CATALOG } from "./admin-types";

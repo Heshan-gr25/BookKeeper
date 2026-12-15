@@ -49,6 +49,13 @@ import {
   clearStoredTokens,
   fetchCurrentUser,
   getStoredTokens,
+  loginWithPassword,
+  logoutSession,
+  refreshAuthTokens,
+  requestPasswordReset,
+  saveStoredTokens,
+} from "@/lib/api/client";
+import {
   listWorkspaceAccounts,
   listWorkspaceApprovals,
   listWorkspaceCustomers,
@@ -57,12 +64,7 @@ import {
   listWorkspaceTenants,
   listWorkspaceTransactions,
   listWorkspaceUsers,
-  loginWithPassword,
-  logoutSession,
-  refreshAuthTokens,
-  requestPasswordReset,
-  saveStoredTokens,
-} from "@/lib/api/client";
+} from "@/lib/api/workspace";
 import { getVatRatePercent } from "@/lib/config";
 import { AccountMenu } from "./account-menu";
 import { CustomSelect } from "./ui/custom-select";

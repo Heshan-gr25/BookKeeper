@@ -5,8 +5,8 @@ import { Plus, X } from "lucide-react";
 import {
   adminUpsertSubscriptionPlan,
   listSubscriptionPlans,
-  type SubscriptionPlanItem,
-} from "@/lib/api/client";
+} from "@/lib/api/admin";
+import type { SubscriptionPlanItem } from "@/lib/api/types";
 import { CustomSelect } from "../ui/custom-select";
 import { Button, Input, StatusBadge } from "../ui/primitives";
 import { formatLKR } from "./admin-types";

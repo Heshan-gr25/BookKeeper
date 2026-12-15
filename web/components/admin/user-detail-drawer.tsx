@@ -6,8 +6,8 @@ import {
   adminResetUserPassword,
   adminUpdateUserRole,
   adminUpdateUserStatus,
-  type AuthUser,
-} from "@/lib/api/client";
+} from "@/lib/api/admin";
+import type { AuthUser } from "@/lib/api/types";
 import { CustomSelect } from "../ui/custom-select";
 import { Drawer } from "../ui/drawer";
 import { Button, Input, StatusBadge } from "../ui/primitives";

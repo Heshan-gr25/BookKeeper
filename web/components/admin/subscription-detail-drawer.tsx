@@ -11,11 +11,13 @@ import {
   adminUpsertSubscription,
   adminVerifySubscriptionPayment,
   uploadSubscriptionReceipt,
-  type AdminSubscriptionSummary,
-  type SubscriptionItem,
-  type SubscriptionPaymentItem,
-  type SubscriptionPlanItem,
-} from "@/lib/api/client";
+} from "@/lib/api/admin";
+import type {
+  AdminSubscriptionSummary,
+  SubscriptionItem,
+  SubscriptionPaymentItem,
+  SubscriptionPlanItem,
+} from "@/lib/api/types";
 import { CustomSelect } from "../ui/custom-select";
 import { Drawer } from "../ui/drawer";
 import { Button, Input, StatusBadge } from "../ui/primitives";
