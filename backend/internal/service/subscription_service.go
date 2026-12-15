@@ -55,6 +55,26 @@ func (s *SubscriptionService) ListPlans(ctx context.Context, includeInactive boo
 	return s.repo.ListPlans(ctx, includeInactive)
 }
 
+// HasFeature reports whether the effective subscription plan explicitly enables a feature.
+func (s *SubscriptionService) HasFeature(ctx context.Context, tenantID uuid.UUID, feature string) (bool, error) {
+	sub, err := s.repo.GetEffectiveByTenant(ctx, tenantID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+
+	plan, err := s.repo.GetPlan(ctx, sub.Plan)
+	if errors.Is(err, repository.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return plan.HasFeature(feature), nil
+}
+
 // ListAllFirmSubscriptions returns all firms joined with their subscription state and pending payment counts.
 func (s *SubscriptionService) ListAllFirmSubscriptions(ctx context.Context) ([]*models.AdminSubscriptionSummary, error) {
 	return s.repo.ListAllFirmSubscriptions(ctx)
