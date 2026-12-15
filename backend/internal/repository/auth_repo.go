@@ -197,7 +197,7 @@ func (r *AuthRepository) FindUserByEmailInHierarchy(ctx context.Context, rootTen
 			UNION ALL
 			SELECT t.id FROM tenants t INNER JOIN tree p ON t.parent_id = p.id
 		)
-		SELECT u.id, u.tenant_id, u.email, u.password_hash, u.role, u.status, u.failed_login_attempts, u.locked_until, u.must_change_password, u.created_at, u.last_login_at
+		SELECT u.id, u.tenant_id, u.email, u.password_hash, u.role, u.status, u.failed_login_attempts, u.locked_until, u.must_change_password, u.mfa_enabled, u.created_at, u.last_login_at
 		FROM users u
 		INNER JOIN tree ON tree.id = u.tenant_id
 		WHERE u.email = $2
@@ -205,7 +205,7 @@ func (r *AuthRepository) FindUserByEmailInHierarchy(ctx context.Context, rootTen
 	`, rootTenantID, email).Scan(
 		&user.ID, &user.TenantID, &user.Email, &user.PasswordHash,
 		&user.Role, &user.Status, &user.FailedLoginAttempts, &user.LockedUntil,
-		&user.MustChangePassword, &user.CreatedAt, &user.LastLoginAt,
+		&user.MustChangePassword, &user.MFAEnabled, &user.CreatedAt, &user.LastLoginAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -226,14 +226,14 @@ func (r *AuthRepository) FindUserByIDInHierarchy(ctx context.Context, rootTenant
 			UNION ALL
 			SELECT t.id FROM tenants t INNER JOIN tree p ON t.parent_id = p.id
 		)
-		SELECT u.id, u.tenant_id, u.email, u.password_hash, u.role, u.status, u.failed_login_attempts, u.locked_until, u.must_change_password, u.created_at, u.last_login_at
+		SELECT u.id, u.tenant_id, u.email, u.password_hash, u.role, u.status, u.failed_login_attempts, u.locked_until, u.must_change_password, u.mfa_enabled, u.created_at, u.last_login_at
 		FROM users u
 		INNER JOIN tree ON tree.id = u.tenant_id
 		WHERE u.id = $2
 	`, rootTenantID, userID).Scan(
 		&user.ID, &user.TenantID, &user.Email, &user.PasswordHash,
 		&user.Role, &user.Status, &user.FailedLoginAttempts, &user.LockedUntil,
-		&user.MustChangePassword, &user.CreatedAt, &user.LastLoginAt,
+		&user.MustChangePassword, &user.MFAEnabled, &user.CreatedAt, &user.LastLoginAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -250,13 +250,13 @@ func (r *AuthRepository) FindUserByID(ctx context.Context, tenantID, userID uuid
 	user := &models.User{}
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
-			SELECT id, tenant_id, email, password_hash, role, status, failed_login_attempts, locked_until, must_change_password, created_at, last_login_at
+			SELECT id, tenant_id, email, password_hash, role, status, failed_login_attempts, locked_until, must_change_password, mfa_enabled, created_at, last_login_at
 			FROM users
 			WHERE id = $1
 		`, userID).Scan(
 			&user.ID, &user.TenantID, &user.Email, &user.PasswordHash,
 			&user.Role, &user.Status, &user.FailedLoginAttempts, &user.LockedUntil,
-			&user.MustChangePassword, &user.CreatedAt, &user.LastLoginAt,
+			&user.MustChangePassword, &user.MFAEnabled, &user.CreatedAt, &user.LastLoginAt,
 		)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -482,11 +482,11 @@ func (r *AuthRepository) CreateUser(ctx context.Context, tenantID uuid.UUID, ema
 		return tx.QueryRow(ctx, `
 			INSERT INTO users (tenant_id, email, password_hash, role, status, must_change_password)
 			VALUES ($1, $2, $3, $4, 'active', TRUE)
-			RETURNING id, tenant_id, email, password_hash, role, status, failed_login_attempts, locked_until, must_change_password, created_at, last_login_at
+			RETURNING id, tenant_id, email, password_hash, role, status, failed_login_attempts, locked_until, must_change_password, mfa_enabled, created_at, last_login_at
 		`, tenantID, email, passwordHash, role).Scan(
 			&user.ID, &user.TenantID, &user.Email, &user.PasswordHash,
 			&user.Role, &user.Status, &user.FailedLoginAttempts, &user.LockedUntil,
-			&user.MustChangePassword, &user.CreatedAt, &user.LastLoginAt,
+			&user.MustChangePassword, &user.MFAEnabled, &user.CreatedAt, &user.LastLoginAt,
 		)
 	})
 	if err != nil {
