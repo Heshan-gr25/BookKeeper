@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 
 type InvoiceStore interface {
 	CreateDraft(context.Context, *models.Invoice) error
+	CreatePaymentRequest(context.Context, *models.InvoicePaymentRequest, bool) error
 }
 
 // InvoiceService validates and creates customer invoices in the authenticated branch.
@@ -86,6 +88,49 @@ func (s *InvoiceService) CreateDraft(
 	}
 	s.logInvoiceCreated(ctx, tenantID, actorID, email, role, invoice)
 	return invoice, nil
+}
+
+// RecordPayment creates a balanced receipt journal and reserves the invoice balance
+// until that journal is approved and posted.
+func (s *InvoiceService) RecordPayment(ctx context.Context, actorID, tenantID uuid.UUID, email, role string, payment *models.InvoicePaymentRequest) error {
+	canCash := models.HasPermission(role, models.PermCashBookWrite)
+	canSales := models.HasPermission(role, models.PermSalesWrite)
+	if !canCash && !canSales {
+		return ErrAccountingForbidden
+	}
+	if payment == nil || actorID == uuid.Nil || tenantID == uuid.Nil || payment.InvoiceID == uuid.Nil ||
+		!payment.Amount.IsPositive() || !payment.Amount.Round(2).Equal(payment.Amount) || payment.PaymentDate.IsZero() {
+		return ErrInvalidInput
+	}
+	payment.PaymentMethod = strings.ToLower(strings.TrimSpace(payment.PaymentMethod))
+	switch payment.PaymentMethod {
+	case "cash", "bank_transfer", "card", "cheque", "other":
+	default:
+		return ErrInvalidInput
+	}
+	if !canSales && payment.PaymentMethod != "cash" {
+		return fmt.Errorf("cashiers may only record cash receipts: %w", ErrAccountingForbidden)
+	}
+	payment.Reference = strings.TrimSpace(payment.Reference)
+	payment.Notes = strings.TrimSpace(payment.Notes)
+	if len(payment.Reference) > 100 || len(payment.Notes) > 500 {
+		return ErrInvalidInput
+	}
+	payment.TenantID, payment.CreatedBy = tenantID, actorID
+	if err := s.invoices.CreatePaymentRequest(ctx, payment, models.HasPermission(role, models.PermJournalWrite)); err != nil {
+		return err
+	}
+	if s.audit != nil {
+		_ = s.audit.Log(ctx, &models.AuditLog{
+			TenantID: tenantID, ActorID: &actorID, ActorEmail: strings.TrimSpace(email), ActorRole: role,
+			EventType: "ACC.INVOICE_PAYMENT_REQUESTED", ResourceType: "invoice", ResourceID: payment.InvoiceID.String(),
+			Action: "CREATE", Status: "success", Metadata: map[string]any{
+				"payment_request_id": payment.ID.String(), "journal_entry_id": payment.JournalEntryID.String(),
+				"amount": payment.Amount.StringFixed(2), "payment_method": payment.PaymentMethod, "journal_state": payment.JournalState,
+			},
+		})
+	}
+	return nil
 }
 
 func sriLankaDate() time.Time {

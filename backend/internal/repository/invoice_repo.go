@@ -126,6 +126,78 @@ func (r *InvoiceRepository) setStatus(ctx context.Context, tenantID, id uuid.UUI
 	})
 }
 
+// CreatePaymentRequest reserves balance and creates its receipt journal atomically.
+func (r *InvoiceRepository) CreatePaymentRequest(ctx context.Context, payment *models.InvoicePaymentRequest, submitForApproval bool) error {
+	if payment == nil || payment.TenantID == uuid.Nil || payment.InvoiceID == uuid.Nil || payment.CreatedBy == uuid.Nil || !payment.Amount.IsPositive() || !payment.Amount.Round(2).Equal(payment.Amount) || payment.PaymentDate.IsZero() {
+		return models.ErrInvalidInvoice
+	}
+	if payment.ID == uuid.Nil {
+		payment.ID = uuid.New()
+	}
+	return r.db.WithTenantTx(ctx, payment.TenantID, func(tx pgx.Tx) error {
+		var total, paid decimal.Decimal
+		var invoiceStatus string
+		var customerID uuid.UUID
+		if err := tx.QueryRow(ctx, `SELECT total_amount,paid_amount,status,customer_id FROM invoices WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, payment.TenantID, payment.InvoiceID).Scan(&total, &paid, &invoiceStatus, &customerID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if invoiceStatus != "sent" && invoiceStatus != "partial" {
+			return errors.New("invoice is not open for payment")
+		}
+		var reserved decimal.Decimal
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(amount),0) FROM invoice_payment_requests WHERE tenant_id=$1 AND invoice_id=$2 AND status='pending'`, payment.TenantID, payment.InvoiceID).Scan(&reserved); err != nil {
+			return err
+		}
+		if payment.Amount.GreaterThan(total.Sub(paid).Sub(reserved)) {
+			return errors.New("payment exceeds available invoice balance")
+		}
+
+		bookType, accountCode := "cash", "1000"
+		if payment.PaymentMethod != "cash" {
+			bookType, accountCode = "bank", "1010"
+		}
+		var bookID, debitAccountID, receivableAccountID uuid.UUID
+		if err := tx.QueryRow(ctx, `SELECT id FROM accounting_books WHERE tenant_id=$1 AND book_type=$2 AND is_active`, payment.TenantID, bookType).Scan(&bookID); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT id FROM accounts WHERE tenant_id=$1 AND account_code=$2 AND is_active`, payment.TenantID, accountCode).Scan(&debitAccountID); err != nil {
+			return errors.New("active receipt account is not configured")
+		}
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(cb.receivable_account_id, a.id) FROM customer_branches cb LEFT JOIN accounts a ON a.tenant_id=cb.tenant_id AND a.account_code='1200' AND a.is_active WHERE cb.tenant_id=$1 AND cb.customer_id=$2`, payment.TenantID, customerID).Scan(&receivableAccountID); err != nil {
+			return err
+		}
+		if receivableAccountID == uuid.Nil {
+			return errors.New("customer receivable account is not configured")
+		}
+
+		state := models.JournalStateDraft
+		if submitForApproval {
+			state = models.JournalStatePendingApproval
+		}
+		journalID := uuid.New()
+		description := "Invoice payment receipt"
+		if payment.Notes != "" {
+			description = payment.Notes
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO journal_entries(id,tenant_id,book_id,entry_date,reference,description,state,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, journalID, payment.TenantID, bookID, payment.PaymentDate, payment.Reference, description, state, payment.CreatedBy); err != nil {
+			return err
+		}
+		for i, line := range []struct {
+			accountID uuid.UUID
+			side      string
+		}{{debitAccountID, "debit"}, {receivableAccountID, "credit"}} {
+			if _, err := tx.Exec(ctx, `INSERT INTO journal_line_items(tenant_id,journal_entry_id,account_id,amount,debit_credit,description,sort_order) VALUES($1,$2,$3,$4,$5,$6,$7)`, payment.TenantID, journalID, line.accountID, payment.Amount, line.side, description, i); err != nil {
+				return err
+			}
+		}
+		payment.JournalEntryID, payment.JournalState = journalID, state
+		return tx.QueryRow(ctx, `INSERT INTO invoice_payment_requests(id,tenant_id,invoice_id,journal_entry_id,payment_date,amount,payment_method,reference,notes,created_by,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending') RETURNING created_at`, payment.ID, payment.TenantID, payment.InvoiceID, payment.JournalEntryID, payment.PaymentDate, payment.Amount, payment.PaymentMethod, payment.Reference, payment.Notes, payment.CreatedBy).Scan(&payment.CreatedAt)
+	})
+}
+
 // RecordPayment links a payment to its already posted journal entry and updates the invoice balance atomically.
 func (r *InvoiceRepository) RecordPayment(ctx context.Context, payment *models.InvoicePayment) error {
 	if payment == nil || payment.TenantID == uuid.Nil || payment.InvoiceID == uuid.Nil || payment.JournalEntryID == uuid.Nil || payment.CreatedBy == uuid.Nil || !payment.Amount.IsPositive() || !payment.Amount.Round(2).Equal(payment.Amount) || payment.PaymentDate.IsZero() {

@@ -166,6 +166,30 @@ func (r *JournalRepository) Transition(
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound
 		}
+		if to == models.JournalStatePosted {
+			var payment models.InvoicePaymentRequest
+			err := tx.QueryRow(ctx, `SELECT id,invoice_id,payment_date,amount,payment_method,reference,created_by FROM invoice_payment_requests WHERE tenant_id=$1 AND journal_entry_id=$2 AND status='pending' FOR UPDATE`, tenantID, id).
+				Scan(&payment.ID, &payment.InvoiceID, &payment.PaymentDate, &payment.Amount, &payment.PaymentMethod, &payment.Reference, &payment.CreatedBy)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if err == nil {
+				if _, err := tx.Exec(ctx, `INSERT INTO invoice_payments(tenant_id,invoice_id,journal_entry_id,payment_date,amount,payment_method,reference,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, tenantID, payment.InvoiceID, id, payment.PaymentDate, payment.Amount, payment.PaymentMethod, payment.Reference, payment.CreatedBy); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, `UPDATE invoices SET paid_amount=paid_amount+$3,status=CASE WHEN paid_amount+$3>=total_amount THEN 'paid' ELSE 'partial' END,updated_at=NOW() WHERE tenant_id=$1 AND id=$2`, tenantID, payment.InvoiceID, payment.Amount); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, `UPDATE invoice_payment_requests SET status='applied' WHERE tenant_id=$1 AND id=$2`, tenantID, payment.ID); err != nil {
+					return err
+				}
+			}
+		}
+		if to == models.JournalStateCancelled {
+			if _, err := tx.Exec(ctx, `UPDATE invoice_payment_requests SET status='cancelled' WHERE tenant_id=$1 AND journal_entry_id=$2 AND status='pending'`, tenantID, id); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 }

@@ -140,6 +140,23 @@ type InvoicePayment struct {
 	Reversals      []InvoicePaymentReversal `json:"reversals,omitempty"`
 }
 
+// InvoicePaymentRequest reserves an invoice balance while its receipt journal
+// follows the accounting approval and posting workflow.
+type InvoicePaymentRequest struct {
+	ID             uuid.UUID       `json:"id"`
+	TenantID       uuid.UUID       `json:"tenant_id"`
+	InvoiceID      uuid.UUID       `json:"invoice_id"`
+	JournalEntryID uuid.UUID       `json:"journal_entry_id"`
+	PaymentDate    time.Time       `json:"payment_date"`
+	Amount         decimal.Decimal `json:"amount"`
+	PaymentMethod  string          `json:"payment_method"`
+	Reference      string          `json:"reference,omitempty"`
+	Notes          string          `json:"notes,omitempty"`
+	CreatedBy      uuid.UUID       `json:"created_by"`
+	JournalState   JournalState    `json:"journal_state"`
+	CreatedAt      time.Time       `json:"created_at"`
+}
+
 type InvoicePaymentReversal struct {
 	ID               uuid.UUID       `json:"id"`
 	TenantID         uuid.UUID       `json:"tenant_id"`

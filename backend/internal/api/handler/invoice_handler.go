@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
@@ -141,6 +142,63 @@ func (h *InvoiceHandler) CreateDraft(w http.ResponseWriter, r *http.Request) {
 		CreatedBy: invoice.CreatedBy, CreatedAt: invoice.CreatedAt, UpdatedAt: invoice.UpdatedAt,
 		Lines: invoice.Lines, Payments: invoice.Payments,
 	})
+}
+
+type recordInvoicePaymentRequest struct {
+	Amount        decimal.Decimal `json:"amount"`
+	PaymentMethod string          `json:"payment_method"`
+	PaymentDate   string          `json:"payment_date"`
+	Reference     string          `json:"reference"`
+	Notes         string          `json:"notes"`
+}
+
+// RecordPayment starts the journal approval flow for a receipt. The invoice
+// balance is updated only after the journal entry is posted.
+func (h *InvoiceHandler) RecordPayment(w http.ResponseWriter, r *http.Request) {
+	auth, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	invoiceID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid invoice id"})
+		return
+	}
+	var input recordInvoicePaymentRequest
+	if err := DecodeJSON(w, r, &input); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
+		return
+	}
+	method := strings.ToLower(strings.TrimSpace(input.PaymentMethod))
+	switch method {
+	case "":
+		method = "cash"
+	case "check":
+		method = "cheque"
+	case "credit_card":
+		method = "card"
+	case "cash", "bank_transfer", "card", "cheque", "other":
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported payment_method"})
+		return
+	}
+	colombo := time.FixedZone("Asia/Colombo", 5*60*60+30*60)
+	now := time.Now().In(colombo)
+	date := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	if strings.TrimSpace(input.PaymentDate) != "" {
+		date, err = time.Parse("2006-01-02", strings.TrimSpace(input.PaymentDate))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "payment_date must use YYYY-MM-DD format"})
+			return
+		}
+	}
+	payment := &models.InvoicePaymentRequest{InvoiceID: invoiceID, Amount: input.Amount, PaymentMethod: method, PaymentDate: date, Reference: input.Reference, Notes: input.Notes}
+	if err := h.invoices.RecordPayment(r.Context(), auth.UserID, auth.TenantID, auth.Email, auth.Role, payment); err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"invoice_id": invoiceID, "payment_request_id": payment.ID, "journal_entry_id": payment.JournalEntryID, "journal_state": payment.JournalState, "status": payment.JournalState, "amount": payment.Amount, "payment_method": payment.PaymentMethod, "payment_date": payment.PaymentDate.Format("2006-01-02"), "created_at": payment.CreatedAt})
 }
 
 func parseInvoiceDate(value string) (time.Time, error) {

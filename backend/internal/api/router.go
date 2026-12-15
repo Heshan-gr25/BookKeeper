@@ -27,22 +27,18 @@ type healthResponse struct {
 // Dependencies groups all HTTP handlers and shared auth utilities mounted by NewRouter.
 // Add new module handlers here (e.g., AccountHandler, JournalHandler) as Phase 2+ is built.
 type Dependencies struct {
-	JWTManager          *utils.JWTManager
-	SubscriptionChecker middleware.SubscriptionChecker
-	RateLimitStore      middleware.RateLimitStore
-	AuthHandler         *handler.AuthHandler
-	AuditHandler        *handler.AuditHandler
-	SubscriptionHandler *handler.SubscriptionHandler
-	ApprovalHandler     *handler.ApprovalHandler
-	JournalHandler      *handler.JournalHandler
-<<<<<<< HEAD
-	InvoiceHandler      *handler.InvoiceHandler
-	WorkspaceHandler    *handler.WorkspaceHandler
-=======
+	JWTManager           *utils.JWTManager
+	SubscriptionChecker  middleware.SubscriptionChecker
+	RateLimitStore       middleware.RateLimitStore
+	AuthHandler          *handler.AuthHandler
+	AuditHandler         *handler.AuditHandler
+	SubscriptionHandler  *handler.SubscriptionHandler
+	ApprovalHandler      *handler.ApprovalHandler
+	JournalHandler       *handler.JournalHandler
+	InvoiceHandler       *handler.InvoiceHandler
 	WorkspaceHandler     *handler.WorkspaceHandler
 	SystemAdminHandler   *handler.SystemAdminHandler
 	TenantInspectHandler *handler.TenantInspectHandler
->>>>>>> b4533fa8fbc87fb29f660d471b0b199d62962167
 }
 
 // NewRouter builds the Chi HTTP router with logging, recovery, CORS, health, and /api/v1 routes.
@@ -267,6 +263,8 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 						}
 						r.With(middleware.RequirePermission(models.PermSalesWrite)).
 							Post("/invoices", deps.InvoiceHandler.CreateDraft)
+						r.With(middleware.RequireAnyPermission(models.PermCashBookWrite, models.PermSalesWrite)).
+							Post("/invoices/{id}/record-payment", deps.InvoiceHandler.RecordPayment)
 					})
 				}
 			})
