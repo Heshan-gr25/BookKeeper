@@ -9,7 +9,7 @@ import {
   saveStoredTokens,
 } from "./tokens";
 
-export type AuthScope = "workspace" | "admin";
+import type { AuthScope } from "./tokens";
 
 export interface ApiFetchInit extends Omit<RequestInit, "headers"> {
   accessToken?: string | null;
@@ -141,8 +141,8 @@ export function buildPageQuery(params?: PageQuery): string {
   const qs = new URLSearchParams();
   if (params.limit !== undefined) qs.set("limit", String(params.limit));
   if (params.offset !== undefined) qs.set("offset", String(params.offset));
-  if (params.search) qs.set("search", params.search);
-  if (params.status) qs.set("status", params.status);
+  if (params.search?.trim()) qs.set("search", params.search.trim());
+  if (params.status?.trim()) qs.set("status", params.status.trim());
   const query = qs.toString();
   return query ? `?${query}` : "";
 }

@@ -3,6 +3,8 @@
 import { useState, type FormEvent } from "react";
 import { Eye, EyeOff, KeyRound, ShieldCheck } from "lucide-react";
 import { changePassword } from "@/lib/api/client";
+import { changePasswordSchema } from "@/lib/validation/schemas";
+import { PasswordStrengthChecklist } from "../ui/password-strength";
 import { Button, Input } from "../ui/primitives";
 
 interface ForcePasswordChangeModalProps {
@@ -26,17 +28,18 @@ export function ForcePasswordChangeModal({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    if (newPassword !== confirmPassword) {
-      setError("New password and confirmation do not match.");
-      return;
-    }
-    if (newPassword === currentPassword) {
-      setError("New password must be different from your temporary password.");
+    const parsed = changePasswordSchema.safeParse({
+      currentPassword,
+      newPassword,
+      confirmPassword,
+    });
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? "Please meet all password guidelines.");
       return;
     }
     setSubmitting(true);
     try {
-      await changePassword(accessToken, currentPassword, newPassword);
+      await changePassword(accessToken, parsed.data.currentPassword, parsed.data.newPassword);
       onCompleted();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update password.");
@@ -109,6 +112,7 @@ export function ForcePasswordChangeModal({
                 {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
             </div>
+            <PasswordStrengthChecklist password={newPassword} alwaysShowRules />
           </div>
 
           <div>

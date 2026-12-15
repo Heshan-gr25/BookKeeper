@@ -55,11 +55,33 @@ func (db *DB) Close() {
 	}
 }
 
-// RunMigrations applies version-tracked embedded SQL migrations via goose.
+const migrationAdvisoryLockID int64 = 842901731
+
+// RunMigrations applies version-tracked embedded SQL migrations via goose,
+// guarded by a PostgreSQL advisory lock so concurrent multi-replica starts never race.
 func (db *DB) RunMigrations(ctx context.Context) error {
+	lockConn, err := db.Pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire migration lock connection: %w", err)
+	}
+	defer lockConn.Release()
+
+	if _, err := lockConn.Exec(ctx, "SELECT pg_advisory_lock($1)", migrationAdvisoryLockID); err != nil {
+		return fmt.Errorf("acquire migration advisory lock: %w", err)
+	}
+	defer func() {
+		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = lockConn.Exec(unlockCtx, "SELECT pg_advisory_unlock($1)", migrationAdvisoryLockID)
+	}()
+
+	// Ensure the public schema exists (handles freshly reset cloud Postgres/Neon instances).
+	_, _ = lockConn.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS public")
+
 	// Wrap the pgxpool as a standard *sql.DB so Goose can track applied versions in `goose_db_version`.
 	sqlDB := stdlib.OpenDBFromPool(db.Pool)
 	defer func() { _ = sqlDB.Close() }()
+	_, _ = sqlDB.ExecContext(ctx, "SET search_path TO public")
 
 	// Point Goose at our embedded `migrations/*.sql` filesystem and apply any pending Up migrations.
 	goose.SetBaseFS(migrationsFS)

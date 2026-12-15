@@ -8,6 +8,7 @@ import type {
   SubscriptionItem,
   SubscriptionPaymentItem,
   SubscriptionPlanItem,
+  TenantInspectResponse,
 } from "./types";
 
 export function adminListFirms(accessToken: string): Promise<{ firms: AuthTenant[] }> {
@@ -16,6 +17,36 @@ export function adminListFirms(accessToken: string): Promise<{ firms: AuthTenant
     authScope: "admin",
     cache: "no-store",
   });
+}
+
+export function adminInspectTenant(
+  accessToken: string,
+  tenantId: string
+): Promise<TenantInspectResponse> {
+  return apiFetch<TenantInspectResponse>(
+    `/api/v1/admin/tenants/${encodeURIComponent(tenantId)}/inspect`,
+    {
+      accessToken,
+      authScope: "admin",
+      cache: "no-store",
+    }
+  );
+}
+
+export function adminUpdateTenantNodeStatus(
+  accessToken: string,
+  tenantId: string,
+  status: "active" | "suspended" | "inactive"
+): Promise<{ status: string }> {
+  return apiFetch<{ status: string }>(
+    `/api/v1/admin/tenants/${encodeURIComponent(tenantId)}/status`,
+    {
+      method: "PATCH",
+      accessToken,
+      authScope: "admin",
+      body: JSON.stringify({ status }),
+    }
+  );
 }
 
 export function adminCreateFirm(

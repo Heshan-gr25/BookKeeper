@@ -1,19 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "next/navigation";
-import { CreditCard, RefreshCw, Search, SlidersHorizontal } from "lucide-react";
-import { adminListSubscriptions, listSubscriptionPlans } from "@/lib/api/admin";
-import type {
-  AdminSubscriptionSummary,
-  AuthTenant,
-  SubscriptionPlanItem,
-} from "@/lib/api/types";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { ArrowUpRight, CreditCard, RefreshCw, Search, SlidersHorizontal } from "lucide-react";
+import {
+  adminListSubscriptions,
+  type AdminSubscriptionSummary,
+  type AuthTenant,
+} from "@/lib/api/client";
 import { DataTable, type DataTableColumn } from "../ui/data-table";
 import { Button, Card, Input, PageHeader, StatusBadge } from "../ui/primitives";
-import { formatDateShort, formatLKR, PLAN_CATALOG } from "./admin-types";
+import { formatDateShort, formatLKR } from "./admin-types";
 import { PlanCatalogModal } from "./plan-catalog-modal";
-import { SubscriptionDetailDrawer } from "./subscription-detail-drawer";
 
 interface AdminSubscriptionsPanelProps {
   accessToken: string;
@@ -35,36 +34,22 @@ export function AdminSubscriptionsPanel({
   accessToken,
   onNotify,
 }: AdminSubscriptionsPanelProps) {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const initialTenant = searchParams.get("tenant");
 
   const [rows, setRows] = useState<AdminSubscriptionSummary[]>([]);
   const [loading, setLoading] = useState(true);
-  const [plans, setPlans] = useState<SubscriptionPlanItem[]>(
-    PLAN_CATALOG.map((p) => ({
-      id: p.id,
-      label: p.label,
-      price_lkr: p.priceLKR,
-      summary: p.summary,
-    }))
-  );
 
   const [search, setSearch] = useState("");
   const [statusTab, setStatusTab] = useState<StatusTab>("all");
-  const [selectedTenantId, setSelectedTenantId] = useState<string | null>(initialTenant);
   const [showPlanModal, setShowPlanModal] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [subRes, planRes] = await Promise.all([
-        adminListSubscriptions(accessToken),
-        listSubscriptionPlans(accessToken),
-      ]);
+      const subRes = await adminListSubscriptions(accessToken);
       setRows(subRes.subscriptions ?? []);
-      if (planRes.plans && planRes.plans.length > 0) {
-        setPlans(planRes.plans);
-      }
     } catch {
       onNotify("Could not load subscriptions.", true);
     } finally {
@@ -78,9 +63,9 @@ export function AdminSubscriptionsPanel({
 
   useEffect(() => {
     if (initialTenant) {
-      setSelectedTenantId(initialTenant);
+      router.replace(`/admin/subscriptions/manage?tenant=${encodeURIComponent(initialTenant)}`);
     }
-  }, [initialTenant]);
+  }, [initialTenant, router]);
 
   const counts = useMemo(() => {
     let active = 0;
@@ -129,21 +114,22 @@ export function AdminSubscriptionsPanel({
     });
   }, [rows, search, statusTab]);
 
-  const selectedFirm = useMemo(
-    () => rows.find((r) => r.tenant_id === selectedTenantId) ?? null,
-    [rows, selectedTenantId]
-  );
-
   const columns = useMemo<DataTableColumn<AdminSubscriptionSummary>[]>(
     () => [
       {
         accessorKey: "firm_name",
         header: "Firm",
         cell: ({ row }) => (
-          <div>
-            <div className="font-semibold text-[#16261e]">{row.original.firm_name}</div>
+          <Link
+            href={`/admin/subscriptions/manage?tenant=${row.original.tenant_id}`}
+            className="group block no-underline"
+          >
+            <div className="flex items-center gap-1 font-semibold text-[#16261e] transition-colors group-hover:text-[#07865e]">
+              <span>{row.original.firm_name}</span>
+              <ArrowUpRight className="h-3.5 w-3.5 opacity-0 transition-opacity group-hover:opacity-100" />
+            </div>
             <code className="text-[11.5px] text-[#6b7d73]">{row.original.domain}</code>
-          </div>
+          </Link>
         ),
       },
       {
@@ -197,16 +183,16 @@ export function AdminSubscriptionsPanel({
       {
         id: "actions",
         header: "Action",
+        align: "right",
         enableSorting: false,
         cell: ({ row }) => (
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => setSelectedTenantId(row.original.tenant_id)}
+          <Link
+            href={`/admin/subscriptions/manage?tenant=${row.original.tenant_id}`}
+            className="inline-flex h-8 items-center gap-1.5 rounded-[10px] border border-[#dce5e0] bg-white px-3 text-xs font-semibold text-[#1b2b25] no-underline transition-all duration-150 hover:border-[#07865e] hover:bg-[#effaf4] hover:text-[#056b4b] active:scale-[0.97]"
           >
-            <CreditCard className="h-3.5 w-3.5" />
+            <CreditCard className="h-3.5 w-3.5 text-[#07865e]" />
             Manage
-          </Button>
+          </Link>
         ),
       },
     ],
@@ -318,15 +304,6 @@ export function AdminSubscriptionsPanel({
           emptyDescription="Try clearing your search or switching status filters."
         />
       </Card>
-
-      <SubscriptionDetailDrawer
-        firm={selectedFirm}
-        accessToken={accessToken}
-        plans={plans}
-        onClose={() => setSelectedTenantId(null)}
-        onChanged={() => void loadData()}
-        onNotify={onNotify}
-      />
 
       <PlanCatalogModal
         open={showPlanModal}

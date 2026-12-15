@@ -10,6 +10,7 @@ import {
   Menu,
   RefreshCw,
   ScrollText,
+  Settings,
   ShieldCheck,
   Users,
   X,
@@ -61,6 +62,7 @@ const NAV_ITEMS = [
   { href: "/admin/subscriptions", label: "Subscriptions", icon: CreditCard },
   { href: "/admin/audit", label: "Audit log", icon: ScrollText },
   { href: "/admin/security", label: "Security", icon: ShieldCheck },
+  { href: "/admin/settings", label: "System & settings", icon: Settings },
 ];
 
 export function AdminShell({ children }: { children: ReactNode }) {
@@ -135,10 +137,10 @@ export function AdminShell({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const handleLogin = useCallback(async (email: string, password: string) => {
+  const handleLogin = useCallback(async (email: string, password: string, totpCode?: string) => {
     setAuthError("");
     try {
-      const resp = await loginWithPassword(PLATFORM_DOMAIN, email, password);
+      const resp = await loginWithPassword(PLATFORM_DOMAIN, email, password, totpCode);
       if (resp.user.role !== "product_owner") {
         setAuthError("Access denied. Only Product Owner accounts can sign in to the backoffice.");
         return;

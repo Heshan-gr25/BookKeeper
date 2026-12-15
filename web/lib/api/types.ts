@@ -26,6 +26,7 @@ export interface AuthUser {
   permissions?: string[];
   locked_until?: string | null;
   must_change_password?: boolean;
+  mfa_enabled?: boolean;
   created_at?: string;
   last_login_at?: string | null;
 }
@@ -133,6 +134,103 @@ export interface AdminSubscriptionSummary {
   monthly_price_lkr: string;
   current_period_end?: string | null;
   pending_payments_count: number;
+}
+
+export interface TenantInspectResponse {
+  node: {
+    id: string;
+    type: "firm" | "business" | "branch" | string;
+    name: string;
+    domain: string;
+    status: string;
+    parent_id?: string | null;
+    created_at: string;
+  };
+  breadcrumbs: Array<{ id: string; name: string; type: string }>;
+  children: Array<{
+    id: string;
+    type: string;
+    name: string;
+    domain: string;
+    status: string;
+    child_count: number;
+    user_count: number;
+    subscription_status: string;
+    created_at: string;
+  }>;
+  kpis: {
+    children_count: number;
+    total_users: number;
+    active_users: number;
+    accounts_count: number;
+    invoices_count: number;
+    sales_total_lkr: string;
+    collected_lkr: string;
+    journal_entries_count: number;
+    audit_events_30d: number;
+  };
+  users: Array<{
+    id: string;
+    tenant_id: string;
+    tenant_name: string;
+    email: string;
+    role: string;
+    status: string;
+    last_login_at?: string | null;
+    locked_until?: string | null;
+    created_at: string;
+  }>;
+  accounts: Array<{
+    id: string;
+    tenant_name: string;
+    account_code: string;
+    name: string;
+    account_type: string;
+    opening_balance: string;
+    is_active: boolean;
+  }>;
+  invoices: Array<{
+    id: string;
+    tenant_name: string;
+    invoice_number: string;
+    invoice_date: string;
+    due_date: string;
+    status: string;
+    total_amount: string;
+    paid_amount: string;
+  }>;
+  journals: Array<{
+    id: string;
+    tenant_name: string;
+    book_name: string;
+    reference: string;
+    entry_date: string;
+    description: string;
+    state: string;
+    created_at: string;
+  }>;
+  audit_logs: Array<{
+    id: string;
+    tenant_name: string;
+    event_type: string;
+    actor_email: string;
+    actor_role: string;
+    resource_type: string;
+    resource_id: string;
+    action: string;
+    status: string;
+    before_json?: unknown;
+    after_json?: unknown;
+    created_at: string;
+  }>;
+  subscription?: {
+    id: string;
+    plan: string;
+    status: string;
+    monthly_price_lkr: string;
+    current_period_start: string;
+    current_period_end: string;
+  } | null;
 }
 
 export interface WorkspaceAccountItem {

@@ -1,129 +1,239 @@
 "use client";
 
-import { BookOpen, LockKeyhole, Mail, ShieldCheck } from "lucide-react";
-import { useState, type FormEvent } from "react";
-import { Button, Input } from "@/components/ui/primitives";
+import Link from "next/link";
+import {
+  BookOpen,
+  Building2,
+  CreditCard,
+  Eye,
+  EyeOff,
+  KeyRound,
+  LockKeyhole,
+  Mail,
+  ScrollText,
+  ShieldCheck,
+} from "lucide-react";
+import { useState } from "react";
+import { useForm } from "react-hook-form";
+import { adminLoginSchema, type AdminLoginFormValues } from "@/lib/validation/schemas";
 
 interface AdminLoginViewProps {
-  onLogin: (email: string, password: string) => Promise<void>;
+  onLogin: (email: string, password: string, totpCode?: string) => Promise<void>;
   authError: string;
 }
 
-export function AdminLoginView({ onLogin, authError }: AdminLoginViewProps) {
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+const BACKOFFICE_ICONS = [
+  { key: "firms", title: "Firms", Icon: Building2 },
+  { key: "subscriptions", title: "Subscriptions", Icon: CreditCard },
+  { key: "audit", title: "Audit logs", Icon: ScrollText },
+  { key: "security", title: "Security", Icon: ShieldCheck },
+];
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!email.trim() || !password) return;
-    setSubmitting(true);
-    try {
-      await onLogin(email.trim(), password);
-    } finally {
-      setSubmitting(false);
+export function AdminLoginView({ onLogin, authError }: AdminLoginViewProps) {
+  const [showPassword, setShowPassword] = useState(false);
+  const [totpCode, setTotpCode] = useState("");
+  const mfaRequired = authError.toLowerCase().includes("two-factor");
+  const {
+    register,
+    handleSubmit,
+    setError,
+    formState: { errors, isSubmitting },
+  } = useForm<AdminLoginFormValues>({
+    defaultValues: { email: "", password: "" },
+  });
+
+  async function onSubmit(values: AdminLoginFormValues) {
+    const parsed = adminLoginSchema.safeParse(values);
+    if (!parsed.success) {
+      for (const issue of parsed.error.issues) {
+        const field = issue.path[0] as keyof AdminLoginFormValues | undefined;
+        if (field) setError(field, { message: issue.message });
+      }
+      return;
     }
+    await onLogin(parsed.data.email, parsed.data.password, totpCode.trim() || undefined);
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#f5f8f6] px-4 py-10">
-      <div className="w-full max-w-[420px]">
-        <div className="mb-6 flex items-center gap-2.5">
-          <div className="grid h-10 w-10 place-items-center rounded-[12px] bg-[#07865e] text-white shadow-[0_6px_16px_rgba(7,134,94,0.24)]">
-            <BookOpen className="h-5 w-5" />
-          </div>
-          <div>
-            <p className="text-[17px] font-bold tracking-[-0.03em] text-[#16261e]">
-              Book-Keeper
-            </p>
-            <p className="text-[11px] font-medium tracking-[0.08em] text-[#6b7d73] uppercase">
-              Platform Backoffice
-            </p>
+    <div className="auth-page">
+      <aside className="auth-story">
+        <div className="auth-brand-lockup">
+          <span className="brand-mark">
+            <BookOpen size={19} strokeWidth={2.5} />
+          </span>
+          <span className="brand-name">
+            <strong>bookkeeper</strong>
+            <small>PLATFORM BACKOFFICE</small>
+          </span>
+        </div>
+
+        <div className="auth-story-content">
+          <span className="auth-kicker">
+            <span className="live-dot" /> PRODUCT OWNER BACKOFFICE
+          </span>
+          <h1>
+            Platform control.
+            <br />
+            Every firm in sight.
+          </h1>
+          <p>
+            Onboard Sri Lankan accounting firms, verify subscription payments, and monitor
+            platform-wide security and compliance logs.
+          </p>
+          <div className="auth-story-card">
+            <div className="auth-story-card-top">
+              <span className="auth-story-icon">
+                <ShieldCheck size={18} />
+              </span>
+              <span>
+                <strong>Centralized governance</strong>
+                <small>
+                  Manage multi-tenant workspaces, billing approvals, and audit trails from one
+                  console.
+                </small>
+              </span>
+            </div>
+            <div className="auth-role-stack" aria-hidden="true">
+              {BACKOFFICE_ICONS.map(({ key, title, Icon }) => (
+                <span key={key} title={title}>
+                  <Icon size={14} />
+                </span>
+              ))}
+              <small>Product Owner only · Full audit trail</small>
+            </div>
           </div>
         </div>
 
-        <div className="rounded-2xl border border-[#e4ebe7] bg-white p-6 shadow-[0_1px_2px_rgba(22,38,30,0.03),0_10px_30px_rgba(22,38,30,0.05)]">
-          <span className="text-[11px] font-semibold tracking-[0.1em] text-[#07865e] uppercase">
-            Product Owner access
+        <div className="auth-story-footer">
+          <span>
+            <ShieldCheck size={15} /> Isolated admin session
           </span>
-          <h1 className="mt-2 text-[24px] font-bold tracking-[-0.03em] text-[#16261e]">
-            Sign in to the backoffice
-          </h1>
-          <p className="mt-1 text-[13px] text-[#6b7d73]">
-            Platform-level controls for firms, subscriptions, users and audit history.
-          </p>
+          <span>Designed for Sri Lankan businesses</span>
+        </div>
+        <div className="auth-orbit auth-orbit-one" />
+        <div className="auth-orbit auth-orbit-two" />
+      </aside>
 
-          <form onSubmit={(event) => void submit(event)} className="mt-5 space-y-4">
-            <div>
-              <label
-                htmlFor="admin-email"
-                className="mb-1.5 block text-xs font-semibold text-[#2b3d33]"
-              >
-                Email address
-              </label>
-              <div className="relative">
-                <Mail className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#829089]" />
-                <Input
+      <main className="auth-main">
+        <section className="auth-card" aria-labelledby="admin-login-title">
+          <div className="auth-heading">
+            <span className="auth-kicker">BOOK-KEEPER BACKOFFICE</span>
+            <h2 id="admin-login-title">Sign in to platform admin</h2>
+            <p>
+              Manage onboarded Sri Lankan firms, subscriptions, and compliance logs with your
+              Product Owner account.
+            </p>
+          </div>
+
+          <form className="auth-form" onSubmit={handleSubmit(onSubmit)} noValidate>
+            <label className="auth-field" htmlFor="admin-email">
+              <span>Email address</span>
+              <span className="auth-input-wrap">
+                <Mail size={17} aria-hidden="true" />
+                <input
                   id="admin-email"
                   type="email"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  placeholder="owner@bookkeeper.lk"
                   autoComplete="email"
-                  className="pl-9"
-                  required
+                  placeholder="owner@bookkeeper.lk"
+                  {...register("email")}
                 />
-              </div>
-            </div>
+              </span>
+              {errors.email && (
+                <span className="text-xs font-medium text-[#b91c1c]">{errors.email.message}</span>
+              )}
+            </label>
 
-            <div>
-              <label
-                htmlFor="admin-password"
-                className="mb-1.5 block text-xs font-semibold text-[#2b3d33]"
-              >
-                Password
-              </label>
-              <div className="relative">
-                <LockKeyhole className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#829089]" />
-                <Input
+            <label className="auth-field" htmlFor="admin-password">
+              <span>Password</span>
+              <span className="auth-input-wrap">
+                <LockKeyhole size={17} aria-hidden="true" />
+                <input
                   id="admin-password"
-                  type="password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  placeholder="Enter your password"
+                  type={showPassword ? "text" : "password"}
                   autoComplete="current-password"
-                  className="pl-9"
-                  required
+                  placeholder="Enter your password"
+                  {...register("password")}
                 />
-              </div>
+                <button
+                  type="button"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  style={{
+                    background: "transparent",
+                    border: 0,
+                    padding: 4,
+                    cursor: "pointer",
+                    display: "inline-flex",
+                    color: "inherit",
+                    opacity: 0.7,
+                  }}
+                >
+                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </span>
+              {errors.password && (
+                <span className="text-xs font-medium text-[#b91c1c]">
+                  {errors.password.message}
+                </span>
+              )}
+            </label>
+
+            {(mfaRequired || totpCode.length > 0) && (
+              <label className="auth-field" htmlFor="admin-totp">
+                <span>Authenticator 6-Digit Code</span>
+                <span className="auth-input-wrap" style={{ borderColor: "#07865e" }}>
+                  <KeyRound size={17} aria-hidden="true" />
+                  <input
+                    id="admin-totp"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                    placeholder="000000"
+                    className="text-center font-mono tracking-[0.3em]"
+                    autoFocus
+                  />
+                </span>
+              </label>
+            )}
+
+            <div className="auth-form-meta">
+              <span>
+                <ShieldCheck size={14} /> Encrypted &amp; MFA-protected sign-in
+              </span>
+              <Link
+                href="/"
+                className="text-[10px] text-[#718078] underline underline-offset-2 hover:text-[#16261e]"
+              >
+                Return to workspace
+              </Link>
             </div>
 
             {authError && (
-              <p className="rounded-lg border border-[#fecaca] bg-[#fef2f2] px-3 py-2 text-xs font-medium text-[#b91c1c]">
+              <p className="form-error" role="alert">
                 {authError}
               </p>
             )}
 
-            <Button
+            <button
               type="submit"
-              variant="primary"
-              className="h-10 w-full"
-              disabled={submitting}
+              className="button button-primary auth-signin"
+              disabled={isSubmitting}
             >
-              {submitting ? "Signing in..." : "Sign in"}
-            </Button>
+              {isSubmitting ? "Signing in..." : "Sign in to backoffice"}
+            </button>
+
+            <p className="auth-api-note">
+              Restricted to Product Owner accounts on the platform tenant.
+            </p>
           </form>
+        </section>
 
-          <p className="mt-4 flex items-center gap-1.5 text-[11.5px] text-[#6b7d73]">
-            <ShieldCheck className="h-3.5 w-3.5 text-[#07865e]" />
-            Restricted to Product Owner accounts.
-          </p>
-        </div>
-
-        <p className="mt-5 text-center text-[11.5px] text-[#829089]">
-          © 2026 Book-Keeper · Secure finance, in good order
-        </p>
-      </div>
+        <footer className="auth-main-footer">
+          © 2026 Book-Keeper <span>•</span> Platform administration
+        </footer>
+      </main>
     </div>
   );
 }
