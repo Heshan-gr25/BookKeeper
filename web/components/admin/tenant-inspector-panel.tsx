@@ -184,7 +184,7 @@ export function TenantInspectorPanel({
             Manage Users
           </Link>
           <Link
-            href={`/admin/subscriptions?tenant=${node.id}`}
+            href={`/admin/subscriptions/manage?tenant=${node.id}`}
             className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-[#dce5e0] bg-white px-3 text-xs font-medium text-[#1b2b25] hover:bg-[#f5f8f6]"
           >
             <CreditCard className="h-3.5 w-3.5 text-[#07865e]" />
@@ -566,7 +566,7 @@ export function TenantInspectorPanel({
               </p>
             )}
             <Link
-              href={`/admin/subscriptions?tenant=${node.id}`}
+              href={`/admin/subscriptions/manage?tenant=${node.id}`}
               className="inline-flex h-9 items-center gap-1.5 rounded-[10px] bg-[#07865e] px-4 text-xs font-semibold text-white hover:bg-[#056b4b]"
             >
               <CreditCard className="h-3.5 w-3.5" />

@@ -247,7 +247,7 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
                 Users
               </Link>
               <Link
-                href={`/admin/subscriptions?tenant=${firm.id}`}
+                href={`/admin/subscriptions/manage?tenant=${firm.id}`}
                 className="inline-flex h-8 items-center gap-1.5 rounded-[10px] border border-[#dce5e0] bg-white px-2.5 text-xs font-medium text-[#1b2b25] no-underline transition-all duration-150 hover:bg-[#f5f8f6] active:scale-[0.97]"
               >
                 <CreditCard className="h-3.5 w-3.5 text-[#07865e]" />
