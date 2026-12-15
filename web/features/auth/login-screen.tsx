@@ -10,7 +10,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { loginWithPassword, requestPasswordReset } from "@/lib/api/auth";
+import { loginWithPassword, logoutSession, requestPasswordReset } from "@/lib/api/auth";
 import { saveStoredTokens } from "@/lib/api/tokens";
 import type { AuthTokensResponse } from "@/lib/api/types";
 import { roleProfiles, userRoles } from "@/features/workspace/dashboard-config";
@@ -47,10 +47,11 @@ export function LoginScreen({
     try {
       const resp = await loginWithPassword(tenantDomain.trim().toLowerCase(), email.trim(), password);
       if (resp.user.role === "product_owner") {
+        await logoutSession("workspace");
         setAuthError("Product Owner accounts must sign in at the /admin backoffice.");
         return;
       }
-      saveStoredTokens(resp.access_token, resp.refresh_token);
+      saveStoredTokens(resp.access_token);
       onAuthenticated(resp);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Sign in failed. Verify the Go API is running.");

@@ -91,12 +91,11 @@ export function AdminShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
     async function restore() {
-      const { accessToken: storedAccess, refreshToken: storedRefresh } = getStoredAdminTokens();
-      if (!storedAccess && !storedRefresh) return;
+      const { accessToken: storedAccess } = getStoredAdminTokens();
 
       if (storedAccess) {
         try {
-          const me = await fetchCurrentUser(storedAccess);
+          const me = await fetchCurrentUser(storedAccess, "admin");
           if (me.user.role === "product_owner") {
             if (active) {
               setAccessToken(storedAccess);
@@ -110,21 +109,20 @@ export function AdminShell({ children }: { children: ReactNode }) {
         }
       }
 
-      if (storedRefresh) {
-        try {
-          const refreshed = await refreshAuthTokens(storedRefresh);
-          if (refreshed.user.role === "product_owner") {
-            saveStoredAdminTokens(refreshed.access_token, refreshed.refresh_token);
-            if (active) {
-              setAccessToken(refreshed.access_token);
-              setUser(refreshed.user);
-              setTenant(refreshed.tenant);
-            }
-            return;
+      try {
+        const refreshed = await refreshAuthTokens("admin");
+        if (refreshed.user.role === "product_owner") {
+          saveStoredAdminTokens(refreshed.access_token);
+          if (active) {
+            setAccessToken(refreshed.access_token);
+            setUser(refreshed.user);
+            setTenant(refreshed.tenant);
           }
-        } catch {
-          clearStoredAdminTokens();
+          return;
         }
+        await logoutSession("admin");
+      } catch {
+        clearStoredAdminTokens();
       }
       clearStoredAdminTokens();
     }
@@ -140,12 +138,13 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const handleLogin = useCallback(async (email: string, password: string, totpCode?: string) => {
     setAuthError("");
     try {
-      const resp = await loginWithPassword(PLATFORM_DOMAIN, email, password, totpCode);
+      const resp = await loginWithPassword(PLATFORM_DOMAIN, email, password, totpCode, "admin");
       if (resp.user.role !== "product_owner") {
+        await logoutSession("admin");
         setAuthError("Access denied. Only Product Owner accounts can sign in to the backoffice.");
         return;
       }
-      saveStoredAdminTokens(resp.access_token, resp.refresh_token);
+      saveStoredAdminTokens(resp.access_token);
       setAccessToken(resp.access_token);
       setUser(resp.user);
       setTenant(resp.tenant);
@@ -155,14 +154,11 @@ export function AdminShell({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
-    const { refreshToken } = getStoredAdminTokens();
     clearStoredAdminTokens();
-    if (refreshToken) {
-      try {
-        await logoutSession(refreshToken);
-      } catch {
-        // Local admin tokens already cleared.
-      }
+    try {
+      await logoutSession("admin");
+    } catch {
+      // Local admin tokens are already cleared.
     }
     setAccessToken(null);
     setUser(null);

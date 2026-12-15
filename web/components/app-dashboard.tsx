@@ -108,16 +108,17 @@ export default function AppDashboard() {
   useEffect(() => {
     let active = true;
     async function restoreSession() {
-      const { accessToken, refreshToken } = getStoredTokens();
-      if (!accessToken && !refreshToken) {
-        if (active) setCheckingSession(false);
-        return;
-      }
+      const { accessToken } = getStoredTokens();
       try {
         if (accessToken) {
           const me = await fetchCurrentUser(accessToken);
           if (me.user.role === "product_owner") {
             clearStoredTokens();
+            try {
+              await logoutSession("workspace");
+            } catch {
+              // Keep the rejected role out of the workspace even if logout is unavailable.
+            }
             return;
           }
           if (active) {
@@ -127,24 +128,26 @@ export default function AppDashboard() {
           return;
         }
       } catch {
-        // Access token may be expired (15m); fall through to refresh token rotation.
+        // Access token may be expired (15m); fall through to refresh-cookie rotation.
       }
-      if (refreshToken) {
-        try {
-          const refreshed = await refreshAuthTokens(refreshToken);
-          if (refreshed.user.role === "product_owner") {
-            clearStoredTokens();
-            return;
-          }
-          saveStoredTokens(refreshed.access_token, refreshed.refresh_token);
-          if (active) {
-            setAuthUser(refreshed.user);
-            setAuthTenant(refreshed.tenant);
+      try {
+        const refreshed = await refreshAuthTokens("workspace");
+        if (refreshed.user.role === "product_owner") {
+          clearStoredTokens();
+          try {
+            await logoutSession("workspace");
+          } catch {
+            // Keep the rejected role out of the workspace even if logout is unavailable.
           }
           return;
-        } catch {
-          clearStoredTokens();
         }
+        saveStoredTokens(refreshed.access_token);
+        if (active) {
+          setAuthUser(refreshed.user);
+          setAuthTenant(refreshed.tenant);
+        }
+      } catch {
+        clearStoredTokens();
       }
     }
     void restoreSession().finally(() => {
@@ -1273,14 +1276,11 @@ export default function AppDashboard() {
   }
 
   async function handleSignOut() {
-    const { refreshToken } = getStoredTokens();
     clearStoredTokens();
-    if (refreshToken) {
-      try {
-        await logoutSession(refreshToken);
-      } catch {
-        // Local tokens are already cleared even if backend is unreachable.
-      }
+    try {
+      await logoutSession("workspace");
+    } catch {
+      // Local tokens are already cleared even if the backend is unreachable.
     }
     setAuthUser(null);
     setAuthTenant(null);

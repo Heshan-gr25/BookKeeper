@@ -17,23 +17,18 @@ export interface ApiFetchInit extends Omit<RequestInit, "headers"> {
   headers?: Record<string, string>;
 }
 
-interface TokenPair {
-  accessToken: string | null;
-  refreshToken: string | null;
-}
-
 const refreshInFlight: Partial<Record<AuthScope, Promise<string | null>>> = {};
 
-function readTokens(scope: AuthScope): TokenPair {
+function readTokens(scope: AuthScope) {
   return scope === "admin" ? getStoredAdminTokens() : getStoredTokens();
 }
 
-function writeTokens(scope: AuthScope, accessToken: string, refreshToken: string): void {
+function writeTokens(scope: AuthScope, accessToken: string): void {
   if (scope === "admin") {
-    saveStoredAdminTokens(accessToken, refreshToken);
+    saveStoredAdminTokens(accessToken);
     return;
   }
-  saveStoredTokens(accessToken, refreshToken);
+  saveStoredTokens(accessToken);
 }
 
 function clearTokens(scope: AuthScope): void {
@@ -44,21 +39,18 @@ function clearTokens(scope: AuthScope): void {
   clearStoredTokens();
 }
 
-// refreshAccessToken rotates the stored refresh token once per scope, even when
+// refreshAccessToken rotates the HttpOnly refresh cookie once per scope, even when
 // several requests receive a 401 at the same time.
 async function refreshAccessToken(scope: AuthScope): Promise<string | null> {
   const existing = refreshInFlight[scope];
   if (existing) return existing;
 
-  const { refreshToken } = readTokens(scope);
-  if (!refreshToken) return null;
-
   const pending = (async () => {
     try {
       const res = await fetch(`${appConfig.apiUrl}/api/v1/auth/refresh`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refresh_token: refreshToken }),
+        headers: { "X-Auth-Scope": scope },
+        credentials: "include",
         cache: "no-store",
       });
       if (!res.ok) {
@@ -67,11 +59,15 @@ async function refreshAccessToken(scope: AuthScope): Promise<string | null> {
       }
       const data = (await res.json()) as {
         access_token: string;
-        refresh_token: string;
       };
-      writeTokens(scope, data.access_token, data.refresh_token);
+      if (typeof data.access_token !== "string" || data.access_token === "") {
+        clearTokens(scope);
+        return null;
+      }
+      writeTokens(scope, data.access_token);
       return data.access_token;
     } catch {
+      clearTokens(scope);
       return null;
     } finally {
       delete refreshInFlight[scope];
@@ -110,6 +106,7 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
         ...(requestInit.body instanceof FormData
           ? {}
           : { "Content-Type": "application/json" }),
+        "X-Auth-Scope": authScope,
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...headers,
       },
