@@ -43,13 +43,37 @@ cd web
 pnpm dev
 ```
 
+### Run the backend through Docker Compose
+
+Compose does not supply database URLs by default. For local-only Compose use,
+create or update the ignored repository-root `.env` file with explicit
+development values that match your local PostgreSQL configuration:
+
+```dotenv
+APP_ENV=development
+DATABASE_URL=<local-development-runtime-url>
+MIGRATION_DATABASE_URL=<local-development-migration-url>
+```
+
+Keep `.env` local and do not commit credentials. Then start the backend and its
+local dependencies:
+
+```powershell
+docker compose --profile local-db --profile full up -d backend
+```
+
+Production must explicitly provide `APP_ENV=production`, `DATABASE_URL`, and
+`MIGRATION_DATABASE_URL`. `NEON_DATABASE_URL` may be used as an externally
+provided runtime URL fallback, but it never supplies the migration URL.
+
 Database connection split:
 
 - `DATABASE_URL` is used only by API runtime queries.
 - `MIGRATION_DATABASE_URL` is used by Goose, automatic migrations, and local seed
   data.
-- Local development may omit `MIGRATION_DATABASE_URL`; config falls back to
-  `DATABASE_URL` only when `APP_ENV=development`.
+- Direct local development may omit `MIGRATION_DATABASE_URL`; config falls back
+  to `DATABASE_URL` only when `APP_ENV=development`. The Compose backend requires
+  both URLs to be supplied explicitly, including for development.
 - Production must set both URLs and keep `AUTO_MIGRATE=true` on only when they
   differ. The supported production deployment uses `AUTO_MIGRATE=false`, runs
   `go run ./cmd/migrate` first, and then starts the API.
