@@ -93,7 +93,7 @@ export function LoginScreen({
   }
 
   return (
-    <div className="auth-page">
+    <div className="auth-page auth-login">
       <aside className="auth-story">
         <div className="auth-brand-lockup">
           <Image
