@@ -93,21 +93,36 @@ func (failingAuditTenantTree) ListTenantsInHierarchy(
 	return nil, repository.ErrNotFound
 }
 
-type auditMutationJournalStore struct{}
+type auditMutationJournalStore struct {
+	created  bool
+	auditErr error
+}
 
-func (auditMutationJournalStore) Create(context.Context, *models.JournalEntry) error { return nil }
+func (s *auditMutationJournalStore) Create(context.Context, *models.JournalEntry) error {
+	s.created = true
+	return nil
+}
+
+func (s *auditMutationJournalStore) CreateWithAudit(
+	_ context.Context,
+	_ *models.JournalEntry,
+	_ *models.AuditLog,
+) error {
+	if s.auditErr != nil {
+		return s.auditErr
+	}
+	s.created = true
+	return nil
+}
 
 func (auditMutationJournalStore) FindByID(context.Context, uuid.UUID, uuid.UUID) (*models.JournalEntry, error) {
 	return nil, errors.New("not found")
 }
 
-type failingAuditLogger struct{ err error }
-
-func (a failingAuditLogger) Log(context.Context, *models.AuditLog) error { return a.err }
-
 func TestCriticalMutationReturnsAuditFailure(t *testing.T) {
 	auditErr := errors.New("audit persistence failed")
-	journals := service.NewJournalService(auditMutationJournalStore{}, failingAuditLogger{err: auditErr}, nil)
+	store := &auditMutationJournalStore{auditErr: auditErr}
+	journals := service.NewJournalService(store, nil)
 	entry := &models.JournalEntry{
 		BookID:      uuid.New(),
 		Date:        time.Now().UTC(),
@@ -123,5 +138,8 @@ func TestCriticalMutationReturnsAuditFailure(t *testing.T) {
 	)
 	if !errors.Is(err, auditErr) {
 		t.Fatalf("critical journal mutation error = %v, want audit failure", err)
+	}
+	if store.created {
+		t.Fatal("journal was persisted despite its required audit write failing")
 	}
 }

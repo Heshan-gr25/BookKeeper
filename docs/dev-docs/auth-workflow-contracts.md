@@ -76,9 +76,9 @@ transition returns an API error and must not be shown as successful.
 - Audit action values use uppercase verbs such as `CREATE`, `UPDATE`,
   `APPROVE`, `POST`, `CANCEL`, `LOGIN`, and `LOGOUT`.
 - Successful critical state changes must surface audit persistence failures
-  rather than report an unaudited success. Journal workflow transitions and
-  single-session logout append their audit events atomically with the state
-  change.
+  rather than report an unaudited success. Journal creation, journal workflow
+  transitions, and single-session logout append their audit events atomically
+  with the state change.
 - Failed-login and failed-MFA audit events are best-effort in the current
   implementation; their absence does not prove that no failed attempt
   occurred.

@@ -33,7 +33,7 @@ func TestJournalApprovalRepositoryKeepsConcurrentTransitionsConsistent(t *testin
 	approvalRepo := repository.NewApprovalRepository(db)
 	journalRepo := repository.NewJournalRepository(db)
 	approvalService := service.NewApprovalService(approvalRepo)
-	journalService := service.NewJournalService(journalRepo, nil, approvalService)
+	journalService := service.NewJournalService(journalRepo, approvalService)
 
 	if _, err := journalService.SubmitJournalEntry(
 		ctx, fixture.creatorID, fixture.tenantID, fixture.entry.ID, "creator@example.test", models.RoleBranchAdmin,
