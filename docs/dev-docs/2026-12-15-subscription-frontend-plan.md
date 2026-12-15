@@ -79,12 +79,14 @@ Stage only the files listed above and commit with a conventional `feat(subscript
 - Modify: `backend/internal/service/subscription_service.go`
 - Modify: `backend/cmd/server/main.go`
 - Test: `backend/tests/middleware/subscription_test.go`
+- Test: `backend/tests/middleware/scalability_test.go`
 - Test: `backend/tests/api/router_test.go`
+- Test: `backend/tests/service/subscription_service_test.go`
 
 **Interfaces:**
 - Produces: a `RequireSubscriptionFeature(checker, feature)` middleware that returns 403 when a plan lacks a feature.
 - Produces: a service-level `SubscriptionCacheInvalidator` interface wired to the existing cached checker.
-- Invalidate the affected tenant after plan assignment, verified payment/renewal, or status change.
+- Invalidate cached write decisions after plan assignment, verified payment/renewal, or status change, including descendants that inherit the changed subscription.
 
 - [ ] **Step 1: Add failing feature-gate and cache tests**
 
@@ -92,7 +94,7 @@ Assert Starter approval requests return 403, eligible plans pass, expired subscr
 
 - [ ] **Step 2: Run focused tests and verify failure**
 
-Run: `cd backend; go test ./tests/middleware ./tests/api -run 'Test.*Subscription.*(Feature|Cache|Expired)' -count=1`
+Run: `cd backend; go test ./tests/middleware ./tests/api ./tests/service -run 'Test.*Subscription.*(Feature|Cache|Expired)' -count=1`
 Expected: FAIL because approval routes lack feature checks and billing actions do not invalidate the cache.
 
 - [ ] **Step 3: Implement middleware and cache invalidation**

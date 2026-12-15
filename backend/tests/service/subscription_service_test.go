@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/database"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/middleware"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/repository"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/service"
@@ -94,6 +96,60 @@ func TestSubscriptionServiceHasFeatureFailsClosed(t *testing.T) {
 	}
 	if allowed {
 		t.Fatal("expected inactive plan to be denied")
+	}
+}
+
+func TestSubscriptionServiceInvalidatesCachedWriteAccessAfterRenewalAndSuspension(t *testing.T) {
+	db := connectSubscriptionFeatureTestDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	firmID, _, branchID := createSubscriptionTenantHierarchy(t, ctx, db)
+	insertSubscription(t, ctx, db, firmID, models.PlanProfessional)
+
+	actorID := uuid.New()
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO users (id, tenant_id, email, password_hash, role, status)
+		VALUES ($1, $2, $3, 'test-hash', $4, 'active')
+	`, actorID, firmID, "subscription-"+actorID.String()+"@example.test", models.RoleProductOwner); err != nil {
+		t.Fatalf("insert product owner: %v", err)
+	}
+	if _, err := db.Pool.Exec(ctx, "UPDATE subscriptions SET status = 'suspended' WHERE tenant_id = $1", firmID); err != nil {
+		t.Fatalf("suspend subscription fixture: %v", err)
+	}
+
+	subscriptionService := service.NewSubscriptionService(
+		repository.NewSubscriptionRepository(db),
+		repository.NewAuthRepository(db),
+		nil,
+	)
+	cachedChecker := middleware.NewCachedSubscriptionChecker(subscriptionService, time.Minute)
+	subscriptionService.SetSubscriptionCacheInvalidator(cachedChecker)
+
+	allowed, err := cachedChecker.IsWriteAllowed(ctx, branchID)
+	if err != nil || allowed {
+		t.Fatalf("initial suspended write access = %v, %v; want false, nil", allowed, err)
+	}
+
+	_, _, err = subscriptionService.RecordManualPayment(ctx, actorID, firmID, "owner@example.test", models.RoleProductOwner, service.RecordPaymentInput{
+		AmountLKR:       decimal.NewFromInt(15000),
+		PaymentMethod:   "bank_transfer",
+		ReferenceNumber: "subscription-" + uuid.NewString(),
+		PeriodMonths:    1,
+	})
+	if err != nil {
+		t.Fatalf("renew subscription: %v", err)
+	}
+	allowed, err = cachedChecker.IsWriteAllowed(ctx, branchID)
+	if err != nil || !allowed {
+		t.Fatalf("write access after renewal = %v, %v; want true, nil", allowed, err)
+	}
+
+	if _, err := subscriptionService.SetStatus(ctx, actorID, firmID, "owner@example.test", models.RoleProductOwner, nil, models.SubStatusSuspended); err != nil {
+		t.Fatalf("suspend subscription: %v", err)
+	}
+	allowed, err = cachedChecker.IsWriteAllowed(ctx, branchID)
+	if err != nil || allowed {
+		t.Fatalf("write access after suspension = %v, %v; want false, nil", allowed, err)
 	}
 }
 

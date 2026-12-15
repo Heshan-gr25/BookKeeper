@@ -15,13 +15,29 @@ import (
 
 // SubscriptionService manages branch billing plans, manual payments, and read-only expiry checks.
 type SubscriptionService struct {
-	repo     *repository.SubscriptionRepository
-	authRepo *repository.AuthRepository
-	audit    AuditLogger
+	repo             *repository.SubscriptionRepository
+	authRepo         *repository.AuthRepository
+	audit            AuditLogger
+	cacheInvalidator SubscriptionCacheInvalidator
+}
+
+// SubscriptionCacheInvalidator evicts cached write decisions after billing changes.
+type SubscriptionCacheInvalidator interface {
+	Invalidate(tenantID uuid.UUID)
 }
 
 func NewSubscriptionService(repo *repository.SubscriptionRepository, authRepo *repository.AuthRepository, audit AuditLogger) *SubscriptionService {
 	return &SubscriptionService{repo: repo, authRepo: authRepo, audit: audit}
+}
+
+func (s *SubscriptionService) SetSubscriptionCacheInvalidator(invalidator SubscriptionCacheInvalidator) {
+	s.cacheInvalidator = invalidator
+}
+
+func (s *SubscriptionService) invalidateSubscriptionCache(tenantID uuid.UUID) {
+	if s.cacheInvalidator != nil {
+		s.cacheInvalidator.Invalidate(tenantID)
+	}
 }
 
 type UpsertSubscriptionInput struct {
@@ -171,6 +187,7 @@ func (s *SubscriptionService) UpsertPlan(ctx context.Context, actorID, actorTena
 	if err != nil {
 		return nil, err
 	}
+	s.invalidateSubscriptionCache(effectiveTenant)
 
 	if err := s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.UPSERT", "subscriptions", sub.ID.String(), "UPDATE", map[string]any{
 		"plan":   sub.Plan,
@@ -212,6 +229,9 @@ func (s *SubscriptionService) RecordManualPayment(ctx context.Context, actorID, 
 	if err != nil {
 		return nil, nil, err
 	}
+	if actorRole == models.RoleProductOwner {
+		s.invalidateSubscriptionCache(effectiveTenant)
+	}
 
 	if err := s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.PAYMENT_RECORDED", "subscription_payments", pay.ID.String(), "CREATE", map[string]any{
 		"amount_lkr":    pay.AmountLKR.String(),
@@ -233,6 +253,7 @@ func (s *SubscriptionService) VerifyPayment(ctx context.Context, actorID, actorT
 	if err != nil {
 		return nil, nil, err
 	}
+	s.invalidateSubscriptionCache(effectiveTenant)
 	if err := s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.PAYMENT_VERIFIED", "subscription_payments", pay.ID.String(), "APPROVE", map[string]any{
 		"amount_lkr":    pay.AmountLKR.String(),
 		"period_months": pay.PeriodMonths,
@@ -274,6 +295,7 @@ func (s *SubscriptionService) SetStatus(ctx context.Context, actorID, actorTenan
 	if err != nil {
 		return nil, err
 	}
+	s.invalidateSubscriptionCache(effectiveTenant)
 	if err := s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.STATUS_CHANGED", "subscriptions", sub.ID.String(), "UPDATE", map[string]any{
 		"status": status,
 	}); err != nil {

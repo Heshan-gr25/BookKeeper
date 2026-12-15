@@ -55,6 +55,7 @@ func TestCachedSubscriptionCheckerCachesAndInvalidates(t *testing.T) {
 	stub := &stubSubChecker{active: true}
 	cached := middleware.NewCachedSubscriptionChecker(stub, time.Minute)
 	tenantID := uuid.New()
+	descendantTenantID := uuid.New()
 
 	for i := 0; i < 3; i++ {
 		ok, err := cached.IsWriteAllowed(context.Background(), tenantID)
@@ -65,6 +66,9 @@ func TestCachedSubscriptionCheckerCachesAndInvalidates(t *testing.T) {
 	if got := stub.calls.Load(); got != 1 {
 		t.Fatalf("expected 1 underlying DB call due to cache, got %d", got)
 	}
+	if ok, err := cached.IsWriteAllowed(context.Background(), descendantTenantID); err != nil || !ok {
+		t.Fatalf("expected inherited tenant access to be active, got %v, %v", ok, err)
+	}
 
 	cached.Invalidate(tenantID)
 	stub.active = false
@@ -72,7 +76,14 @@ func TestCachedSubscriptionCheckerCachesAndInvalidates(t *testing.T) {
 	if err != nil || ok {
 		t.Fatalf("expected active=false after invalidate, got %v, %v", ok, err)
 	}
-	if got := stub.calls.Load(); got != 2 {
-		t.Fatalf("expected 2 underlying DB calls after invalidate, got %d", got)
+	if got := stub.calls.Load(); got != 3 {
+		t.Fatalf("expected 3 underlying DB calls after refreshing the changed tenant, got %d", got)
+	}
+	ok, err = cached.IsWriteAllowed(context.Background(), descendantTenantID)
+	if err != nil || ok {
+		t.Fatalf("expected inherited tenant access to refresh after invalidation, got %v, %v", ok, err)
+	}
+	if got := stub.calls.Load(); got != 4 {
+		t.Fatalf("expected 4 underlying DB calls after refreshing inherited access, got %d", got)
 	}
 }

@@ -87,6 +87,7 @@ func main() {
 
 	receiptStore := storage.NewLocalReceiptStore(cfg.ReceiptStorageDir, "/api/v1/subscriptions/receipts/")
 	cachedSubChecker := middleware.NewCachedSubscriptionChecker(subSvc, 30*time.Second)
+	subSvc.SetSubscriptionCacheInvalidator(cachedSubChecker)
 
 	authHandler := handler.NewAuthHandler(authSvc)
 	auditHandler := handler.NewAuditHandler(auditSvc)
@@ -98,18 +99,19 @@ func main() {
 	tenantInspectHandler := handler.NewTenantInspectHandler(db, auditSvc)
 
 	router := api.NewRouter(cfg, &api.Dependencies{
-		JWTManager:             jwtMgr,
-		AccessIdentityVerifier: authRepo,
-		SubscriptionChecker:    cachedSubChecker,
-		RateLimitStore:         middleware.NewMemoryRateLimitStore(),
-		AuthHandler:            authHandler,
-		AuditHandler:           auditHandler,
-		SubscriptionHandler:    subHandler,
-		ApprovalHandler:        approvalHandler,
-		JournalHandler:         journalHandler,
-		WorkspaceHandler:       workspaceHandler,
-		SystemAdminHandler:     systemAdminHandler,
-		TenantInspectHandler:   tenantInspectHandler,
+		JWTManager:                 jwtMgr,
+		AccessIdentityVerifier:     authRepo,
+		SubscriptionChecker:        cachedSubChecker,
+		SubscriptionFeatureChecker: subSvc,
+		RateLimitStore:             middleware.NewMemoryRateLimitStore(),
+		AuthHandler:                authHandler,
+		AuditHandler:               auditHandler,
+		SubscriptionHandler:        subHandler,
+		ApprovalHandler:            approvalHandler,
+		JournalHandler:             journalHandler,
+		WorkspaceHandler:           workspaceHandler,
+		SystemAdminHandler:         systemAdminHandler,
+		TenantInspectHandler:       tenantInspectHandler,
 	})
 
 	srv := &http.Server{

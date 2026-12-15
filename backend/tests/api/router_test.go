@@ -30,6 +30,22 @@ func (routerActiveIdentityVerifier) VerifyAccessIdentity(_ context.Context, _ uu
 	return middleware.AccessIdentity{Role: role}, nil
 }
 
+type routerSubscriptionFeatureChecker struct {
+	enabled bool
+}
+
+func (c routerSubscriptionFeatureChecker) HasFeature(context.Context, uuid.UUID, string) (bool, error) {
+	return c.enabled, nil
+}
+
+type routerSubscriptionChecker struct {
+	allowed bool
+}
+
+func (c routerSubscriptionChecker) IsWriteAllowed(context.Context, uuid.UUID) (bool, error) {
+	return c.allowed, nil
+}
+
 type routerApprovalStore struct{}
 
 func (routerApprovalStore) List(context.Context, uuid.UUID, string) ([]*models.ApprovalRequest, error) {
@@ -96,9 +112,10 @@ func TestApprovalQueueReadsRequireJournalApprovalPermission(t *testing.T) {
 				}
 
 				router := api.NewRouter(config.Load(), &api.Dependencies{
-					JWTManager:             jwtMgr,
-					AccessIdentityVerifier: routerActiveIdentityVerifier{},
-					AuthHandler:            handler.NewAuthHandler(nil),
+					JWTManager:                 jwtMgr,
+					AccessIdentityVerifier:     routerActiveIdentityVerifier{},
+					SubscriptionFeatureChecker: routerSubscriptionFeatureChecker{enabled: true},
+					AuthHandler:                handler.NewAuthHandler(nil),
 					ApprovalHandler: handler.NewApprovalHandler(
 						service.NewApprovalService(routerApprovalStore{}),
 					),
@@ -114,6 +131,116 @@ func TestApprovalQueueReadsRequireJournalApprovalPermission(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestApprovalRoutesRequireSubscriptionFeature(t *testing.T) {
+	jwtMgr, err := utils.NewJWTManager("", "", 15*time.Minute)
+	if err != nil {
+		t.Fatalf("jwt manager failed: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name       string
+		enabled    bool
+		wantStatus int
+	}{
+		{name: "starter plan denied", enabled: false, wantStatus: http.StatusForbidden},
+		{name: "eligible plan allowed", enabled: true, wantStatus: http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			token, err := jwtMgr.SignAccessToken(
+				uuid.New(), uuid.New(), "admin@example.com", models.RoleBranchAdmin,
+				models.PermissionsForRole(models.RoleBranchAdmin),
+			)
+			if err != nil {
+				t.Fatalf("sign access token: %v", err)
+			}
+
+			router := api.NewRouter(config.Load(), &api.Dependencies{
+				JWTManager:                 jwtMgr,
+				AccessIdentityVerifier:     routerActiveIdentityVerifier{},
+				SubscriptionFeatureChecker: routerSubscriptionFeatureChecker{enabled: tc.enabled},
+				AuthHandler:                handler.NewAuthHandler(nil),
+				ApprovalHandler: handler.NewApprovalHandler(
+					service.NewApprovalService(routerApprovalStore{}),
+				),
+			})
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/approvals", nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+			rec := httptest.NewRecorder()
+
+			router.ServeHTTP(rec, req)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("approval route status = %d, want %d", rec.Code, tc.wantStatus)
+			}
+		})
+	}
+}
+
+func TestJournalWorkflowSubmissionRequiresSubscriptionFeature(t *testing.T) {
+	jwtMgr, err := utils.NewJWTManager("", "", 15*time.Minute)
+	if err != nil {
+		t.Fatalf("jwt manager failed: %v", err)
+	}
+	token, err := jwtMgr.SignAccessToken(
+		uuid.New(), uuid.New(), "admin@example.com", models.RoleBranchAdmin,
+		models.PermissionsForRole(models.RoleBranchAdmin),
+	)
+	if err != nil {
+		t.Fatalf("sign access token: %v", err)
+	}
+
+	router := api.NewRouter(config.Load(), &api.Dependencies{
+		JWTManager:                 jwtMgr,
+		AccessIdentityVerifier:     routerActiveIdentityVerifier{},
+		SubscriptionFeatureChecker: routerSubscriptionFeatureChecker{enabled: false},
+		AuthHandler:                handler.NewAuthHandler(nil),
+		JournalHandler:             handler.NewJournalHandler(nil),
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/journals/"+uuid.NewString()+"/submit", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("journal submission without approval entitlement status = %d, want %d", rec.Code, http.StatusForbidden)
+	}
+}
+
+func TestExpiredSubscriptionReturnsPaymentRequiredBeforeFeatureGate(t *testing.T) {
+	jwtMgr, err := utils.NewJWTManager("", "", 15*time.Minute)
+	if err != nil {
+		t.Fatalf("jwt manager failed: %v", err)
+	}
+	token, err := jwtMgr.SignAccessToken(
+		uuid.New(), uuid.New(), "admin@example.com", models.RoleBranchAdmin,
+		models.PermissionsForRole(models.RoleBranchAdmin),
+	)
+	if err != nil {
+		t.Fatalf("sign access token: %v", err)
+	}
+
+	router := api.NewRouter(config.Load(), &api.Dependencies{
+		JWTManager:                 jwtMgr,
+		AccessIdentityVerifier:     routerActiveIdentityVerifier{},
+		SubscriptionChecker:        routerSubscriptionChecker{allowed: false},
+		SubscriptionFeatureChecker: routerSubscriptionFeatureChecker{enabled: false},
+		AuthHandler:                handler.NewAuthHandler(nil),
+		ApprovalHandler: handler.NewApprovalHandler(
+			service.NewApprovalService(routerApprovalStore{}),
+		),
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/approvals", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusPaymentRequired {
+		t.Fatalf("expired approval write status = %d, want %d", rec.Code, http.StatusPaymentRequired)
 	}
 }
 

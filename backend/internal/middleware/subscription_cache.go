@@ -55,9 +55,9 @@ func (c *CachedSubscriptionChecker) IsWriteAllowed(ctx context.Context, tenantID
 	return active, nil
 }
 
-// Invalidate evicts a tenant's cached subscription state (e.g., after renewal or suspension).
-func (c *CachedSubscriptionChecker) Invalidate(tenantID uuid.UUID) {
+// Invalidate clears cached decisions because a changed subscription may be inherited by descendants.
+func (c *CachedSubscriptionChecker) Invalidate(_ uuid.UUID) {
 	c.mu.Lock()
-	delete(c.entries, tenantID)
+	clear(c.entries)
 	c.mu.Unlock()
 }
