@@ -263,6 +263,8 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 						}
 						r.With(middleware.RequirePermission(models.PermSalesWrite)).
 							Post("/invoices", deps.InvoiceHandler.CreateDraft)
+						r.With(middleware.RequirePermission(models.PermSalesWrite)).
+							Post("/invoices/{id}/send", deps.InvoiceHandler.Send)
 						r.With(middleware.RequireAnyPermission(models.PermCashBookWrite, models.PermSalesWrite)).
 							Post("/invoices/{id}/record-payment", deps.InvoiceHandler.RecordPayment)
 					})

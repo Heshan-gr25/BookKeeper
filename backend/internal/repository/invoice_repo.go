@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -15,6 +16,12 @@ import (
 )
 
 type InvoiceRepository struct{ db *database.DB }
+
+var (
+	ErrInvoiceNotDraft       = errors.New("invoice is not in draft status")
+	ErrInvoiceNotOpen        = errors.New("invoice is not open for payment")
+	ErrPaymentExceedsBalance = errors.New("payment exceeds available invoice balance")
+)
 
 func NewInvoiceRepository(db *database.DB) *InvoiceRepository { return &InvoiceRepository{db: db} }
 
@@ -110,24 +117,27 @@ func (r *InvoiceRepository) CreateDraft(ctx context.Context, invoice *models.Inv
 }
 
 // MarkSent permits payment collection only after an invoice has been issued.
-func (r *InvoiceRepository) MarkSent(ctx context.Context, tenantID, id uuid.UUID) error {
-	return r.setStatus(ctx, tenantID, id, models.InvoiceStatusDraft, models.InvoiceStatusSent)
-}
-func (r *InvoiceRepository) setStatus(ctx context.Context, tenantID, id uuid.UUID, from, to models.InvoiceStatus) error {
-	return r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `UPDATE invoices SET status=$3,updated_at=NOW() WHERE id=$1 AND tenant_id=$2 AND status=$4`, id, tenantID, to, from)
-		if err != nil {
-			return err
+func (r *InvoiceRepository) MarkSent(ctx context.Context, tenantID, id uuid.UUID) (time.Time, error) {
+	var sentAt time.Time
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `UPDATE invoices SET status='sent',updated_at=NOW() WHERE id=$1 AND tenant_id=$2 AND status='draft' RETURNING updated_at`, id, tenantID).Scan(&sentAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			var exists bool
+			if checkErr := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM invoices WHERE id=$1 AND tenant_id=$2)`, id, tenantID).Scan(&exists); checkErr != nil {
+				return checkErr
+			}
+			if !exists {
+				return ErrNotFound
+			}
+			return ErrInvoiceNotDraft
 		}
-		if tag.RowsAffected() == 0 {
-			return ErrNotFound
-		}
-		return nil
+		return err
 	})
+	return sentAt, err
 }
 
 // CreatePaymentRequest reserves balance and creates its receipt journal atomically.
-func (r *InvoiceRepository) CreatePaymentRequest(ctx context.Context, payment *models.InvoicePaymentRequest, submitForApproval bool) error {
+func (r *InvoiceRepository) CreatePaymentRequest(ctx context.Context, payment *models.InvoicePaymentRequest, autoSubmit bool) error {
 	if payment == nil || payment.TenantID == uuid.Nil || payment.InvoiceID == uuid.Nil || payment.CreatedBy == uuid.Nil || !payment.Amount.IsPositive() || !payment.Amount.Round(2).Equal(payment.Amount) || payment.PaymentDate.IsZero() {
 		return models.ErrInvalidInvoice
 	}
@@ -145,14 +155,14 @@ func (r *InvoiceRepository) CreatePaymentRequest(ctx context.Context, payment *m
 			return err
 		}
 		if invoiceStatus != "sent" && invoiceStatus != "partial" {
-			return errors.New("invoice is not open for payment")
+			return ErrInvoiceNotOpen
 		}
 		var reserved decimal.Decimal
 		if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(amount),0) FROM invoice_payment_requests WHERE tenant_id=$1 AND invoice_id=$2 AND status='pending'`, payment.TenantID, payment.InvoiceID).Scan(&reserved); err != nil {
 			return err
 		}
 		if payment.Amount.GreaterThan(total.Sub(paid).Sub(reserved)) {
-			return errors.New("payment exceeds available invoice balance")
+			return ErrPaymentExceedsBalance
 		}
 
 		bookType, accountCode := "cash", "1000"
@@ -166,7 +176,11 @@ func (r *InvoiceRepository) CreatePaymentRequest(ctx context.Context, payment *m
 		if err := tx.QueryRow(ctx, `SELECT id FROM accounts WHERE tenant_id=$1 AND account_code=$2 AND is_active`, payment.TenantID, accountCode).Scan(&debitAccountID); err != nil {
 			return errors.New("active receipt account is not configured")
 		}
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(cb.receivable_account_id, a.id) FROM customer_branches cb LEFT JOIN accounts a ON a.tenant_id=cb.tenant_id AND a.account_code='1200' AND a.is_active WHERE cb.tenant_id=$1 AND cb.customer_id=$2`, payment.TenantID, customerID).Scan(&receivableAccountID); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(customer_ar.id, default_ar.id, '00000000-0000-0000-0000-000000000000'::uuid)
+			FROM customer_branches cb
+			LEFT JOIN accounts customer_ar ON customer_ar.tenant_id=cb.tenant_id AND customer_ar.id=cb.receivable_account_id AND customer_ar.is_active
+			LEFT JOIN accounts default_ar ON default_ar.tenant_id=cb.tenant_id AND default_ar.account_code='1200' AND default_ar.is_active
+			WHERE cb.tenant_id=$1 AND cb.customer_id=$2`, payment.TenantID, customerID).Scan(&receivableAccountID); err != nil {
 			return err
 		}
 		if receivableAccountID == uuid.Nil {
@@ -174,7 +188,7 @@ func (r *InvoiceRepository) CreatePaymentRequest(ctx context.Context, payment *m
 		}
 
 		state := models.JournalStateDraft
-		if submitForApproval {
+		if autoSubmit {
 			state = models.JournalStatePendingApproval
 		}
 		journalID := uuid.New()

@@ -144,6 +144,30 @@ func (h *InvoiceHandler) CreateDraft(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Send issues an invoice, changing it from draft to sent so the customer can pay.
+func (h *InvoiceHandler) Send(w http.ResponseWriter, r *http.Request) {
+	auth, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	invoiceID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid invoice id"})
+		return
+	}
+	sentAt, err := h.invoices.SendInvoice(r.Context(), auth.UserID, auth.TenantID, auth.Email, auth.Role, invoiceID)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":  models.InvoiceStatusSent,
+		"message": "invoice sent",
+		"sent_at": sentAt,
+	})
+}
+
 type recordInvoicePaymentRequest struct {
 	Amount        decimal.Decimal `json:"amount"`
 	PaymentMethod string          `json:"payment_method"`

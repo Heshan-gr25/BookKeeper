@@ -67,3 +67,33 @@ go test -v ./...
 | `POST` | `/api/v1/approvals/{id}/post` | `journal:post` + Active Sub | Finalize/post approved request (immutable) |
 | `POST` | `/api/v1/approvals/{id}/cancel` | `journal:write` + Active Sub | Cancel non-posted request |
 | `POST` | `/api/v1/approvals/{id}/resubmit` | `journal:write` + Active Sub | Resubmit rejected request back to `pending_approval` |
+| `GET` | `/api/v1/invoices` | `reports:view`, `sales:write`, or `journal:write` | List tenant invoices |
+| `POST` | `/api/v1/invoices` | `sales:write` + Active Sub | Create an invoice draft |
+| `POST` | `/api/v1/invoices/{id}/send` | `sales:write` + Active Sub | Issue a draft invoice so it can receive payments |
+| `POST` | `/api/v1/invoices/{id}/record-payment` | `cashbook:write` or `sales:write` + Active Sub | Create a receipt journal and payment request |
+| `GET` | `/api/v1/journals/{id}` | Bearer JWT + Active Sub | Get the receipt journal and current workflow state |
+| `POST` | `/api/v1/journals/{id}/submit` | `journal:write` + Active Sub | Submit a receipt journal draft for approval |
+| `POST` | `/api/v1/journals/{id}/approve` | `journal:approve` + Active Sub | Approve a pending receipt journal |
+| `POST` | `/api/v1/journals/{id}/post` | `journal:post` + Active Sub | Post the approved journal and apply the payment to the invoice |
+
+
+
+
+
+
+### Invoice Payment Approval Flow
+
+Invoices must be issued with `POST /api/v1/invoices/{id}/send` before a payment
+can be recorded. Payment amounts must be positive, use at most two decimal places,
+and cannot exceed the invoice's remaining balance after pending receipts are
+reserved. Cashiers can record cash receipts; sales users can record any supported
+payment method. Their receipt journal is submitted to `pending_approval` automatically,
+because these roles cannot submit journal drafts. Users with `journal:write` create
+the receipt journal as a draft and submit it through `/api/v1/journals/{id}/submit`.
+
+An approver moves the journal from `pending_approval` to `approved`. A user with
+`journal:post` then posts it. Only posting creates the invoice payment record and
+updates `paid_amount` and invoice status. Cancelling the journal cancels the
+pending payment request and releases its reserved balance. The payment endpoint
+returns `202 Accepted` with the payment request and journal IDs; the invoice is
+not marked paid until the journal is posted.

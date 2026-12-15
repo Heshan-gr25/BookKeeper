@@ -14,6 +14,7 @@ import (
 
 type InvoiceStore interface {
 	CreateDraft(context.Context, *models.Invoice) error
+	MarkSent(context.Context, uuid.UUID, uuid.UUID) (time.Time, error)
 	CreatePaymentRequest(context.Context, *models.InvoicePaymentRequest, bool) error
 }
 
@@ -90,6 +91,28 @@ func (s *InvoiceService) CreateDraft(
 	return invoice, nil
 }
 
+// SendInvoice issues a draft invoice so that it can receive payments.
+func (s *InvoiceService) SendInvoice(ctx context.Context, actorID, tenantID uuid.UUID, email, role string, invoiceID uuid.UUID) (time.Time, error) {
+	if !models.HasPermission(role, models.PermSalesWrite) {
+		return time.Time{}, ErrAccountingForbidden
+	}
+	if actorID == uuid.Nil || tenantID == uuid.Nil || invoiceID == uuid.Nil {
+		return time.Time{}, ErrInvalidInput
+	}
+	sentAt, err := s.invoices.MarkSent(ctx, tenantID, invoiceID)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if s.audit != nil {
+		_ = s.audit.Log(ctx, &models.AuditLog{
+			TenantID: tenantID, ActorID: &actorID, ActorEmail: strings.TrimSpace(email), ActorRole: role,
+			EventType: "ACC.INVOICE_SENT", ResourceType: "invoice", ResourceID: invoiceID.String(),
+			Action: "SUBMIT", Status: "success", Metadata: map[string]any{"status": models.InvoiceStatusSent},
+		})
+	}
+	return sentAt, nil
+}
+
 // RecordPayment creates a balanced receipt journal and reserves the invoice balance
 // until that journal is approved and posted.
 func (s *InvoiceService) RecordPayment(ctx context.Context, actorID, tenantID uuid.UUID, email, role string, payment *models.InvoicePaymentRequest) error {
@@ -117,7 +140,10 @@ func (s *InvoiceService) RecordPayment(ctx context.Context, actorID, tenantID uu
 		return ErrInvalidInput
 	}
 	payment.TenantID, payment.CreatedBy = tenantID, actorID
-	if err := s.invoices.CreatePaymentRequest(ctx, payment, models.HasPermission(role, models.PermJournalWrite)); err != nil {
+	// Users without journal-write permission cannot submit a draft themselves, so
+	// their receipt journals enter the approval queue as part of this operation.
+	autoSubmit := !models.HasPermission(role, models.PermJournalWrite)
+	if err := s.invoices.CreatePaymentRequest(ctx, payment, autoSubmit); err != nil {
 		return err
 	}
 	if s.audit != nil {
