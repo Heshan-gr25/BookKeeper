@@ -1,35 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { AlertTriangle, CreditCard, Plus, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
-import { CustomSelect } from "../ui/custom-select";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { CreditCard, RefreshCw, Search, SlidersHorizontal } from "lucide-react";
 import {
-  adminGetSubscription,
-  adminListExpiringSubscriptions,
-  adminListSubscriptionPayments,
-  adminRecordSubscriptionPayment,
-  adminRejectSubscriptionPayment,
-  adminUpdateSubscriptionStatus,
-  adminUpsertSubscription,
-  adminVerifySubscriptionPayment,
+  adminListSubscriptions,
   listSubscriptionPlans,
-  uploadSubscriptionReceipt,
+  type AdminSubscriptionSummary,
   type AuthTenant,
-  type SubscriptionItem,
-  type SubscriptionPaymentItem,
   type SubscriptionPlanItem,
-} from "../../lib/api/client";
-import { appConfig } from "../../lib/config";
-import {
-  adminCardStyle,
-  adminInputStyle,
-  adminTableHeaderStyle,
-  formatDateShort,
-  formatDateTime,
-  formatLKR,
-  getStatusPillStyle,
-  PLAN_CATALOG,
-} from "./admin-types";
+} from "@/lib/api/client";
+import { DataTable, type DataTableColumn } from "../ui/data-table";
+import { Button, Card, Input, PageHeader, StatusBadge } from "../ui/primitives";
+import { formatDateShort, formatLKR, PLAN_CATALOG } from "./admin-types";
+import { PlanCatalogModal } from "./plan-catalog-modal";
+import { SubscriptionDetailDrawer } from "./subscription-detail-drawer";
 
 interface AdminSubscriptionsPanelProps {
   accessToken: string;
@@ -37,606 +22,320 @@ interface AdminSubscriptionsPanelProps {
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
-export function AdminSubscriptionsPanel({ accessToken, firms, onNotify }: AdminSubscriptionsPanelProps) {
-  const [selectedTenantId, setSelectedTenantId] = useState<string>(firms[0]?.id ?? "");
-  const [expiring, setExpiring] = useState<SubscriptionItem[]>([]);
-  const [currentSub, setCurrentSub] = useState<SubscriptionItem | null>(null);
-  const [payments, setPayments] = useState<SubscriptionPaymentItem[]>([]);
-  const [loadingSub, setLoadingSub] = useState(false);
-  const [savingPlan, setSavingPlan] = useState(false);
-  const [recordingPayment, setRecordingPayment] = useState(false);
+type StatusTab = "all" | "active" | "expiring" | "attention" | "pending";
 
-  // Plan catalog from backend (falls back to PLAN_CATALOG until loaded)
+function isExpiringSoon(periodEnd?: string | null): boolean {
+  if (!periodEnd) return false;
+  const end = new Date(periodEnd).getTime();
+  const now = Date.now();
+  const thirtyDays = 30 * 24 * 60 * 60 * 1000;
+  return end > now && end - now <= thirtyDays;
+}
+
+export function AdminSubscriptionsPanel({
+  accessToken,
+  onNotify,
+}: AdminSubscriptionsPanelProps) {
+  const searchParams = useSearchParams();
+  const initialTenant = searchParams.get("tenant");
+
+  const [rows, setRows] = useState<AdminSubscriptionSummary[]>([]);
+  const [loading, setLoading] = useState(true);
   const [plans, setPlans] = useState<SubscriptionPlanItem[]>(
-    PLAN_CATALOG.map((p) => ({ id: p.id, label: p.label, price_lkr: p.priceLKR, summary: p.summary }))
+    PLAN_CATALOG.map((p) => ({
+      id: p.id,
+      label: p.label,
+      price_lkr: p.priceLKR,
+      summary: p.summary,
+    }))
   );
 
-  // Plan assignment form
-  const [plan, setPlan] = useState<string>("standard");
-  const [periodDays, setPeriodDays] = useState("30");
+  const [search, setSearch] = useState("");
+  const [statusTab, setStatusTab] = useState<StatusTab>("all");
+  const [selectedTenantId, setSelectedTenantId] = useState<string | null>(initialTenant);
+  const [showPlanModal, setShowPlanModal] = useState(false);
 
-  // Manual payment form
-  const [amountLkr, setAmountLkr] = useState("3000");
-  const [paymentMethod, setPaymentMethod] = useState("bank_transfer");
-  const [referenceNumber, setReferenceNumber] = useState("");
-  const [periodMonths, setPeriodMonths] = useState("1");
-  const [receiptFile, setReceiptFile] = useState<File | null>(null);
-
-  // Inline rejection reason state
-  const [rejectingId, setRejectingId] = useState<string | null>(null);
-  const [rejectionReason, setRejectionReason] = useState("");
-
-  const firmNameById = new Map(firms.map((f) => [f.id, f.name]));
-
-  useEffect(() => {
-    if (!selectedTenantId && firms.length > 0) {
-      setSelectedTenantId(firms[0].id);
-    }
-  }, [firms, selectedTenantId]);
-
-  const loadExpiring = useCallback(async () => {
+  const loadData = useCallback(async () => {
+    setLoading(true);
     try {
-      const res = await adminListExpiringSubscriptions(accessToken, 30);
-      setExpiring(res.subscriptions ?? []);
-    } catch {
-      // Non-fatal if no expiring subscriptions exist yet.
-    }
-  }, [accessToken]);
-
-  const loadTenantSubscription = useCallback(async (tenantId: string) => {
-    if (!tenantId) return;
-    setLoadingSub(true);
-    try {
-      const [subRes, payRes] = await Promise.all([
-        adminGetSubscription(accessToken, tenantId).catch(() => null),
-        adminListSubscriptionPayments(accessToken, tenantId).catch(() => ({ payments: [] })),
+      const [subRes, planRes] = await Promise.all([
+        adminListSubscriptions(accessToken),
+        listSubscriptionPlans(accessToken),
       ]);
-      setCurrentSub(subRes);
-      setPayments(payRes.payments ?? []);
-      if (subRes?.plan && ["starter", "professional", "business", "enterprise"].includes(subRes.plan)) {
-        setPlan(subRes.plan as "starter" | "professional" | "business" | "enterprise");
+      setRows(subRes.subscriptions ?? []);
+      if (planRes.plans && planRes.plans.length > 0) {
+        setPlans(planRes.plans);
       }
+    } catch {
+      onNotify("Could not load subscriptions.", true);
     } finally {
-      setLoadingSub(false);
+      setLoading(false);
     }
-  }, [accessToken]);
+  }, [accessToken, onNotify]);
 
   useEffect(() => {
-    void loadExpiring();
-    listSubscriptionPlans(accessToken)
-      .then((res) => {
-        if (res.plans?.length) setPlans(res.plans);
-      })
-      .catch(() => {
-        // Keep fallback catalog if endpoint unavailable.
-      });
-  }, [accessToken, loadExpiring]);
+    void loadData();
+  }, [loadData]);
 
   useEffect(() => {
-    if (selectedTenantId) {
-      void loadTenantSubscription(selectedTenantId);
+    if (initialTenant) {
+      setSelectedTenantId(initialTenant);
     }
-  }, [selectedTenantId, loadTenantSubscription]);
+  }, [initialTenant]);
 
-  async function handleAssignPlan(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!selectedTenantId) return;
-    setSavingPlan(true);
-    try {
-      const selectedPlanMeta = plans.find((p) => p.id === plan);
-      await adminUpsertSubscription(accessToken, {
-        tenant_id: selectedTenantId,
-        plan,
-        status: "active",
-        monthly_price_lkr: selectedPlanMeta?.price_lkr ?? "15000",
-        period_days: Math.max(1, Number(periodDays) || 30),
-      });
-      onNotify(`Subscription plan updated to ${plan}.`);
-      await Promise.all([loadTenantSubscription(selectedTenantId), loadExpiring()]);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Could not update subscription plan.", true);
-    } finally {
-      setSavingPlan(false);
-    }
-  }
-
-  async function handleRecordPayment(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!selectedTenantId) return;
-    if (!referenceNumber.trim()) {
-      onNotify("Enter a bank transfer or receipt reference number.", true);
-      return;
-    }
-    setRecordingPayment(true);
-    try {
-      let receiptUrl: string | undefined;
-      if (receiptFile) {
-        const uploaded = await uploadSubscriptionReceipt(accessToken, receiptFile);
-        receiptUrl = uploaded.receipt_url;
+  const counts = useMemo(() => {
+    let active = 0;
+    let expiring = 0;
+    let attention = 0;
+    let pending = 0;
+    for (const r of rows) {
+      if (r.status === "active") active++;
+      if (r.status === "active" && isExpiringSoon(r.current_period_end)) expiring++;
+      if (
+        r.status === "past_due" ||
+        r.status === "expired" ||
+        r.status === "suspended" ||
+        r.status === "unassigned"
+      ) {
+        attention++;
       }
-      await adminRecordSubscriptionPayment(accessToken, {
-        tenant_id: selectedTenantId,
-        amount_lkr: amountLkr.trim() || "15000",
-        payment_method: paymentMethod,
-        reference_number: referenceNumber.trim(),
-        receipt_url: receiptUrl,
-        period_months: Math.max(1, Number(periodMonths) || 1),
-      });
-      setReferenceNumber("");
-      setReceiptFile(null);
-      onNotify("Payment verified and billing period extended.");
-      await Promise.all([loadTenantSubscription(selectedTenantId), loadExpiring()]);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Could not record payment.", true);
-    } finally {
-      setRecordingPayment(false);
+      if (r.pending_payments_count > 0) pending++;
     }
-  }
+    return { all: rows.length, active, expiring, attention, pending };
+  }, [rows]);
 
-  async function handleToggleSubStatus(nextStatus: "active" | "suspended") {
-    if (!selectedTenantId) return;
-    try {
-      await adminUpdateSubscriptionStatus(accessToken, selectedTenantId, nextStatus);
-      onNotify(`Subscription marked ${nextStatus}.`);
-      await Promise.all([loadTenantSubscription(selectedTenantId), loadExpiring()]);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Could not update subscription status.", true);
-    }
-  }
+  const filteredRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return rows.filter((r) => {
+      if (
+        q &&
+        !r.firm_name.toLowerCase().includes(q) &&
+        !r.domain.toLowerCase().includes(q) &&
+        !r.plan.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      if (statusTab === "active") return r.status === "active";
+      if (statusTab === "expiring") return r.status === "active" && isExpiringSoon(r.current_period_end);
+      if (statusTab === "attention") {
+        return (
+          r.status === "past_due" ||
+          r.status === "expired" ||
+          r.status === "suspended" ||
+          r.status === "unassigned"
+        );
+      }
+      if (statusTab === "pending") return r.pending_payments_count > 0;
+      return true;
+    });
+  }, [rows, search, statusTab]);
 
-  async function handleVerifyPayment(paymentId: string) {
-    if (!selectedTenantId) return;
-    try {
-      await adminVerifySubscriptionPayment(accessToken, paymentId, selectedTenantId);
-      onNotify("Payment verified and subscription extended.");
-      await Promise.all([loadTenantSubscription(selectedTenantId), loadExpiring()]);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Could not verify payment.", true);
-    }
-  }
+  const selectedFirm = useMemo(
+    () => rows.find((r) => r.tenant_id === selectedTenantId) ?? null,
+    [rows, selectedTenantId]
+  );
 
-  async function handleRejectPayment(paymentId: string) {
-    if (!selectedTenantId) return;
-    const reason = rejectionReason.trim() || "Receipt verification failed";
-    try {
-      await adminRejectSubscriptionPayment(accessToken, paymentId, selectedTenantId, reason);
-      setRejectingId(null);
-      setRejectionReason("");
-      onNotify("Payment rejected.");
-      await Promise.all([loadTenantSubscription(selectedTenantId), loadExpiring()]);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Could not reject payment.", true);
-    }
-  }
+  const columns = useMemo<DataTableColumn<AdminSubscriptionSummary>[]>(
+    () => [
+      {
+        accessorKey: "firm_name",
+        header: "Firm",
+        cell: ({ row }) => (
+          <div>
+            <div className="font-semibold text-[#16261e]">{row.original.firm_name}</div>
+            <code className="text-[11.5px] text-[#6b7d73]">{row.original.domain}</code>
+          </div>
+        ),
+      },
+      {
+        accessorKey: "plan",
+        header: "Plan",
+        cell: ({ row }) => (
+          <span className="font-medium capitalize text-[#1b2b25]">
+            {row.original.plan === "unassigned" ? "—" : row.original.plan}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "monthly_price_lkr",
+        header: "Monthly Rate",
+        cell: ({ row }) => (
+          <span className="font-semibold text-[#16261e]">
+            {Number(row.original.monthly_price_lkr) > 0
+              ? formatLKR(row.original.monthly_price_lkr)
+              : "—"}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "status",
+        header: "Status",
+        cell: ({ row }) => <StatusBadge status={row.original.status} />,
+      },
+      {
+        accessorKey: "current_period_end",
+        header: "Valid Until",
+        cell: ({ row }) => (
+          <span className="text-xs text-[#5c6f64]">
+            {row.original.current_period_end
+              ? formatDateShort(row.original.current_period_end)
+              : "—"}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "pending_payments_count",
+        header: "Pending Receipts",
+        cell: ({ row }) =>
+          row.original.pending_payments_count > 0 ? (
+            <span className="inline-flex items-center rounded-full border border-[#fde68a] bg-[#fffbeb] px-2.5 py-0.5 text-[11.5px] font-semibold text-[#b45309]">
+              {row.original.pending_payments_count} pending
+            </span>
+          ) : (
+            <span className="text-xs text-[#829089]">None</span>
+          ),
+      },
+      {
+        id: "actions",
+        header: "Action",
+        enableSorting: false,
+        cell: ({ row }) => (
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => setSelectedTenantId(row.original.tenant_id)}
+          >
+            <CreditCard className="h-3.5 w-3.5" />
+            Manage
+          </Button>
+        ),
+      },
+    ],
+    []
+  );
+
+  const tabs: Array<{ id: StatusTab; label: string; count: number }> = [
+    { id: "all", label: "All", count: counts.all },
+    { id: "active", label: "Active", count: counts.active },
+    { id: "expiring", label: "Expiring soon", count: counts.expiring },
+    { id: "attention", label: "Needs attention", count: counts.attention },
+    { id: "pending", label: "Pending receipts", count: counts.pending },
+  ];
 
   return (
-    <div style={{ display: "grid", gap: 20 }}>
-      {/* Expiring soon alerts */}
-      <section style={adminCardStyle}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <AlertTriangle size={17} color="#b45309" />
-            <h2 style={{ fontSize: 15.5, fontWeight: 650, color: "#16261e", margin: 0 }}>
-              Expiring Within 30 Days ({expiring.length})
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={() => void loadExpiring()}
-            style={{
-              height: 32,
-              padding: "0 12px",
-              borderRadius: 8,
-              border: "1px solid #dce5e0",
-              background: "#fff",
-              color: "#2b3d33",
-              fontSize: 12.5,
-              fontWeight: 600,
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 6,
-              cursor: "pointer",
-            }}
-          >
-            <RefreshCw size={13} /> Refresh
-          </button>
-        </div>
+    <div className="space-y-5">
+      <PageHeader
+        title="Subscriptions & Billing"
+        subtitle="Manage firm plans, LKR 3,000/branch billing, and manual bank transfer verification at scale."
+        actions={
+          <>
+            <Button variant="secondary" onClick={() => void loadData()}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              Refresh
+            </Button>
+            <Button variant="primary" onClick={() => setShowPlanModal(true)}>
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Manage Plans
+            </Button>
+          </>
+        }
+      />
 
-        {expiring.length === 0 ? (
-          <p style={{ margin: 0, fontSize: 13.5, color: "#5c6f64" }}>
-            No tenant subscriptions are expiring within the next 30 days.
-          </p>
-        ) : (
-          <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left" }}>
-              <thead>
-                <tr style={adminTableHeaderStyle}>
-                  <th style={{ padding: "8px 10px" }}>Tenant</th>
-                  <th style={{ padding: "8px 10px" }}>Plan</th>
-                  <th style={{ padding: "8px 10px" }}>Monthly Fee</th>
-                  <th style={{ padding: "8px 10px" }}>Expires</th>
-                  <th style={{ padding: "8px 10px" }}>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {expiring.map((sub) => (
-                  <tr key={sub.id} style={{ borderBottom: "1px solid #f1f5f3", fontSize: 13.5 }}>
-                    <td style={{ padding: "10px", fontWeight: 600, color: "#16261e" }}>
-                      {firmNameById.get(sub.tenant_id) ?? sub.tenant_id.slice(0, 8)}
-                    </td>
-                    <td style={{ padding: "10px", textTransform: "capitalize" }}>{sub.plan}</td>
-                    <td style={{ padding: "10px" }}>{formatLKR(sub.monthly_price_lkr)}</td>
-                    <td style={{ padding: "10px", color: "#b45309", fontWeight: 500 }}>
-                      {formatDateShort(sub.current_period_end)}
-                    </td>
-                    <td style={{ padding: "10px" }}>
-                      <span style={{ padding: "3px 10px", borderRadius: 999, fontSize: 12, fontWeight: 600, ...getStatusPillStyle(sub.status) }}>
-                        {sub.status}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      {/* Compact Summary Strip */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Card className="p-4">
+          <div className="text-xs font-medium text-[#6b7d73]">Active Firms</div>
+          <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#16261e]">
+            {counts.active}
           </div>
-        )}
-      </section>
+        </Card>
+        <Card className="p-4">
+          <div className="text-xs font-medium text-[#6b7d73]">Expiring (30d)</div>
+          <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#b45309]">
+            {counts.expiring}
+          </div>
+        </Card>
+        <Card className="p-4">
+          <div className="text-xs font-medium text-[#6b7d73]">Needs Attention</div>
+          <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#b91c1c]">
+            {counts.attention}
+          </div>
+        </Card>
+        <Card className="p-4">
+          <div className="text-xs font-medium text-[#6b7d73]">Pending Receipts</div>
+          <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#07865e]">
+            {counts.pending}
+          </div>
+        </Card>
+      </div>
 
-      {/* Firm selector & current subscription summary */}
-      <section style={adminCardStyle}>
-        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 16 }}>
-          <div>
-            <h2 style={{ fontSize: 15.5, fontWeight: 650, color: "#16261e", margin: 0 }}>
-              Manage Firm Subscription
-            </h2>
-            <p style={{ margin: "4px 0 0", fontSize: 13, color: "#5c6f64" }}>
-              Assign a billing tier, record manual bank transfers, or suspend write access.
-            </p>
+      {/* Search + Filter Tabs + Paginated Table */}
+      <Card>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {tabs.map((tab) => {
+              const active = statusTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setStatusTab(tab.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] ${
+                    active
+                      ? "bg-[#eaf7f1] text-[#0b6e4f]"
+                      : "bg-transparent text-[#5c6f64] hover:bg-[#f5f8f6] hover:text-[#16261e]"
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 text-[10.5px] ${
+                      active ? "bg-[#d5efe2] text-[#0b6e4f]" : "bg-[#eff4f1] text-[#6b7d73]"
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <label htmlFor="sub-firm-select" style={{ fontSize: 13, fontWeight: 600, color: "#2b3d33" }}>
-              Firm
-            </label>
-            <CustomSelect
-              ariaLabel="Select firm"
-              value={selectedTenantId}
-              options={firms.map((f) => ({ value: f.id, label: `${f.name} (${f.domain})` }))}
-              onChange={setSelectedTenantId}
-              align="right"
-              variant="toolbar"
+
+          <div className="relative min-w-[240px] flex-1 sm:max-w-[300px]">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#829089]" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search firm, domain, or plan..."
+              className="pl-9"
             />
           </div>
         </div>
 
-        {loadingSub ? (
-          <p style={{ fontSize: 13.5, color: "#5c6f64", margin: 0 }}>Loading subscription details...</p>
-        ) : currentSub ? (
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-              gap: 12,
-              padding: 16,
-              borderRadius: 12,
-              background: "#f7faf8",
-              border: "1px solid #e4ebe7",
-              marginBottom: 20,
-            }}
-          >
-            <div>
-              <div style={{ fontSize: 12, color: "#6b7d73" }}>Active Plan</div>
-              <div style={{ fontSize: 17, fontWeight: 700, color: "#16261e", textTransform: "capitalize", marginTop: 2 }}>
-                {currentSub.plan}
-              </div>
-            </div>
-            <div>
-              <div style={{ fontSize: 12, color: "#6b7d73" }}>Monthly Rate</div>
-              <div style={{ fontSize: 17, fontWeight: 700, color: "#16261e", marginTop: 2 }}>
-                {formatLKR(currentSub.monthly_price_lkr)}
-              </div>
-            </div>
-            <div>
-              <div style={{ fontSize: 12, color: "#6b7d73" }}>Valid Until</div>
-              <div style={{ fontSize: 15, fontWeight: 650, color: "#16261e", marginTop: 4 }}>
-                {formatDateShort(currentSub.current_period_end)}
-              </div>
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 6 }}>
-              <span style={{ padding: "3px 10px", borderRadius: 999, fontSize: 12, fontWeight: 600, ...getStatusPillStyle(currentSub.status) }}>
-                {currentSub.status}{currentSub.read_only ? " · Read-Only" : ""}
-              </span>
-              <button
-                type="button"
-                onClick={() => void handleToggleSubStatus(currentSub.status === "active" ? "suspended" : "active")}
-                style={{
-                  height: 30,
-                  padding: "0 10px",
-                  borderRadius: 7,
-                  border: "1px solid #dce5e0",
-                  background: "#fff",
-                  color: currentSub.status === "active" ? "#b91c1c" : "#07865e",
-                  fontSize: 12,
-                  fontWeight: 600,
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 5,
-                  cursor: "pointer",
-                }}
-              >
-                {currentSub.status === "active" ? <ShieldAlert size={13} /> : <ShieldCheck size={13} />}
-                {currentSub.status === "active" ? "Suspend billing" : "Restore active"}
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div
-            style={{
-              padding: 14,
-              borderRadius: 10,
-              background: "#fffbeb",
-              border: "1px solid #fde68a",
-              color: "#92400e",
-              fontSize: 13.5,
-              marginBottom: 20,
-            }}
-          >
-            This firm does not have an assigned subscription record yet. Assign a plan below to activate billing tracking.
-          </div>
-        )}
+        <DataTable
+          columns={columns}
+          data={filteredRows}
+          loading={loading}
+          pageSize={15}
+          emptyTitle="No matching firm subscriptions"
+          emptyDescription="Try clearing your search or switching status filters."
+        />
+      </Card>
 
-        {/* Two side-by-side forms: Assign Plan & Record Payment */}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 18 }}>
-          <form
-            onSubmit={(e) => { void handleAssignPlan(e); }}
-            style={{ padding: 16, borderRadius: 12, border: "1px solid #e4ebe7", display: "grid", gap: 12 }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 650, fontSize: 14.5, color: "#16261e" }}>
-              <CreditCard size={16} color="#07865e" /> Assign or Change Plan
-            </div>
-            <div style={{ display: "grid", gap: 5 }}>
-              <label style={{ fontSize: 12.5, fontWeight: 600, color: "#2b3d33" }}>Plan Tier</label>
-              <CustomSelect
-                ariaLabel="Plan Tier"
-                value={plan}
-                options={plans.map((p) => ({ value: p.id, label: `${p.label} — ${p.summary}` }))}
-                onChange={(val) => {
-                  setPlan(val);
-                  const found = plans.find((p) => p.id === val);
-                  if (found) setAmountLkr(found.price_lkr);
-                }}
-                variant="form"
-              />
-            </div>
-            <div style={{ display: "grid", gap: 5 }}>
-              <label style={{ fontSize: 12.5, fontWeight: 600, color: "#2b3d33" }}>Billing Period (days)</label>
-              <input
-                type="number"
-                min={1}
-                max={365}
-                value={periodDays}
-                onChange={(e) => setPeriodDays(e.target.value)}
-                style={adminInputStyle}
-              />
-            </div>
-            <div style={{ display: "grid", gap: 5 }}>
-              <label style={{ fontSize: 12.5, fontWeight: 600, color: "#2b3d33" }}>Receipt Slip (PDF / PNG / JPG, optional)</label>
-              <input
-                type="file"
-                accept=".pdf,.png,.jpg,.jpeg"
-                onChange={(e) => setReceiptFile(e.target.files?.[0] ?? null)}
-                style={{ fontSize: 12.5, color: "#2b3d33" }}
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={savingPlan || !selectedTenantId}
-              style={{
-                height: 38,
-                borderRadius: 9,
-                border: 0,
-                background: "#07865e",
-                color: "#fff",
-                fontSize: 13.5,
-                fontWeight: 600,
-                cursor: savingPlan ? "not-allowed" : "pointer",
-                opacity: savingPlan ? 0.7 : 1,
-              }}
-            >
-              {savingPlan ? "Saving plan..." : "Save plan"}
-            </button>
-          </form>
+      <SubscriptionDetailDrawer
+        firm={selectedFirm}
+        accessToken={accessToken}
+        plans={plans}
+        onClose={() => setSelectedTenantId(null)}
+        onChanged={() => void loadData()}
+        onNotify={onNotify}
+      />
 
-          <form
-            onSubmit={(e) => { void handleRecordPayment(e); }}
-            style={{ padding: 16, borderRadius: 12, border: "1px solid #e4ebe7", display: "grid", gap: 12 }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 650, fontSize: 14.5, color: "#16261e" }}>
-              <Plus size={16} color="#07865e" /> Record Manual Payment
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-              <div style={{ display: "grid", gap: 5 }}>
-                <label style={{ fontSize: 12.5, fontWeight: 600, color: "#2b3d33" }}>Amount (LKR)</label>
-                <input
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  value={amountLkr}
-                  onChange={(e) => setAmountLkr(e.target.value)}
-                  style={adminInputStyle}
-                />
-              </div>
-              <div style={{ display: "grid", gap: 5 }}>
-                <label style={{ fontSize: 12.5, fontWeight: 600, color: "#2b3d33" }}>Extend (Months)</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={24}
-                  value={periodMonths}
-                  onChange={(e) => setPeriodMonths(e.target.value)}
-                  style={adminInputStyle}
-                />
-              </div>
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-              <div style={{ display: "grid", gap: 5 }}>
-                <label style={{ fontSize: 12.5, fontWeight: 600, color: "#2b3d33" }}>Method</label>
-                <CustomSelect
-                  ariaLabel="Payment method"
-                  value={paymentMethod}
-                  options={[
-                    { value: "bank_transfer", label: "Bank transfer" },
-                    { value: "cash", label: "Cash" },
-                    { value: "cheque", label: "Cheque" },
-                  ]}
-                  onChange={setPaymentMethod}
-                  variant="form"
-                />
-              </div>
-              <div style={{ display: "grid", gap: 5 }}>
-                <label style={{ fontSize: 12.5, fontWeight: 600, color: "#2b3d33" }}>Reference #</label>
-                <input
-                  type="text"
-                  placeholder="e.g. BOC-2026-0091"
-                  value={referenceNumber}
-                  onChange={(e) => setReferenceNumber(e.target.value)}
-                  style={adminInputStyle}
-                />
-              </div>
-            </div>
-            <div style={{ display: "grid", gap: 5 }}>
-              <label style={{ fontSize: 12.5, fontWeight: 600, color: "#2b3d33" }}>Receipt Slip (PDF / PNG / JPG, optional)</label>
-              <input
-                type="file"
-                accept=".pdf,.png,.jpg,.jpeg"
-                onChange={(e) => setReceiptFile(e.target.files?.[0] ?? null)}
-                style={{ fontSize: 12.5, color: "#2b3d33" }}
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={recordingPayment || !selectedTenantId}
-              style={{
-                height: 38,
-                borderRadius: 9,
-                border: "1px solid #07865e",
-                background: "#eaf7f1",
-                color: "#0b6e4f",
-                fontSize: 13.5,
-                fontWeight: 650,
-                cursor: recordingPayment ? "not-allowed" : "pointer",
-                opacity: recordingPayment ? 0.7 : 1,
-              }}
-            >
-              {recordingPayment ? "Verifying payment..." : "Verify & extend subscription"}
-            </button>
-          </form>
-        </div>
-      </section>
-
-      {/* Payment history */}
-      <section style={adminCardStyle}>
-        <h3 style={{ fontSize: 15, fontWeight: 650, color: "#16261e", margin: "0 0 12px" }}>
-          Payment History ({payments.length})
-        </h3>
-        {payments.length === 0 ? (
-          <p style={{ margin: 0, fontSize: 13.5, color: "#5c6f64" }}>
-            No manual subscription payments recorded for this firm yet.
-          </p>
-        ) : (
-          <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left" }}>
-              <thead>
-                <tr style={adminTableHeaderStyle}>
-                  <th style={{ padding: "8px 10px" }}>Date</th>
-                  <th style={{ padding: "8px 10px" }}>Reference</th>
-                  <th style={{ padding: "8px 10px" }}>Method</th>
-                  <th style={{ padding: "8px 10px" }}>Status</th>
-                  <th style={{ padding: "8px 10px" }}>Amount</th>
-                  <th style={{ padding: "8px 10px", textAlign: "right" }}>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {payments.map((p) => {
-                  const pStatus = p.status ?? "verified";
-                  return (
-                    <tr key={p.id} style={{ borderBottom: "1px solid #f1f5f3", fontSize: 13.5 }}>
-                      <td style={{ padding: "10px", color: "#5c6f64" }}>{formatDateTime(p.paid_at ?? p.created_at)}</td>
-                      <td style={{ padding: "10px", fontFamily: "monospace", fontSize: 12.5 }}>
-                        {p.reference_number}
-                        {p.receipt_url && (
-                          <a
-                            href={`${appConfig.apiUrl}${p.receipt_url}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            style={{ display: "block", fontSize: 11.5, color: "#07865e", fontFamily: "sans-serif", marginTop: 2 }}
-                          >
-                            View receipt
-                          </a>
-                        )}
-                      </td>
-                      <td style={{ padding: "10px", textTransform: "capitalize" }}>{p.payment_method.replace(/_/g, " ")}</td>
-                      <td style={{ padding: "10px" }}>
-                        <span style={{ padding: "3px 9px", borderRadius: 999, fontSize: 11.5, fontWeight: 600, textTransform: "capitalize", ...getStatusPillStyle(pStatus === "verified" ? "active" : pStatus) }}>
-                          {pStatus}
-                        </span>
-                      </td>
-                      <td style={{ padding: "10px", fontWeight: 600, color: "#0b6e4f" }}>{formatLKR(p.amount_lkr)}</td>
-                      <td style={{ padding: "10px", textAlign: "right" }}>
-                        {pStatus === "pending" ? (
-                          rejectingId === p.id ? (
-                            <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                              <input
-                                type="text"
-                                placeholder="Reason (e.g. amount mismatch)"
-                                value={rejectionReason}
-                                onChange={(e) => setRejectionReason(e.target.value)}
-                                style={{ ...adminInputStyle, height: 30, fontSize: 12, width: 170 }}
-                              />
-                              <button
-                                type="button"
-                                onClick={() => void handleRejectPayment(p.id)}
-                                style={{ padding: "4px 10px", borderRadius: 7, border: 0, background: "#b91c1c", color: "#fff", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
-                              >
-                                Confirm
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => { setRejectingId(null); setRejectionReason(""); }}
-                                style={{ padding: "4px 8px", borderRadius: 7, border: "1px solid #dce5e0", background: "#fff", color: "#2b3d33", fontSize: 12, cursor: "pointer" }}
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          ) : (
-                            <div style={{ display: "inline-flex", gap: 6 }}>
-                              <button
-                                type="button"
-                                onClick={() => void handleVerifyPayment(p.id)}
-                                style={{ padding: "4px 10px", borderRadius: 7, border: 0, background: "#07865e", color: "#fff", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
-                              >
-                                Verify
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => { setRejectingId(p.id); setRejectionReason(""); }}
-                                style={{ padding: "4px 10px", borderRadius: 7, border: "1px solid #fecaca", background: "#fef2f2", color: "#b91c1c", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
-                              >
-                                Reject
-                              </button>
-                            </div>
-                          )
-                        ) : (
-                          <span style={{ fontSize: 12, color: "#9aa8a0" }}>{p.rejection_reason || "—"}</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <PlanCatalogModal
+        open={showPlanModal}
+        accessToken={accessToken}
+        onClose={() => setShowPlanModal(false)}
+        onSaved={() => void loadData()}
+        onNotify={onNotify}
+      />
     </div>
   );
 }

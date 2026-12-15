@@ -139,6 +139,8 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 					r.Post("/subscriptions/receipts", deps.SubscriptionHandler.UploadReceipt)
 					r.Get("/subscriptions/receipts/{filename}", deps.SubscriptionHandler.ServeReceipt)
 					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
+						Get("/subscriptions", deps.SubscriptionHandler.ListAll)
+					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
 						Get("/subscriptions/expiring", deps.SubscriptionHandler.ListExpiring)
 					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
 						Put("/subscriptions", deps.SubscriptionHandler.UpsertPlan)

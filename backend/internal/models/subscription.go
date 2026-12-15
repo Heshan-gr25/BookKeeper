@@ -52,6 +52,20 @@ type SubscriptionPlan struct {
 	UpdatedAt    time.Time       `json:"updated_at"`
 }
 
+// AdminSubscriptionSummary represents a firm joined with its active subscription and pending receipts count.
+type AdminSubscriptionSummary struct {
+	TenantID             uuid.UUID        `json:"tenant_id"`
+	FirmName             string           `json:"firm_name"`
+	Domain               string           `json:"domain"`
+	TenantStatus         string           `json:"tenant_status"`
+	SubscriptionID       *uuid.UUID       `json:"subscription_id,omitempty"`
+	Plan                 string           `json:"plan"`
+	Status               string           `json:"status"`
+	MonthlyPriceLKR      decimal.Decimal  `json:"monthly_price_lkr"`
+	CurrentPeriodEnd     *time.Time       `json:"current_period_end,omitempty"`
+	PendingPaymentsCount int              `json:"pending_payments_count"`
+}
+
 // IsValidPlan reports whether plan is a recognized Book-Keeper subscription tier.
 func IsValidPlan(plan string) bool {
 	_, ok := PlanMonthlyPricesLKR[plan]
