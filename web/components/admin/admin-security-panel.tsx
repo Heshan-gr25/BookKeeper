@@ -182,236 +182,244 @@ export function AdminSecurityPanel({ accessToken, user, tenant, health, onNotify
   }
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 20 }}>
-      <section style={adminCardStyle}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
-          <ShieldCheck size={18} color="#07865e" />
-          <h2 style={{ fontSize: 15.5, fontWeight: 650, color: "#16261e", margin: 0 }}>
-            Active Backoffice Session
-          </h2>
-        </div>
+    <div className="space-y-5">
+      <div>
+        <h1 className="m-0 text-xl font-bold tracking-tight text-[#16261e]">
+          Security &amp; Access
+        </h1>
+        <p className="mt-1 text-xs text-[#6b7d73]">
+          Manage your backoffice session, password, two-factor authentication, and active devices.
+        </p>
+      </div>
 
-        <dl style={{ display: "grid", gap: 12, margin: 0, fontSize: 13.5 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", paddingBottom: 10, borderBottom: "1px solid #f1f5f3" }}>
-            <dt style={{ color: "#6b7d73" }}>Account Email</dt>
-            <dd style={{ margin: 0, fontWeight: 600, color: "#16261e" }}>{user.email}</dd>
-          </div>
-          <div style={{ display: "flex", justifyContent: "space-between", paddingBottom: 10, borderBottom: "1px solid #f1f5f3" }}>
-            <dt style={{ color: "#6b7d73" }}>Role</dt>
-            <dd style={{ margin: 0, fontWeight: 600, color: "#0b6e4f" }}>{formatRoleLabel(user.role)}</dd>
-          </div>
-          <div style={{ display: "flex", justifyContent: "space-between", paddingBottom: 10, borderBottom: "1px solid #f1f5f3" }}>
-            <dt style={{ color: "#6b7d73" }}>Tenant Scope</dt>
-            <dd style={{ margin: 0, fontWeight: 600, color: "#16261e" }}>
-              {tenant?.name ?? "Book-Keeper Platform"} ({tenant?.domain ?? "platform"})
-            </dd>
-          </div>
-          <div style={{ display: "flex", justifyContent: "space-between", paddingBottom: 10, borderBottom: "1px solid #f1f5f3" }}>
-            <dt style={{ color: "#6b7d73" }}>Backend API</dt>
-            <dd style={{ margin: 0, fontFamily: "monospace", fontSize: 12.5, color: "#2b3d33" }}>
-              {appConfig.apiUrl}
-            </dd>
-          </div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <dt style={{ color: "#6b7d73" }}>Service Health</dt>
-            <dd style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
-              <span style={{ padding: "3px 10px", borderRadius: 999, fontSize: 12, fontWeight: 600, ...getStatusPillStyle(health?.status ?? "offline") }}>
-                {health ? `${health.status.toUpperCase()} · ${health.env}` : "Unreachable"}
-              </span>
-            </dd>
-          </div>
-          {health?.timestamp && (
-            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#6b7d73" }}>
-              <dt>Last Checked</dt>
-              <dd style={{ margin: 0 }}>{formatDateTime(health.timestamp)}</dd>
+      {/* Row 1: Session & Change Password */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <section style={adminCardStyle} className="flex flex-col justify-between">
+          <div>
+            <div className="mb-4 flex items-center gap-2">
+              <ShieldCheck size={18} color="#07865e" className="shrink-0" />
+              <h2 className="m-0 text-[15.5px] font-bold text-[#16261e]">
+                Active Backoffice Session
+              </h2>
             </div>
-          )}
-        </dl>
-      </section>
 
-      <section style={adminCardStyle}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
-          <KeyRound size={18} color="#07865e" />
-          <h2 style={{ fontSize: 15.5, fontWeight: 650, color: "#16261e", margin: 0 }}>
-            Change Password
-          </h2>
-        </div>
-
-        <form onSubmit={(e) => { void handleChangePassword(e); }} style={{ display: "grid", gap: 14 }}>
-          <div style={{ display: "grid", gap: 5 }}>
-            <label htmlFor="sec-current-pw" style={{ fontSize: 12.5, fontWeight: 600, color: "#2b3d33" }}>
-              Current Password
-            </label>
-            <div className="auth-input-wrap">
-              <input
-                id="sec-current-pw"
-                type={showCurrent ? "text" : "password"}
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-                autoComplete="current-password"
-              />
-              <button
-                type="button"
-                aria-label={showCurrent ? "Hide password" : "Show password"}
-                onClick={() => setShowCurrent((v) => !v)}
-                style={{ background: "none", border: 0, padding: 4, cursor: "pointer", color: "#6b7d73", display: "inline-flex" }}
-              >
-                {showCurrent ? <EyeOff size={16} /> : <Eye size={16} />}
-              </button>
-            </div>
+            <dl className="m-0 grid gap-3 text-[13.5px]">
+              <div className="flex items-center justify-between gap-4 border-b border-[#f1f5f3] pb-2.5">
+                <dt className="text-[#6b7d73]">Account Email</dt>
+                <dd className="m-0 font-semibold text-[#16261e]">{user.email}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 border-b border-[#f1f5f3] pb-2.5">
+                <dt className="text-[#6b7d73]">Role</dt>
+                <dd className="m-0 font-semibold text-[#0b6e4f]">{formatRoleLabel(user.role)}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 border-b border-[#f1f5f3] pb-2.5">
+                <dt className="text-[#6b7d73]">Tenant Scope</dt>
+                <dd className="m-0 font-semibold text-[#16261e]">
+                  {tenant?.name ?? "Book-Keeper Platform"} ({tenant?.domain ?? "platform"})
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 border-b border-[#f1f5f3] pb-2.5">
+                <dt className="text-[#6b7d73]">Backend API</dt>
+                <dd className="m-0 font-mono text-[12.5px] text-[#2b3d33]">
+                  {appConfig.apiUrl}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <dt className="text-[#6b7d73]">Service Health</dt>
+                <dd className="m-0 flex items-center gap-2">
+                  <span style={{ padding: "3px 10px", borderRadius: 999, fontSize: 12, fontWeight: 600, ...getStatusPillStyle(health?.status ?? "offline") }}>
+                    {health ? `${health.status.toUpperCase()} · ${health.env}` : "Unreachable"}
+                  </span>
+                </dd>
+              </div>
+              {health?.timestamp && (
+                <div className="flex items-center justify-between gap-4 text-xs text-[#6b7d73]">
+                  <dt>Last Checked</dt>
+                  <dd className="m-0">{formatDateTime(health.timestamp)}</dd>
+                </div>
+              )}
+            </dl>
           </div>
+        </section>
 
-          <div style={{ display: "grid", gap: 5 }}>
-            <label htmlFor="sec-new-pw" style={{ fontSize: 12.5, fontWeight: 600, color: "#2b3d33" }}>
-              New Password (min 8 characters)
-            </label>
-            <div className="auth-input-wrap">
-              <input
-                id="sec-new-pw"
-                type={showNew ? "text" : "password"}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                autoComplete="new-password"
-              />
-              <button
-                type="button"
-                aria-label={showNew ? "Hide password" : "Show password"}
-                onClick={() => setShowNew((v) => !v)}
-                style={{ background: "none", border: 0, padding: 4, cursor: "pointer", color: "#6b7d73", display: "inline-flex" }}
-              >
-                {showNew ? <EyeOff size={16} /> : <Eye size={16} />}
-              </button>
-            </div>
-          </div>
-
-          <div style={{ display: "grid", gap: 5 }}>
-            <label htmlFor="sec-confirm-pw" style={{ fontSize: 12.5, fontWeight: 600, color: "#2b3d33" }}>
-              Confirm New Password
-            </label>
-            <div className="auth-input-wrap">
-              <input
-                id="sec-confirm-pw"
-                type={showNew ? "text" : "password"}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                autoComplete="new-password"
-              />
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={saving}
-            style={{
-              height: 40,
-              borderRadius: 9,
-              border: 0,
-              background: "#07865e",
-              color: "#fff",
-              fontSize: 13.5,
-              fontWeight: 600,
-              cursor: saving ? "not-allowed" : "pointer",
-              opacity: saving ? 0.7 : 1,
-            }}
-          >
-            {saving ? "Updating password..." : "Update password"}
-          </button>
-        </form>
-      </section>
-
-      {/* Two-Factor Authentication (TOTP 2FA) */}
-      <section style={adminCardStyle}>
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Smartphone className="h-4 w-4 text-[#07865e]" />
+        <section style={adminCardStyle}>
+          <div className="mb-4 flex items-center gap-2">
+            <KeyRound size={18} color="#07865e" className="shrink-0" />
             <h2 className="m-0 text-[15.5px] font-bold text-[#16261e]">
-              Two-Factor Authentication (TOTP 2FA)
+              Change Password
             </h2>
           </div>
-          <div className="flex items-center gap-2">
-            <Button size="sm" variant="primary" disabled={mfaBusy} onClick={() => void handleSetupMFA()}>
+
+          <form onSubmit={(e) => { void handleChangePassword(e); }} className="grid gap-3.5">
+            <div className="grid gap-1.5">
+              <label htmlFor="sec-current-pw" className="text-[12.5px] font-semibold text-[#2b3d33]">
+                Current Password
+              </label>
+              <div className="auth-input-wrap">
+                <input
+                  id="sec-current-pw"
+                  type={showCurrent ? "text" : "password"}
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  autoComplete="current-password"
+                />
+                <button
+                  type="button"
+                  aria-label={showCurrent ? "Hide password" : "Show password"}
+                  onClick={() => setShowCurrent((v) => !v)}
+                  className="inline-flex cursor-pointer border-0 bg-transparent p-1 text-[#6b7d73]"
+                >
+                  {showCurrent ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid gap-1.5">
+              <label htmlFor="sec-new-pw" className="text-[12.5px] font-semibold text-[#2b3d33]">
+                New Password (min 8 characters)
+              </label>
+              <div className="auth-input-wrap">
+                <input
+                  id="sec-new-pw"
+                  type={showNew ? "text" : "password"}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  autoComplete="new-password"
+                />
+                <button
+                  type="button"
+                  aria-label={showNew ? "Hide password" : "Show password"}
+                  onClick={() => setShowNew((v) => !v)}
+                  className="inline-flex cursor-pointer border-0 bg-transparent p-1 text-[#6b7d73]"
+                >
+                  {showNew ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid gap-1.5">
+              <label htmlFor="sec-confirm-pw" className="text-[12.5px] font-semibold text-[#2b3d33]">
+                Confirm New Password
+              </label>
+              <div className="auth-input-wrap">
+                <input
+                  id="sec-confirm-pw"
+                  type={showNew ? "text" : "password"}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  autoComplete="new-password"
+                />
+              </div>
+            </div>
+
+            <Button type="submit" variant="primary" disabled={saving} className="mt-1 w-full">
+              {saving ? "Updating password..." : "Update password"}
+            </Button>
+          </form>
+        </section>
+      </div>
+
+      {/* Row 2: Two-Factor Authentication & Active Sessions */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        {/* Two-Factor Authentication (TOTP 2FA) */}
+        <section style={adminCardStyle} className="flex flex-col justify-between gap-4">
+          <div>
+            <div className="mb-2 flex items-center gap-2">
+              <Smartphone size={18} color="#07865e" className="shrink-0" />
+              <h2 className="m-0 text-[15.5px] font-bold text-[#16261e]">
+                Two-Factor Authentication (TOTP 2FA)
+              </h2>
+            </div>
+            <p className="m-0 text-xs leading-relaxed text-[#6b7d73]">
+              Protect high-privilege Product Owner and Firm Admin accounts with time-based one-time
+              passcodes from Google Authenticator, Authy, or 1Password.
+            </p>
+
+            {mfaSecret && (
+              <form onSubmit={(e) => void handleEnableMFA(e)} className="mt-4 space-y-3 rounded-xl border border-[#dfeee5] bg-[#f6fbf8] p-4">
+                <div className="text-xs text-[#2b3d33]">
+                  <strong>Setup Secret Key:</strong>{" "}
+                  <code className="rounded bg-white px-2 py-0.5 font-mono text-[#0b6e4f]">{mfaSecret}</code>
+                </div>
+                {mfaUri && (
+                  <div className="truncate text-[11px] text-[#6b7d73]">
+                    URI: <code>{mfaUri}</code>
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input
+                    value={mfaCode}
+                    onChange={(e) => setMfaCode(e.target.value)}
+                    placeholder="Enter 6-digit code"
+                    maxLength={6}
+                    className="max-w-[200px]"
+                    required
+                  />
+                  <Button type="submit" variant="primary" disabled={mfaBusy} className="whitespace-nowrap">
+                    Verify &amp; Enable 2FA
+                  </Button>
+                </div>
+              </form>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 border-t border-[#f1f5f3] pt-4">
+            <Button size="sm" variant="primary" disabled={mfaBusy} onClick={() => void handleSetupMFA()} className="whitespace-nowrap">
               Configure 2FA
             </Button>
-            <Button size="sm" variant="danger" disabled={mfaBusy} onClick={() => void handleDisableMFA()}>
+            <Button size="sm" variant="danger" disabled={mfaBusy} onClick={() => void handleDisableMFA()} className="whitespace-nowrap">
               Disable 2FA
             </Button>
           </div>
-        </div>
-        <p className="m-0 text-xs text-[#6b7d73]">
-          Protect high-privilege Product Owner and Firm Admin accounts with Google Authenticator or Authy.
-        </p>
+        </section>
 
-        {mfaSecret && (
-          <form onSubmit={(e) => void handleEnableMFA(e)} className="mt-4 space-y-3 rounded-xl border border-[#dfeee5] bg-[#f6fbf8] p-4">
-            <div className="text-xs text-[#2b3d33]">
-              <strong>Setup Secret Key:</strong>{" "}
-              <code className="rounded bg-white px-2 py-0.5 font-mono text-[#0b6e4f]">{mfaSecret}</code>
+        {/* Active Sessions & Sign Out All Devices */}
+        <section style={adminCardStyle}>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="m-0 text-[15.5px] font-bold text-[#16261e]">
+                Active Sessions ({sessions.length})
+              </h2>
+              <p className="mt-0.5 text-xs text-[#6b7d73]">
+                Revoke individual sessions or sign out every device immediately.
+              </p>
             </div>
-            {mfaUri && (
-              <div className="truncate text-[11px] text-[#6b7d73]">
-                URI: <code>{mfaUri}</code>
-              </div>
-            )}
-            <div className="flex flex-wrap items-center gap-2">
-              <Input
-                value={mfaCode}
-                onChange={(e) => setMfaCode(e.target.value)}
-                placeholder="Enter 6-digit code"
-                maxLength={6}
-                className="max-w-[200px]"
-                required
-              />
-              <Button type="submit" variant="primary" disabled={mfaBusy}>
-                Verify &amp; Enable 2FA
-              </Button>
-            </div>
-          </form>
-        )}
-      </section>
-
-      {/* Active Sessions & Sign Out All Devices */}
-      <section style={adminCardStyle}>
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="m-0 text-[15.5px] font-bold text-[#16261e]">
-              Active Sessions ({sessions.length})
-            </h2>
-            <p className="mt-0.5 text-xs text-[#6b7d73]">
-              Revoke individual sessions or sign out every device immediately.
-            </p>
+            <Button size="sm" variant="danger" onClick={() => void handleLogoutAll()} className="whitespace-nowrap">
+              <LogOut className="h-3.5 w-3.5 shrink-0" />
+              Sign out all devices
+            </Button>
           </div>
-          <Button size="sm" variant="danger" onClick={() => void handleLogoutAll()}>
-            <LogOut className="h-3.5 w-3.5" />
-            Sign out all devices
-          </Button>
-        </div>
 
-        {loadingSessions ? (
-          <div className="h-14 animate-pulse rounded-xl bg-[#eff4f1]" />
-        ) : sessions.length === 0 ? (
-          <p className="m-0 text-xs text-[#6b7d73]">No active refresh sessions found.</p>
-        ) : (
-          <div className="space-y-2">
-            {sessions.map((s) => (
-              <div
-                key={s.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e8efeb] bg-[#fbfcfb] px-3.5 py-2.5 text-xs"
-              >
-                <div>
-                  <code className="font-mono text-[#16261e]">{s.id.slice(0, 8)}…</code>
-                  <span className="ml-2 text-[#6b7d73]">
-                    Started {formatDateTime(s.created_at)} · Expires {formatDateTime(s.expires_at)}
-                  </span>
+          {loadingSessions ? (
+            <div className="h-14 animate-pulse rounded-xl bg-[#eff4f1]" />
+          ) : sessions.length === 0 ? (
+            <p className="m-0 text-xs text-[#6b7d73]">No active refresh sessions found.</p>
+          ) : (
+            <div className="max-h-[260px] space-y-2 overflow-y-auto pr-1">
+              {sessions.map((s) => (
+                <div
+                  key={s.id}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-[#e8efeb] bg-[#fbfcfb] px-3.5 py-2.5 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <code className="font-mono font-semibold text-[#16261e]">{s.id.slice(0, 8)}…</code>
+                      <span className="text-[#6b7d73]">Started {formatDateTime(s.created_at)}</span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[#829089]">
+                      Expires {formatDateTime(s.expires_at)}
+                    </div>
+                  </div>
+                  <Button size="sm" variant="secondary" onClick={() => void handleRevokeSession(s.id)} className="shrink-0 whitespace-nowrap">
+                    <Trash2 className="h-3.5 w-3.5 text-[#b91c1c]" />
+                    Revoke
+                  </Button>
                 </div>
-                <Button size="sm" variant="secondary" onClick={() => void handleRevokeSession(s.id)}>
-                  <Trash2 className="h-3.5 w-3.5 text-[#b91c1c]" />
-                  Revoke
-                </Button>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
     </div>
   );
 }
