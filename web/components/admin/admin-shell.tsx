@@ -182,7 +182,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
 
   return (
     <AdminSessionContext.Provider value={{ accessToken, user, tenant, notify, signOut }}>
-      <div className="min-h-screen bg-[#f5f8f6] text-[#1b2b25]">
+      <div className="admin-shell min-h-screen bg-[#f5f8f6] text-[#1b2b25]">
         {mobileNavOpen && (
           <div
             className="fixed inset-0 z-30 bg-black/30 lg:hidden"

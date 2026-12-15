@@ -10,7 +10,7 @@
   --green: #07865e;
   --green-dark: #056b4b;
   --green-soft: #e9f6ef;
-  --radius: 16px;
+  --radius: 6px;
 
   /* Centralized Motion Tokens (emil-design-eng + ui-craft) */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -30,6 +30,14 @@
     0 1px 2px rgba(17, 34, 26, 0.04),
     0 8px 20px -4px rgba(17, 34, 26, 0.09),
     0 20px 44px -10px rgba(17, 34, 26, 0.12);
+}
+
+.admin-shell .rounded-md,
+.admin-shell .rounded-lg,
+.admin-shell .rounded-xl,
+.admin-shell .rounded-2xl,
+.admin-shell [class*="rounded-["] {
+  border-radius: var(--radius);
 }
 
 * {
@@ -669,10 +677,10 @@ select:focus-visible {
   justify-content: center;
   gap: 7px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 6px;
   padding: 0 14px;
-  font-size: 12px;
-  font-weight: 650;
+  font-size: 13px;
+  font-weight: 600;
   line-height: 1;
   white-space: nowrap;
   transition:
@@ -691,7 +699,7 @@ select:focus-visible {
   border-color: var(--green);
   background: var(--green);
   color: white;
-  box-shadow: 0 4px 9px rgba(7, 134, 94, 0.12);
+  box-shadow: 0 1px 2px rgba(7, 134, 94, 0.12);
 }
 
 .button-primary:hover {
@@ -734,7 +742,7 @@ select:focus-visible {
   border-radius: var(--radius);
   background: var(--surface);
   padding: 16px 17px 15px;
-  box-shadow: 0 4px 15px rgba(25, 55, 37, 0.018);
+  box-shadow: 0 1px 3px rgba(25, 55, 37, 0.035);
 }
 
 .metric-top {
@@ -908,7 +916,7 @@ select:focus-visible {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: 0 4px 15px rgba(25, 55, 37, 0.018);
+  box-shadow: 0 1px 3px rgba(25, 55, 37, 0.035);
 }
 
 .cashflow-card,
@@ -3495,7 +3503,7 @@ select:focus-visible {
 }
 
 .button {
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .metric-label {
@@ -4261,7 +4269,7 @@ button:disabled {
   gap: 8px;
   padding: 0 11px;
   border: 1px solid #e2eae5;
-  border-radius: 10px;
+  border-radius: 6px;
   background: #ffffff;
   color: #31433a;
   font-size: 12px;
@@ -4278,7 +4286,7 @@ button:disabled {
 
 .bk-select--form .bk-select-trigger {
   height: 39px;
-  border-radius: 9px;
+  border-radius: 6px;
   background: #fcfdfc;
 }
 
@@ -4343,7 +4351,7 @@ button:disabled {
   overflow-y: auto;
   padding: 5px;
   border: 1px solid var(--popover-border);
-  border-radius: 13px;
+  border-radius: 6px;
   background: var(--popover-bg);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
