@@ -148,7 +148,7 @@ export function TenantInspectorPanel({
                 <span className="font-bold text-[#16261e]">{crumb.name}</span>
               ) : (
                 <Link
-                  href={`/admin/firms/${crumb.id}`}
+                  href={`/admin/firms/inspect?id=${crumb.id}`}
                   className="font-semibold text-[#5c6f64] transition-colors hover:text-[#07865e]"
                 >
                   {crumb.name}
@@ -277,7 +277,7 @@ export function TenantInspectorPanel({
                 header: node.type === "firm" ? "Business" : "Branch",
                 cell: ({ row }) => (
                   <Link
-                    href={`/admin/firms/${row.original.id}`}
+                    href={`/admin/firms/inspect?id=${row.original.id}`}
                     className="group inline-flex items-center gap-2 font-semibold text-[#16261e] hover:text-[#07865e]"
                   >
                     <Building2 className="h-4 w-4 text-[#07865e]" />
@@ -313,7 +313,7 @@ export function TenantInspectorPanel({
                 cell: ({ row }) => (
                   <div className="flex items-center gap-2">
                     <Link
-                      href={`/admin/firms/${row.original.id}`}
+                      href={`/admin/firms/inspect?id=${row.original.id}`}
                       className="inline-flex h-8 items-center gap-1 rounded-[10px] border border-[#dce5e0] bg-white px-3 text-xs font-medium text-[#1b2b25] hover:bg-[#f5f8f6]"
                     >
                       <Eye className="h-3.5 w-3.5 text-[#07865e]" />

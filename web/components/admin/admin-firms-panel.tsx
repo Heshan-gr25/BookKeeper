@@ -81,7 +81,7 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
         cell: ({ row }) => (
           <div>
             <Link
-              href={`/admin/firms/${row.original.id}`}
+              href={`/admin/firms/inspect?id=${row.original.id}`}
               className="font-semibold text-[#16261e] transition-colors hover:text-[#07865e] hover:underline"
             >
               {row.original.name}
