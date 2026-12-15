@@ -26,6 +26,8 @@ export function AccountMenu({
 }: AccountMenuProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
 
   useEffect(() => {
@@ -39,7 +41,22 @@ export function AccountMenu({
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
+        event.preventDefault();
         setOpen(false);
+        triggerRef.current?.focus();
+        return;
+      }
+
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        const items = popoverRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]');
+        if (!items || items.length === 0) return;
+        event.preventDefault();
+        const currentIndex = Array.from(items).indexOf(document.activeElement as HTMLButtonElement);
+        const nextIndex =
+          event.key === "ArrowDown"
+            ? (currentIndex + 1) % items.length
+            : (currentIndex - 1 + items.length) % items.length;
+        items[nextIndex]?.focus();
       }
     }
 
@@ -54,11 +71,12 @@ export function AccountMenu({
   return (
     <div className="account-menu-wrap" ref={containerRef}>
       <button
+        ref={triggerRef}
         type="button"
         className={`account-menu-trigger${open ? " open" : ""}`}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
+        aria-controls={menuId}
         onClick={() => setOpen((prev) => !prev)}
       >
         <span className="profile-avatar small" aria-hidden="true">
@@ -71,47 +89,55 @@ export function AccountMenu({
         <ChevronDown size={15} className="account-menu-chevron" aria-hidden="true" />
       </button>
 
-      {open && (
-        <div id={menuId} className="account-menu-popover" role="menu" aria-label="Account menu">
-          <div className="account-menu-header">
-            <strong className="account-menu-email">{email}</strong>
-            <div className="account-menu-meta">
-              <span className="account-menu-role">{roleLabel}</span>
-              {scopeLabel && <span className="account-menu-scope">{scopeLabel}</span>}
-            </div>
+      <div
+        ref={popoverRef}
+        id={menuId}
+        className="account-menu-popover"
+        role="menu"
+        aria-label="Account menu"
+        aria-hidden={!open}
+        data-state={open ? "open" : "closed"}
+      >
+        <div className="account-menu-header">
+          <strong className="account-menu-email">{email}</strong>
+          <div className="account-menu-meta">
+            <span className="account-menu-role">{roleLabel}</span>
+            {scopeLabel && <span className="account-menu-scope">{scopeLabel}</span>}
           </div>
+        </div>
 
-          <div className="account-menu-divider" role="separator" />
+        <div className="account-menu-divider" role="separator" />
 
-          {onOpenSecurity && (
-            <button
-              type="button"
-              role="menuitem"
-              className="account-menu-item"
-              onClick={() => {
-                setOpen(false);
-                onOpenSecurity();
-              }}
-            >
-              <ShieldCheck size={15} aria-hidden="true" />
-              <span>Account &amp; security</span>
-            </button>
-          )}
-
+        {onOpenSecurity && (
           <button
             type="button"
             role="menuitem"
-            className="account-menu-item danger"
+            tabIndex={open ? 0 : -1}
+            className="account-menu-item"
             onClick={() => {
               setOpen(false);
-              void onSignOut();
+              onOpenSecurity();
             }}
           >
-            <LogOut size={15} aria-hidden="true" />
-            <span>Sign out</span>
+            <ShieldCheck size={15} aria-hidden="true" />
+            <span>Account &amp; security</span>
           </button>
-        </div>
-      )}
+        )}
+
+        <button
+          type="button"
+          role="menuitem"
+          tabIndex={open ? 0 : -1}
+          className="account-menu-item danger"
+          onClick={() => {
+            setOpen(false);
+            void onSignOut();
+          }}
+        >
+          <LogOut size={15} aria-hidden="true" />
+          <span>Sign out</span>
+        </button>
+      </div>
     </div>
   );
 }

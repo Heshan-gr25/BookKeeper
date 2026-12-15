@@ -376,3 +376,12 @@ type JournalEntryService struct {
 - Look at similar patterns in codebase
 - Ask team members before making major changes
 - Document decisions as ADRs
+
+## Git Workflow for AI Agents
+
+- For every completed and verified change:
+  1. Create or switch to the appropriate scoped branch from `develop` (e.g., `feat/<topic>`, `fix/<topic>`, `polish/<topic>`, `chore/<topic>`).
+  2. Stage and commit only the relevant changes with a clear conventional commit message.
+  3. Push the scoped branch to `origin`.
+  4. Merge the scoped branch into `develop` and push `develop` to `origin`.
+- Never commit or push directly to `main`.

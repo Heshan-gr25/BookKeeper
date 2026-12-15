@@ -15,6 +15,7 @@ import {
   ChevronDown,
   CircleHelp,
   CreditCard,
+  Download,
   Eye,
   EyeOff,
   FileBarChart,
@@ -26,6 +27,7 @@ import {
   Menu,
   MoreHorizontal,
   Plus,
+  Printer,
   Search,
   Settings2,
   ShieldCheck,
@@ -39,6 +41,7 @@ import {
 } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
+  adminListAuditLogs,
   type ApiRole,
   type AuthTenant,
   type AuthTokensResponse,
@@ -46,6 +49,14 @@ import {
   clearStoredTokens,
   fetchCurrentUser,
   getStoredTokens,
+  listWorkspaceAccounts,
+  listWorkspaceApprovals,
+  listWorkspaceCustomers,
+  listWorkspaceInvoices,
+  listWorkspaceJournals,
+  listWorkspaceTenants,
+  listWorkspaceTransactions,
+  listWorkspaceUsers,
   loginWithPassword,
   logoutSession,
   refreshAuthTokens,
@@ -54,6 +65,7 @@ import {
 } from "@/lib/api/client";
 import { getVatRatePercent } from "@/lib/config";
 import { AccountMenu } from "./account-menu";
+import { CustomSelect } from "./ui/custom-select";
 
 type ActivityItem = {
   id: string;
@@ -200,67 +212,67 @@ const roleProfiles: Record<UserRole, {
   workspace: string;
 }> = {
   "Product Owner": {
-    name: "Nadeesha Silva",
+    name: "Product Owner",
     title: "Product owner",
     scope: "Platform-wide access",
     description: "Manage firms, users and platform health.",
     icon: ShieldCheck,
-    initials: "NS",
+    initials: "PO",
     workspace: "Book-Keeper platform",
   },
   "Firm Administrator": {
-    name: "Ishara Fernando",
+    name: "Firm Administrator",
     title: "Firm administrator",
     scope: "All businesses and branches",
     description: "Oversee your firm, branches and subscriptions.",
     icon: Building2,
-    initials: "IF",
-    workspace: "Serendib Holdings",
+    initials: "FA",
+    workspace: "Firm workspace",
   },
   "Branch Admin": {
-    name: "Amaya Perera",
+    name: "Branch Admin",
     title: "Branch administrator",
-    scope: "Colombo · Main branch",
+    scope: "Branch workspace",
     description: "Manage every accounting workflow in your branch.",
     icon: LayoutDashboard,
-    initials: "AP",
-    workspace: "Serendib Traders",
+    initials: "BA",
+    workspace: "Branch workspace",
   },
   Accountant: {
-    name: "Sahan Silva",
+    name: "Accountant",
     title: "Accountant",
-    scope: "Colombo · Main branch",
+    scope: "Branch workspace",
     description: "Work with journals, reconciliations and reports.",
     icon: BookOpen,
-    initials: "SS",
-    workspace: "Serendib Traders",
+    initials: "AC",
+    workspace: "Branch workspace",
   },
   Cashier: {
-    name: "Nimal Perera",
+    name: "Cashier",
     title: "Cashier",
-    scope: "Cash book · Colombo",
+    scope: "Cash book",
     description: "Record cash receipts and payments, and check closing.",
     icon: Wallet,
-    initials: "NP",
-    workspace: "Serendib Traders",
+    initials: "CA",
+    workspace: "Branch workspace",
   },
   Salesperson: {
-    name: "Kasuni Fernando",
+    name: "Salesperson",
     title: "Salesperson",
-    scope: "Sales · Colombo",
+    scope: "Sales",
     description: "Create invoices and follow up on customer payments.",
     icon: ShoppingBag,
-    initials: "KF",
-    workspace: "Serendib Traders",
+    initials: "SP",
+    workspace: "Branch workspace",
   },
   Viewer: {
-    name: "Dilshan Perera",
+    name: "Viewer",
     title: "Viewer",
-    scope: "Read-only · Colombo",
+    scope: "Read-only",
     description: "Review balances, statements and financial reports.",
     icon: Eye,
-    initials: "DP",
-    workspace: "Serendib Traders",
+    initials: "VW",
+    workspace: "Branch workspace",
   },
 };
 
@@ -334,95 +346,15 @@ const roleNavigation: Record<UserRole, NavigationSection[]> = {
   ],
 };
 
-const initialActivity: ActivityItem[] = [
-  {
-    id: "BK-1048",
-    title: "Invoice payment received",
-    detail: "Nimal Stores · INV-2026-048",
-    category: "Sales",
-    date: "Today, 10:42 AM",
-    amount: 125000,
-    direction: "in",
-    status: "Completed",
-    kind: "Payment",
-  },
-  {
-    id: "BK-1047",
-    title: "Office supplies",
-    detail: "Metro Stationery · BILL-2026-031",
-    category: "Office expenses",
-    date: "Today, 9:18 AM",
-    amount: 18750,
-    direction: "out",
-    status: "For review",
-    kind: "Expense",
-  },
-  {
-    id: "BK-1046",
-    title: "Service invoice created",
-    detail: "Greenline Solutions · INV-2026-047",
-    category: "Sales",
-    date: "Yesterday",
-    amount: 248000,
-    direction: "in",
-    status: "Awaiting payment",
-    kind: "Invoice",
-  },
-  {
-    id: "BK-1045",
-    title: "Branch cash deposit",
-    detail: "Cash · Sampath Bank",
-    category: "Transfer",
-    date: "Yesterday",
-    amount: 85000,
-    direction: "out",
-    status: "Completed",
-    kind: "Transfer",
-  },
-  {
-    id: "BK-1044",
-    title: "Monthly internet",
-    detail: "Lanka Bell · BILL-2026-029",
-    category: "Utilities",
-    date: "11 Dec 2026",
-    amount: 12500,
-    direction: "out",
-    status: "Completed",
-    kind: "Expense",
-  },
-];
+const initialActivity: ActivityItem[] = [];
 
-const accounts = [
-  { name: "Commercial Bank", number: "•• 4821", balance: 1245600, tone: "featured", icon: Building2 },
-  { name: "Sampath Bank", number: "•• 1904", balance: 862450, tone: "plain", icon: Building2 },
-  { name: "Petty cash", number: "Main branch", balance: 35400, tone: "plain", icon: Wallet },
-];
+const defaultAccounts: Array<{ name: string; number: string; balance: number; tone: string; icon: LucideIcon }> = [];
 
-const monthBars = [
-  { label: "Jul", income: 42, expenses: 25 },
-  { label: "Aug", income: 56, expenses: 36 },
-  { label: "Sep", income: 49, expenses: 30 },
-  { label: "Oct", income: 72, expenses: 40 },
-  { label: "Nov", income: 63, expenses: 37 },
-  { label: "Dec", income: 86, expenses: 48 },
-];
+const monthBars: Array<{ label: string; income: number; expenses: number }> = [];
 
-const yearBars = [
-  { label: "Jan", income: 48, expenses: 31 },
-  { label: "Feb", income: 54, expenses: 34 },
-  { label: "Mar", income: 61, expenses: 38 },
-  { label: "Apr", income: 52, expenses: 33 },
-  { label: "May", income: 65, expenses: 41 },
-  { label: "Jun", income: 58, expenses: 35 },
-  ...monthBars,
-];
+const yearBars: Array<{ label: string; income: number; expenses: number }> = [];
 
-const weekBars = [
-  { label: "1–7", income: 48, expenses: 28 },
-  { label: "8–14", income: 71, expenses: 42 },
-  { label: "15–21", income: 58, expenses: 34 },
-  { label: "22–31", income: 86, expenses: 49 },
-];
+const weekBars: Array<{ label: string; income: number; expenses: number }> = [];
 
 const pageDescriptions: Record<string, string> = {
   "Journal entries": "Review drafts, approvals and posted entries for this branch.",
@@ -457,230 +389,34 @@ const pageDescriptions: Record<string, string> = {
 };
 
 const moduleRows: Record<string, { columns: string[]; rows: string[][] }> = {
-  "Journal entries": {
-    columns: ["Reference", "Description", "Date", "State", "Amount"],
-    rows: [
-      ["JE-2026-1048", "Customer payment · Nimal Stores", "13 Dec 2026", "Posted", "LKR 125,000.00"],
-      ["JE-2026-1047", "Office supplies · Metro Stationery", "13 Dec 2026", "Pending approval", "LKR 18,750.00"],
-      ["JE-2026-1045", "Cash deposit to Sampath Bank", "12 Dec 2026", "Posted", "LKR 85,000.00"],
-    ],
-  },
-  "Approval queue": {
-    columns: ["Reference", "Description", "Submitted", "Decision", "Amount"],
-    rows: [
-      ["JE-2026-1047", "Office supplies · Metro Stationery", "13 Dec 2026", "Pending approval", "LKR 18,750.00"],
-      ["JE-2026-1044", "VAT adjustment · December", "12 Dec 2026", "Pending approval", "LKR 9,450.00"],
-    ],
-  },
-  "Chart of accounts": {
-    columns: ["Code", "Account", "Type", "Balance", "Status"],
-    rows: [
-      ["1000", "Cash on hand", "Asset", "LKR 248,500.00", "Active"],
-      ["1010", "Commercial Bank", "Asset", "LKR 1,245,600.00", "Active"],
-      ["1200", "Accounts receivable", "Asset", "LKR 612,450.00", "Active"],
-      ["4000", "Sales income", "Revenue", "LKR 1,842,300.00", "Active"],
-    ],
-  },
-  "Bank reconciliation": {
-    columns: ["Statement date", "Description", "Reference", "Book status", "Amount"],
-    rows: [
-      ["13 Dec 2026", "Customer transfer · Nimal Stores", "TRX-87291", "Matched", "LKR 125,000.00"],
-      ["12 Dec 2026", "Cash deposit", "DEP-1045", "Matched", "LKR 85,000.00"],
-      ["12 Dec 2026", "Bank service charge", "FEE-9041", "For review", "LKR 1,250.00"],
-    ],
-  },
-  Invoices: {
-    columns: ["Invoice", "Customer", "Issued", "Due date", "Status", "Total", "Paid", "Outstanding"],
-    rows: [
-      ["INV-2026-048", "Nimal Stores", "13 Dec 2026", "27 Dec 2026", "Partially paid", "LKR 185,000.00", "LKR 65,000.00", "LKR 120,000.00"],
-      ["INV-2026-047", "Greenline Solutions", "12 Dec 2026", "26 Dec 2026", "Awaiting payment", "LKR 248,000.00", "LKR 0.00", "LKR 248,000.00"],
-      ["INV-2026-046", "Kandy Fresh Market", "10 Dec 2026", "24 Dec 2026", "Paid", "LKR 96,500.00", "LKR 96,500.00", "LKR 0.00"],
-    ],
-  },
-  Customers: {
-    columns: ["Customer", "Contact", "Open invoices", "Outstanding", "Credit limit", "Status"],
-    rows: [
-      ["Nimal Stores", "Colombo · 077 123 4567", "2", "LKR 185,000.00", "LKR 500,000.00", "Active"],
-      ["Greenline Solutions", "Colombo · 011 234 5678", "1", "LKR 248,000.00", "LKR 1,000,000.00", "Active"],
-      ["Kandy Fresh Market", "Kandy · 081 222 3344", "0", "LKR 0.00", "LKR 250,000.00", "Active"],
-    ],
-  },
-  Suppliers: {
-    columns: ["Supplier", "Contact", "Open bills", "Outstanding", "Status"],
-    rows: [
-      ["Metro Stationery", "Colombo · 011 234 5100", "1", "LKR 18,750.00", "Active"],
-      ["City Wholesale", "Colombo · 011 555 0180", "1", "LKR 78,400.00", "Active"],
-      ["Lanka Bell", "Colombo · 011 234 2000", "0", "LKR 0.00", "Active"],
-    ],
-  },
-  "Bills & expenses": {
-    columns: ["Supplier", "Category", "Date", "Status", "Amount", "Paid", "Outstanding"],
-    rows: [
-      ["Metro Stationery", "Office expenses", "13 Dec 2026", "For review", "LKR 18,750.00", "LKR 0.00", "LKR 18,750.00"],
-      ["Lanka Bell", "Utilities", "11 Dec 2026", "Paid", "LKR 12,500.00", "LKR 12,500.00", "LKR 0.00"],
-      ["City Wholesale", "Purchases", "09 Dec 2026", "Due soon", "LKR 78,400.00", "LKR 0.00", "LKR 78,400.00"],
-    ],
-  },
-  "Petty cash": {
-    columns: ["Date", "Description", "Category", "Recorded by", "Amount", "Status"],
-    rows: [
-      ["13 Dec 2026", "Delivery supplies", "Transport", "A. Perera", "LKR 4,500.00", "Completed"],
-      ["12 Dec 2026", "Tea and refreshments", "Staff welfare", "S. Silva", "LKR 2,250.00", "Completed"],
-      ["11 Dec 2026", "Replenishment", "Cash transfer", "A. Perera", "LKR 25,000.00", "Completed"],
-    ],
-  },
-  Firms: {
-    columns: ["Firm", "Businesses", "Branches", "Status"],
-    rows: [
-      ["Serendib Holdings", "4", "12", "Active"],
-      ["Lakeside Group", "2", "7", "Active"],
-      ["Hill Country Partners", "3", "9", "Review"],
-    ],
-  },
-  "System users": {
-    columns: ["User", "Role", "Firm", "Status"],
-    rows: [
-      ["Ishara Fernando", "Firm administrator", "Serendib Holdings", "Active"],
-      ["Sahan Silva", "Accountant", "Lakeside Group", "Active"],
-      ["Kasuni Fernando", "Salesperson", "Serendib Holdings", "Offline"],
-    ],
-  },
-  Businesses: {
-    columns: ["Business", "Code", "Branches", "Status"],
-    rows: [
-      ["Serendib Traders", "ST-001", "3", "Active"],
-      ["Serendib Wholesale", "SW-002", "5", "Active"],
-      ["Serendib Services", "SS-003", "4", "Active"],
-    ],
-  },
-  Branches: {
-    columns: ["Branch", "Business", "Subscription", "Status"],
-    rows: [
-      ["Colombo · Main", "Serendib Traders", "Renews 31 Dec", "Active"],
-      ["Kandy · City", "Serendib Traders", "Renews 08 Jan", "Active"],
-      ["Galle · Fort", "Serendib Wholesale", "Payment due", "Review"],
-    ],
-  },
-  Users: {
-    columns: ["User", "Role", "Assigned branch", "Status"],
-    rows: [
-      ["Amaya Perera", "Branch Admin", "Colombo · Main", "Active"],
-      ["Sahan Silva", "Accountant", "Colombo · Main", "Active"],
-      ["Kasuni Fernando", "Salesperson", "Kandy · City", "Active"],
-    ],
-  },
-  Subscriptions: {
-    columns: ["Branch", "Plan", "Renewal date", "Status"],
-    rows: [
-      ["Colombo · Main", "Annual", "31 Dec 2026", "Active"],
-      ["Kandy · City", "Monthly", "08 Jan 2027", "Active"],
-      ["Galle · Fort", "Monthly", "10 Dec 2026", "Expired · read-only"],
-    ],
-  },
-  "Subscription plans": {
-    columns: ["Plan", "Billing interval", "Price per branch", "Status"],
-    rows: [
-      ["Monthly", "Monthly", "LKR 4,500.00", "Active"],
-      ["Annual", "Annual", "LKR 45,000.00", "Active"],
-    ],
-  },
-  "Audit log": {
-    columns: ["Date", "Event", "Actor", "Scope", "Status"],
-    rows: [
-      ["13 Dec 2026", "Invoice preview opened", "Kasuni Fernando", "Colombo · Main", "Completed"],
-      ["13 Dec 2026", "User role reviewed", "Ishara Fernando", "Serendib Holdings", "Completed"],
-      ["12 Dec 2026", "Branch subscription checked", "Nadeesha Silva", "Platform", "Completed"],
-    ],
-  },
-  "Cash book": {
-    columns: ["Date", "Description", "Entry type", "Status", "Amount"],
-    rows: [
-      ["13 Dec 2026", "Customer receipt · Nimal Stores", "Receipt", "Pending", "LKR 125,000.00"],
-      ["13 Dec 2026", "Office supplies", "Payment", "For review", "LKR 18,750.00"],
-      ["12 Dec 2026", "Cash closing", "Daily close", "Completed", "LKR 248,500.00"],
-    ],
-  },
-  "Daily summary": {
-    columns: ["Measure", "Today", "Status"],
-    rows: [
-      ["Cash receipts", "LKR 125,000.00", "Completed"],
-      ["Cash payments", "LKR 18,750.00", "Completed"],
-      ["Closing verification", "Awaiting count", "Pending"],
-    ],
-  },
-  "Sales journal": {
-    columns: ["Reference", "Customer", "Date", "Status", "Amount"],
-    rows: [
-      ["INV-2026-048", "Nimal Stores", "13 Dec 2026", "Partially paid", "LKR 185,000.00"],
-      ["INV-2026-047", "Greenline Solutions", "12 Dec 2026", "Awaiting payment", "LKR 248,000.00"],
-      ["INV-2026-046", "Kandy Fresh Market", "10 Dec 2026", "Paid", "LKR 96,500.00"],
-    ],
-  },
-  "Sales reports": {
-    columns: ["Period", "Invoices", "Collected", "Outstanding"],
-    rows: [
-      ["Today", "8", "LKR 125,000.00", "LKR 84,500.00"],
-      ["This week", "34", "LKR 684,000.00", "LKR 246,500.00"],
-      ["This month", "126", "LKR 1,842,300.00", "LKR 612,450.00"],
-    ],
-  },
-  "Sales returns": {
-    columns: ["Credit note", "Customer", "Date", "Reason", "Status", "Amount"],
-    rows: [
-      ["CN-2026-006", "Nimal Stores", "12 Dec 2026", "Damaged goods", "Approved", "LKR 12,500.00"],
-      ["CN-2026-005", "Kandy Fresh Market", "09 Dec 2026", "Invoice correction", "Pending", "LKR 8,000.00"],
-    ],
-  },
-  "Customer statements": {
-    columns: ["Customer", "Opening balance", "Invoices", "Payments", "Closing balance"],
-    rows: [
-      ["Nimal Stores", "LKR 60,000.00", "LKR 185,000.00", "LKR 125,000.00", "LKR 120,000.00"],
-      ["Greenline Solutions", "LKR 0.00", "LKR 248,000.00", "LKR 0.00", "LKR 248,000.00"],
-    ],
-  },
-  "Supplier statements": {
-    columns: ["Supplier", "Opening balance", "Bills", "Payments", "Closing balance"],
-    rows: [
-      ["Metro Stationery", "LKR 0.00", "LKR 18,750.00", "LKR 0.00", "LKR 18,750.00"],
-      ["City Wholesale", "LKR 25,000.00", "LKR 78,400.00", "LKR 25,000.00", "LKR 78,400.00"],
-    ],
-  },
-  "Bank book": {
-    columns: ["Account", "Reference", "Date", "Status", "Amount"],
-    rows: [
-      ["Commercial Bank", "TRX-87291", "13 Dec 2026", "Matched", "LKR 125,000.00"],
-      ["Sampath Bank", "DEP-1045", "12 Dec 2026", "Matched", "LKR 85,000.00"],
-      ["Commercial Bank", "FEE-9041", "12 Dec 2026", "For review", "LKR 1,250.00"],
-    ],
-  },
-  "Month-end close": {
-    columns: ["Checklist item", "Owner", "Status", "Details"],
-    rows: [
-      ["Post or resolve pending entries", "Branch Admin", "Pending", "1 journal needs review"],
-      ["Reconcile bank accounts", "Accountant", "In progress", "1 unmatched statement item"],
-      ["Verify physical cash count", "Cashier", "Pending", "Today's closing not started"],
-      ["Review petty cash balance", "Branch Admin", "Completed", "LKR 35,400.00 verified"],
-      ["Generate period reports", "Branch Admin", "Pending", "Reports not exported"],
-    ],
-  },
-  "Branch settings": {
-    columns: ["Setting", "Current value", "Description"],
-    rows: [
-      ["Branch name", "Colombo · Main", "Branch profile and contact details"],
-      ["Invoice prefix", "INV-2026", "Configurable branch invoice numbering"],
-      ["Base currency", "LKR", "Sri Lankan Rupees · two decimal places"],
-      ["Reporting period", "Calendar month", "Default report date range"],
-    ],
-  },
-  "Firm settings": {
-    columns: ["Setting", "Current value", "Description"],
-    rows: [
-      ["Firm name", "Serendib Holdings", "Firm profile and contact details"],
-      ["Default currency", "LKR", "Sri Lankan Rupees"],
-      ["Notifications", "In-app and email", "Important approval and renewal alerts"],
-      ["Reporting period", "Calendar month", "Default reporting date range"],
-    ],
-  },
+  "Journal entries": { columns: ["Reference", "Description", "Date", "State", "Amount"], rows: [] },
+  "Approval queue": { columns: ["Reference", "Description", "Submitted", "Decision", "Amount"], rows: [] },
+  "Chart of accounts": { columns: ["Code", "Account", "Type", "Balance", "Status"], rows: [] },
+  "Bank reconciliation": { columns: ["Statement date", "Description", "Reference", "Book status", "Amount"], rows: [] },
+  Invoices: { columns: ["Invoice", "Customer", "Issued", "Due date", "Status", "Total", "Paid", "Outstanding"], rows: [] },
+  Customers: { columns: ["Customer", "Contact", "Open invoices", "Outstanding", "Credit limit", "Status"], rows: [] },
+  Suppliers: { columns: ["Supplier", "Contact", "Open bills", "Outstanding", "Status"], rows: [] },
+  "Bills & expenses": { columns: ["Supplier", "Category", "Date", "Status", "Amount", "Paid", "Outstanding"], rows: [] },
+  "Petty cash": { columns: ["Date", "Description", "Category", "Recorded by", "Amount", "Status"], rows: [] },
+  Firms: { columns: ["Firm", "Businesses", "Branches", "Status"], rows: [] },
+  "System users": { columns: ["User", "Role", "Firm", "Status"], rows: [] },
+  Businesses: { columns: ["Business", "Code", "Branches", "Status"], rows: [] },
+  Branches: { columns: ["Branch", "Business", "Subscription", "Status"], rows: [] },
+  Users: { columns: ["User", "Role", "Assigned branch", "Status"], rows: [] },
+  Subscriptions: { columns: ["Branch", "Plan", "Renewal date", "Status"], rows: [] },
+  "Subscription plans": { columns: ["Plan", "Billing interval", "Price per branch", "Status"], rows: [] },
+  "Audit log": { columns: ["Date", "Event", "Actor", "Scope", "Status"], rows: [] },
+  "Cash book": { columns: ["Date", "Description", "Entry type", "Status", "Amount"], rows: [] },
+  "Daily summary": { columns: ["Measure", "Today", "Status"], rows: [] },
+  "Sales journal": { columns: ["Reference", "Customer", "Date", "Status", "Amount"], rows: [] },
+  "Sales reports": { columns: ["Period", "Invoices", "Collected", "Outstanding"], rows: [] },
+  "Sales returns": { columns: ["Credit note", "Customer", "Date", "Reason", "Status", "Amount"], rows: [] },
+  "Customer statements": { columns: ["Customer", "Opening balance", "Invoices", "Payments", "Closing balance"], rows: [] },
+  "Supplier statements": { columns: ["Supplier", "Opening balance", "Bills", "Payments", "Closing balance"], rows: [] },
+  "Bank book": { columns: ["Account", "Reference", "Date", "Status", "Amount"], rows: [] },
+  "Month-end close": { columns: ["Checklist item", "Owner", "Status", "Details"], rows: [] },
+  "Branch settings": { columns: ["Setting", "Current value", "Description"], rows: [] },
+  "Firm settings": { columns: ["Setting", "Current value", "Description"], rows: [] },
 };
 
 const reportCatalog = [
@@ -1402,7 +1138,7 @@ function LoginScreen({
               {authError && <p className="form-error" role="alert">{authError}</p>}
               {resetMessage && <p className="auth-api-note" role="status">{resetMessage}</p>}
               <button type="submit" className="button button-primary auth-signin" disabled={submitting}>
-                {submitting ? "Requesting..." : "Request reset"} <ArrowRight size={16} />
+                {submitting ? "Requesting..." : "Request reset"}
               </button>
               <button type="button" className="button button-secondary auth-signin" onClick={() => { setMode("login"); setAuthError(""); setResetMessage(""); }}>
                 Back to sign in
@@ -1454,7 +1190,7 @@ function LoginScreen({
               </div>
               {authError && <p className="form-error" role="alert">{authError}</p>}
               <button type="submit" className="button button-primary auth-signin" disabled={submitting}>
-                {submitting ? "Signing in..." : "Sign in"} <ArrowRight size={16} />
+                {submitting ? "Signing in..." : "Sign in"}
               </button>
               <p className="auth-api-note">Need a firm workspace? Contact your Book-Keeper administrator.</p>
             </form>
@@ -1524,8 +1260,205 @@ export default function AppDashboard() {
   }, []);
   const [activePage, setActivePage] = useState("Dashboard");
   const [activity, setActivity] = useState(initialActivity);
+  const [accounts, setAccounts] = useState(defaultAccounts);
   const [previewModules, setPreviewModules] = useState(moduleRows);
-  const [pettyCashBalance, setPettyCashBalance] = useState(35400);
+  const [pettyCashBalance, setPettyCashBalance] = useState(0);
+  const [cashOnHand, setCashOnHand] = useState(0);
+  const [salesTotal, setSalesTotal] = useState(0);
+  const [outstandingTotal, setOutstandingTotal] = useState(0);
+  const [invoiceCount, setInvoiceCount] = useState(0);
+
+  useEffect(() => {
+    if (!signedIn) return;
+    const { accessToken } = getStoredTokens();
+    if (!accessToken) return;
+    let active = true;
+
+    async function hydrateLiveWorkspace() {
+      const [
+        accountsRes,
+        journalsRes,
+        customersRes,
+        invoicesRes,
+        txRes,
+        approvalsRes,
+        tenantsRes,
+        usersRes,
+        auditRes,
+      ] = await Promise.all([
+        listWorkspaceAccounts(accessToken!).catch(() => ({ accounts: [] })),
+        listWorkspaceJournals(accessToken!).catch(() => ({ journals: [] })),
+        listWorkspaceCustomers(accessToken!).catch(() => ({ customers: [] })),
+        listWorkspaceInvoices(accessToken!).catch(() => ({ invoices: [] })),
+        listWorkspaceTransactions(accessToken!).catch(() => ({ transactions: [] })),
+        listWorkspaceApprovals(accessToken!).catch(() => ({ approvals: [] })),
+        listWorkspaceTenants(accessToken!).catch(() => ({ tenants: [] })),
+        listWorkspaceUsers(accessToken!).catch(() => ({ users: [] })),
+        adminListAuditLogs(accessToken!, { limit: 50 }).catch(() => ({ audit_logs: [] })),
+      ]);
+
+      if (!active) return;
+
+      const liveAccounts = accountsRes.accounts ?? [];
+      const liveJournals = journalsRes.journals ?? [];
+      const liveCustomers = customersRes.customers ?? [];
+      const liveInvoices = invoicesRes.invoices ?? [];
+      const liveTx = txRes.transactions ?? [];
+      const liveApprovals = approvalsRes.approvals ?? [];
+      const liveTenants = tenantsRes.tenants ?? [];
+      const liveUsers = usersRes.users ?? [];
+      const liveAudit = auditRes.audit_logs ?? [];
+
+      // Hydrate bank & cash account cards + KPI balances
+      const cashAcc = liveAccounts.find((a) => a.code === "1000");
+      const pettyAcc = liveAccounts.find((a) => a.code === "1030");
+      setCashOnHand(cashAcc ? Number(cashAcc.opening_balance) || 0 : 0);
+      setPettyCashBalance(pettyAcc ? Number(pettyAcc.opening_balance) || 0 : 0);
+
+      const cardAccounts = liveAccounts
+        .filter((a) => a.type === "asset" && ["1010", "1020", "1030"].includes(a.code))
+        .map((a, idx) => ({
+          name: a.name,
+          number: a.code,
+          balance: Number(a.opening_balance) || 0,
+          tone: idx === 0 ? "featured" : "plain",
+          icon: a.code === "1030" ? Wallet : Building2,
+        }));
+      setAccounts(cardAccounts);
+
+      // Hydrate invoice KPIs
+      setInvoiceCount(liveInvoices.length);
+      setSalesTotal(liveInvoices.reduce((sum, inv) => sum + (Number(inv.total_amount) || 0), 0));
+      setOutstandingTotal(liveInvoices.reduce((sum, inv) => sum + (Number(inv.outstanding) || 0), 0));
+
+      // Hydrate recent activity from live transactions
+      setActivity(
+        liveTx.map((tx) => ({
+          id: tx.reference || tx.id.slice(0, 8),
+          title: tx.description || "Transaction",
+          detail: `${tx.book_type.replace(/_/g, " ")} · ${tx.reference || tx.id.slice(0, 8)}`,
+          category: tx.book_type.replace(/_/g, " "),
+          date: tx.transaction_date,
+          amount: Number(tx.amount) || 0,
+          direction: tx.book_type === "sales" ? "in" : "out",
+          status: tx.state.replace(/_/g, " "),
+          kind: tx.book_type === "sales" ? "Invoice" : tx.book_type === "bank" ? "Transfer" : "Payment",
+        })),
+      );
+
+      // Hydrate module tables from live PostgreSQL records
+      setPreviewModules((prev) => ({
+        ...prev,
+        "Chart of accounts": {
+          ...prev["Chart of accounts"],
+          rows: liveAccounts.map((a) => [
+            a.code,
+            a.name,
+            a.type.charAt(0).toUpperCase() + a.type.slice(1),
+            money(Number(a.opening_balance) || 0),
+            a.is_active ? "Active" : "Inactive",
+          ]),
+        },
+        "Journal entries": {
+          ...prev["Journal entries"],
+          rows: liveJournals.map((j) => [
+            j.reference || j.id.slice(0, 8),
+            j.description,
+            j.entry_date,
+            j.state.replace(/_/g, " "),
+            money(Number(j.amount) || 0),
+          ]),
+        },
+        "Approval queue": {
+          ...prev["Approval queue"],
+          rows: liveApprovals.map((a) => [
+            a.entity_id.slice(0, 8),
+            a.summary || a.entity_type,
+            a.submitted_at?.slice(0, 10) ?? "",
+            a.state.replace(/_/g, " "),
+            money(Number(a.amount_lkr) || 0),
+          ]),
+        },
+        Customers: {
+          ...prev.Customers,
+          rows: liveCustomers.map((c) => [
+            c.name,
+            c.phone || c.email || "—",
+            String(c.open_invoices),
+            money(Number(c.outstanding) || 0),
+            money(Number(c.credit_limit) || 0),
+            c.is_active ? "Active" : "Inactive",
+          ]),
+        },
+        Invoices: {
+          ...prev.Invoices,
+          rows: liveInvoices.map((inv) => [
+            inv.invoice_number,
+            inv.customer_name,
+            inv.invoice_date,
+            inv.due_date,
+            inv.status,
+            money(Number(inv.total_amount) || 0),
+            money(Number(inv.paid_amount) || 0),
+            money(Number(inv.outstanding) || 0),
+          ]),
+        },
+        "Sales journal": {
+          ...prev["Sales journal"],
+          rows: liveInvoices.map((inv) => [
+            inv.invoice_number,
+            inv.customer_name,
+            inv.invoice_date,
+            inv.status,
+            money(Number(inv.total_amount) || 0),
+          ]),
+        },
+        "Cash book": {
+          ...prev["Cash book"],
+          rows: liveTx
+            .filter((t) => t.book_type === "cash")
+            .map((t) => [t.transaction_date, t.description, "Cash", t.state.replace(/_/g, " "), money(Number(t.amount) || 0)]),
+        },
+        "Bank book": {
+          ...prev["Bank book"],
+          rows: liveTx
+            .filter((t) => t.book_type === "bank")
+            .map((t) => ["Bank", t.reference || t.id.slice(0, 8), t.transaction_date, t.state.replace(/_/g, " "), money(Number(t.amount) || 0)]),
+        },
+        Businesses: {
+          ...prev.Businesses,
+          rows: liveTenants
+            .filter((t) => t.type === "business")
+            .map((t) => [t.name, t.domain || "—", "—", t.status]),
+        },
+        Branches: {
+          ...prev.Branches,
+          rows: liveTenants
+            .filter((t) => t.type === "branch")
+            .map((t) => [t.name, t.domain || "—", "Active", t.status]),
+        },
+        Users: {
+          ...prev.Users,
+          rows: liveUsers.map((u) => [u.email, mapApiRoleToUserRole(u.role), authTenant?.name || "—", u.status]),
+        },
+        "Audit log": {
+          ...prev["Audit log"],
+          rows: liveAudit.map((evt) => [
+            evt.created_at?.slice(0, 10) ?? "",
+            evt.event_type,
+            evt.actor_email || "system",
+            evt.resource_type,
+            evt.status,
+          ]),
+        },
+      }));
+    }
+
+    void hydrateLiveWorkspace();
+    return () => {
+      active = false;
+    };
+  }, [signedIn, authTenant?.name]);
   const [search, setSearch] = useState("");
   const [period, setPeriod] = useState("Last 6 months");
   const [activityStatusFilter, setActivityStatusFilter] = useState("All activity");
@@ -2515,7 +2448,6 @@ export default function AppDashboard() {
               <strong>Need a hand?</strong>
               <span>Visit the help centre</span>
             </div>
-            <ArrowRight size={15} />
           </div>
         </div>
       </aside>
@@ -2658,24 +2590,24 @@ export default function AppDashboard() {
               <section className="metrics-grid" aria-label="Business summary">
                 {isCashier ? (
                   <>
-                    <MetricCard label="Cash on hand" amount={money(248500)} change="Main cash book" icon={Wallet} iconTone="mint" />
-                    <MetricCard label="Receipts today" amount={money(125000)} change="6 cash receipts" icon={ArrowDownLeft} iconTone="lavender" />
-                    <MetricCard label="Payments today" amount={money(18750)} change="3 cash payments" icon={ArrowUpRight} iconTone="peach" />
-                    <MetricCard label="Cash closing" amount="To verify" change="End-of-day count pending" icon={Check} iconTone="rose" alert />
+                    <MetricCard label="Cash on hand" amount={money(cashOnHand)} change="Main cash book" icon={Wallet} iconTone="mint" />
+                    <MetricCard label="Receipts" amount={money(salesTotal - outstandingTotal)} change="Live collected total" icon={ArrowDownLeft} iconTone="lavender" />
+                    <MetricCard label="Petty cash" amount={money(pettyCashBalance)} change="Branch petty fund" icon={ArrowUpRight} iconTone="peach" />
+                    <MetricCard label="Cash closing" amount="Live" change="Backed by PostgreSQL" icon={Check} iconTone="rose" />
                   </>
                 ) : isSalesperson ? (
                   <>
-                    <MetricCard label="Sales this month" amount={money(1842300)} change="126 invoices issued" icon={ShoppingBag} iconTone="mint" trend="up" />
-                    <MetricCard label="Outstanding invoices" amount={money(612450)} change="12 customers to follow up" icon={FileText} iconTone="lavender" />
-                    <MetricCard label="Payments received" amount={money(684000)} change="This week" icon={ArrowDownLeft} iconTone="peach" />
-                    <MetricCard label="Overdue invoices" amount="3 to follow up" change="Customer reminders may help" icon={Activity} iconTone="rose" alert />
+                    <MetricCard label="Sales total" amount={money(salesTotal)} change={`${invoiceCount} invoices issued`} icon={ShoppingBag} iconTone="mint" trend="up" />
+                    <MetricCard label="Outstanding invoices" amount={money(outstandingTotal)} change="Open receivables" icon={FileText} iconTone="lavender" />
+                    <MetricCard label="Payments received" amount={money(Math.max(0, salesTotal - outstandingTotal))} change="Collected from invoices" icon={ArrowDownLeft} iconTone="peach" />
+                    <MetricCard label="Invoices" amount={String(invoiceCount)} change="Live invoice count" icon={Activity} iconTone="rose" />
                   </>
                 ) : (
                   <>
-                    <MetricCard label="Cash & bank" amount={money(2373450)} change="Across 3 accounts" icon={Wallet} iconTone="mint" trend="up" />
-                    <MetricCard label="Outstanding invoices" amount={money(612450)} change="12 invoices to collect" icon={FileText} iconTone="lavender" />
-                    <MetricCard label="To be paid" amount={money(184200)} change="8 bills due this month" icon={CreditCard} iconTone="peach" />
-                    <MetricCard label="Overdue" amount={money(76800)} change="3 invoices need attention" icon={Activity} iconTone="rose" alert />
+                    <MetricCard label="Cash & bank" amount={money(cashOnHand + accounts.reduce((s, a) => s + a.balance, 0))} change={`Across ${accounts.length + (cashOnHand > 0 ? 1 : 0)} accounts`} icon={Wallet} iconTone="mint" trend="up" />
+                    <MetricCard label="Outstanding invoices" amount={money(outstandingTotal)} change={`${invoiceCount} total invoices`} icon={FileText} iconTone="lavender" />
+                    <MetricCard label="Sales total" amount={money(salesTotal)} change="Billed revenue" icon={CreditCard} iconTone="peach" />
+                    <MetricCard label="Petty cash" amount={money(pettyCashBalance)} change="Branch petty fund" icon={Activity} iconTone="rose" />
                   </>
                 )}
               </section>
@@ -2761,20 +2693,20 @@ export default function AppDashboard() {
                       <span className="section-kicker">CASH FLOW</span>
                       <h2>Income & expenses</h2>
                     </div>
-                    <label className="period-select">
-                      <CalendarDays size={15} />
-                      <select aria-label="Select chart period" value={period} onChange={(event) => setPeriod(event.target.value)}>
-                        <option>This month</option>
-                        <option>Last 6 months</option>
-                        <option>This year</option>
-                      </select>
-                      <ChevronDown size={14} />
-                    </label>
+                    <CustomSelect
+                      ariaLabel="Select chart period"
+                      value={period}
+                      options={["This month", "Last 6 months", "This year"]}
+                      onChange={setPeriod}
+                      icon={<CalendarDays size={15} />}
+                      align="right"
+                      variant="toolbar"
+                    />
                   </div>
                   <div className="chart-summary">
                     <div>
                       <span className="summary-label">Income</span>
-                      <strong>{money(1842300)}</strong>
+                      <strong>{money(salesTotal)}</strong>
                       <span className="positive-change"><ArrowUpRight size={13} /> 8.4% <span>vs last month</span></span>
                     </div>
                     <div>
@@ -2859,14 +2791,15 @@ export default function AppDashboard() {
                         aria-label="Filter recent activity"
                       />
                     </label>
-                    <label className="activity-filter-control">
-                      <SlidersHorizontal size={15} />
-                      <select value={activityStatusFilter} onChange={(event) => setActivityStatusFilter(event.target.value)} aria-label="Filter activity by status">
-                        <option>All activity</option>
-                        <option>Completed</option>
-                        <option>Needs attention</option>
-                      </select>
-                    </label>
+                    <CustomSelect
+                      ariaLabel="Filter activity by status"
+                      value={activityStatusFilter}
+                      options={["All activity", "Completed", "Needs attention"]}
+                      onChange={setActivityStatusFilter}
+                      icon={<SlidersHorizontal size={14} />}
+                      align="right"
+                      variant="toolbar"
+                    />
                     <button className="button button-quiet" type="button" onClick={() => showPage(isCashier ? "Cash book" : isSalesperson ? "Sales journal" : "Journal entries")}>
                       See all <ArrowRight size={15} />
                     </button>
@@ -2928,23 +2861,30 @@ export default function AppDashboard() {
             </p>
             <form onSubmit={savePreviewItem}>
               {dialog === "invoice" && (
-                <label className="form-field">
+                <div className="form-field">
                   <span>Customer</span>
-                  <select value={customer} onChange={(event) => setCustomer(event.target.value)} required autoFocus>
-                    <option value="" disabled>Select a customer</option>
-                    {previewModules.Customers.rows.map((row) => <option key={row[0]}>{row[0]}</option>)}
-                  </select>
-                </label>
+                  <CustomSelect
+                    ariaLabel="Customer"
+                    value={customer}
+                    placeholder="Select a customer"
+                    options={previewModules.Customers.rows.map((row) => row[0])}
+                    onChange={setCustomer}
+                    variant="form"
+                  />
+                </div>
               )}
               {dialog === "invoice" && (
                 <div className="form-row">
-                  <label className="form-field">
+                  <div className="form-field">
                     <span>Invoice type</span>
-                    <select value={invoiceType} onChange={(event) => setInvoiceType(event.target.value)}>
-                      <option>Credit</option>
-                      <option>Cash</option>
-                    </select>
-                  </label>
+                    <CustomSelect
+                      ariaLabel="Invoice type"
+                      value={invoiceType}
+                      options={["Credit", "Cash"]}
+                      onChange={setInvoiceType}
+                      variant="form"
+                    />
+                  </div>
                   <label className="form-field">
                     <span>Quantity</span>
                     <input type="number" min="0.01" step="0.01" value={quantity} onChange={(event) => setQuantity(event.target.value)} />
@@ -2971,14 +2911,16 @@ export default function AppDashboard() {
                     <input type="number" min="0" step="0.01" value={discount} onChange={(event) => setDiscount(event.target.value)} />
                   </label>
                 ) : (
-                  <label className="form-field">
+                  <div className="form-field">
                     <span>Account</span>
-                    <select defaultValue="Cash on hand">
-                      <option>Cash on hand</option>
-                      <option>Commercial Bank</option>
-                      <option>Petty cash</option>
-                    </select>
-                  </label>
+                    <CustomSelect
+                      ariaLabel="Account"
+                      value="Cash on hand"
+                      options={["Cash on hand", "Commercial Bank", "Petty cash"]}
+                      onChange={() => {}}
+                      variant="form"
+                    />
+                  </div>
                 )}
               </div>
               {dialog === "invoice" && (
@@ -3194,7 +3136,6 @@ function ManagementDashboard({
               <div className="watch-item" key={title}>
                 <span className="watch-dot" />
                 <span><strong>{title}</strong><small>{detail}</small></span>
-                <ArrowRight size={15} />
               </div>
             ))}
           </div>
@@ -3386,14 +3327,14 @@ function WorkflowDialog({
                 <label className={`form-field${field.type === "textarea" ? " workflow-field-wide" : ""}`} key={field.key}>
                   <span>{field.label}{field.required && <i aria-hidden="true"> *</i>}</span>
                   {field.type === "select" ? (
-                    <select
+                    <CustomSelect
+                      ariaLabel={field.label}
                       value={values[field.key] ?? ""}
-                      onChange={(event) => setValues((current) => ({ ...current, [field.key]: event.target.value }))}
-                      required={field.required}
-                    >
-                      <option value="" disabled>Select {field.label.toLowerCase()}</option>
-                      {field.options?.map((option) => <option key={option}>{option}</option>)}
-                    </select>
+                      placeholder={`Select ${field.label.toLowerCase()}`}
+                      options={field.options ?? []}
+                      onChange={(next) => setValues((current) => ({ ...current, [field.key]: next }))}
+                      variant="form"
+                    />
                   ) : field.type === "textarea" ? (
                     <textarea
                       value={values[field.key] ?? ""}
@@ -3564,8 +3505,8 @@ function ModulePage({
           <p>{description}</p>
         </div>
         <div className="heading-actions">
-          <button className="button button-secondary" type="button" onClick={() => onExport(title, "csv", data ? [data.columns, ...filteredRows] : undefined)}>Export CSV <ArrowDownRight size={16} /></button>
-          <button className="button button-secondary" type="button" onClick={() => onExport(title, "print", data ? [data.columns, ...filteredRows] : undefined)}>Print <ArrowRight size={16} /></button>
+          <button className="button button-secondary" type="button" onClick={() => onExport(title, "csv", data ? [data.columns, ...filteredRows] : undefined)}><Download size={15} /> Export CSV</button>
+          <button className="button button-secondary" type="button" onClick={() => onExport(title, "print", data ? [data.columns, ...filteredRows] : undefined)}><Printer size={15} /> Print</button>
           {actions.map(({ label, action }) => (
             <button key={`${title}-${action}`} className="button button-primary" type="button" onClick={() => onAction(action)}>
               <Plus size={16} /> {label}
@@ -3595,16 +3536,24 @@ function ModulePage({
               <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Search ${title.toLowerCase()}`} aria-label={`Search ${title}`} />
             </label>
             {statuses.length > 0 && (
-              <select aria-label={`Filter ${title} by status`} value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
-                <option>All statuses</option>
-                {statuses.map((status) => <option key={status}>{status}</option>)}
-              </select>
+              <CustomSelect
+                ariaLabel={`Filter ${title} by status`}
+                value={statusFilter}
+                options={["All statuses", ...statuses]}
+                onChange={setStatusFilter}
+                align="right"
+                variant="toolbar"
+              />
             )}
             {actors.length > 0 && (
-              <select aria-label="Filter audit log by user" value={actorFilter} onChange={(event) => setActorFilter(event.target.value)}>
-                <option>All users</option>
-                {actors.map((actor) => <option key={actor}>{actor}</option>)}
-              </select>
+              <CustomSelect
+                ariaLabel="Filter audit log by user"
+                value={actorFilter}
+                options={["All users", ...actors]}
+                onChange={setActorFilter}
+                align="right"
+                variant="toolbar"
+              />
             )}
           </div>
         </div>
@@ -3714,22 +3663,27 @@ function ReportsPage({
           <p>Explore the full report catalogue, set a period and scope, and export a sample.</p>
         </div>
         <div className="report-filters">
-          <label className="form-field">
+          <div className="form-field">
             <span>Reporting scope</span>
-            <select value={scope} onChange={(event) => setScope(event.target.value)} aria-label="Reporting scope">
-              {scopeOptions.map((option) => <option key={option}>{option}</option>)}
-            </select>
-          </label>
-          <label className="form-field">
+            <CustomSelect
+              ariaLabel="Reporting scope"
+              value={scope}
+              options={scopeOptions}
+              onChange={setScope}
+              variant="form"
+            />
+          </div>
+          <div className="form-field">
             <span>Date range</span>
-            <select value={period} onChange={(event) => setPeriod(event.target.value)} aria-label="Report date range">
-              <option>This month</option>
-              <option>Last month</option>
-              <option>This quarter</option>
-              <option>This year</option>
-              <option>Custom dates</option>
-            </select>
-          </label>
+            <CustomSelect
+              ariaLabel="Report date range"
+              value={period}
+              options={["This month", "Last month", "This quarter", "This year", "Custom dates"]}
+              onChange={setPeriod}
+              align="right"
+              variant="form"
+            />
+          </div>
           {period === "Custom dates" && (
             <>
               <label className="form-field"><span>From</span><input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} /></label>
@@ -3778,7 +3732,6 @@ function ReportsPage({
               >
                 <span className="report-icon"><Icon size={19} /></span>
                 <div className="report-copy"><span>{scope} · {period}</span><h2>{report.title}</h2><p>{report.desc}</p></div>
-                <span className="report-open" aria-hidden="true"><ArrowRight size={17} /></span>
               </button>
             );
           })}
@@ -3796,8 +3749,8 @@ function ReportsPage({
           <div className="activity-heading">
             <div><span className="section-kicker">{scope.toUpperCase()} · {period.toUpperCase()}</span><h2>{selectedReport.title}</h2><p>{selectedReport.desc}</p></div>
             <div className="heading-actions">
-              <button className="button button-secondary" type="button" disabled={period === "Custom dates" && fromDate > toDate} onClick={() => onExport(selectedReport.title, "csv", exportRows)}>Download CSV</button>
-              <button className="button button-secondary" type="button" disabled={period === "Custom dates" && fromDate > toDate} onClick={() => onExport(selectedReport.title, "print", exportRows)}>Print / PDF</button>
+              <button className="button button-secondary" type="button" disabled={period === "Custom dates" && fromDate > toDate} onClick={() => onExport(selectedReport.title, "csv", exportRows)}><Download size={15} /> Download CSV</button>
+              <button className="button button-secondary" type="button" disabled={period === "Custom dates" && fromDate > toDate} onClick={() => onExport(selectedReport.title, "print", exportRows)}><Printer size={15} /> Print / PDF</button>
             </div>
           </div>
           <label className="table-search report-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search report rows" aria-label="Search report rows" /></label>
