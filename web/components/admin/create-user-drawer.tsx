@@ -2,7 +2,8 @@
 
 import { useState, type FormEvent } from "react";
 import { Eye, EyeOff, KeyRound, UserPlus } from "lucide-react";
-import { adminCreateUser, type AuthTenant } from "@/lib/api/client";
+import { adminCreateUser } from "@/lib/api/admin";
+import type { AuthTenant } from "@/lib/api/types";
 import { CustomSelect } from "../ui/custom-select";
 import { Drawer } from "../ui/drawer";
 import { Button, Input } from "../ui/primitives";

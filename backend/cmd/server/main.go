@@ -16,6 +16,7 @@ import (
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/api/handler"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/config"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/database"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/middleware"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/repository"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/service"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/utils"
@@ -67,12 +68,14 @@ func main() {
 	subRepo := repository.NewSubscriptionRepository(db)
 	approvalRepo := repository.NewApprovalRepository(db)
 	journalRepo := repository.NewJournalRepository(db)
+	workspaceRepo := repository.NewWorkspaceRepository(db)
 
 	auditSvc := service.NewAuditService(auditRepo)
 	authSvc := service.NewAuthService(authRepo, jwtMgr, auditSvc, cfg.JWTRefreshTTLDays, cfg.AppEnv)
 	subSvc := service.NewSubscriptionService(subRepo, authRepo, auditSvc)
 	approvalSvc := service.NewApprovalService(approvalRepo, auditSvc)
 	journalSvc := service.NewJournalService(journalRepo, auditSvc)
+	workspaceSvc := service.NewWorkspaceService(workspaceRepo)
 
 	if err := authSvc.BootstrapProductOwner(ctx, cfg.ProductOwnerDomain, cfg.ProductOwnerEmail, cfg.ProductOwnerPassword); err != nil {
 		logger.Error("product owner bootstrap failed", slog.Any("error", err))
@@ -84,15 +87,18 @@ func main() {
 	subHandler := handler.NewSubscriptionHandler(subSvc)
 	approvalHandler := handler.NewApprovalHandler(approvalSvc)
 	journalHandler := handler.NewJournalHandler(journalSvc)
+	workspaceHandler := handler.NewWorkspaceHandler(workspaceSvc)
 
 	router := api.NewRouter(cfg, &api.Dependencies{
 		JWTManager:          jwtMgr,
 		SubscriptionChecker: subSvc,
+		RateLimitStore:      middleware.NewMemoryRateLimitStore(),
 		AuthHandler:         authHandler,
 		AuditHandler:        auditHandler,
 		SubscriptionHandler: subHandler,
 		ApprovalHandler:     approvalHandler,
 		JournalHandler:      journalHandler,
+		WorkspaceHandler:    workspaceHandler,
 	})
 
 	srv := &http.Server{
