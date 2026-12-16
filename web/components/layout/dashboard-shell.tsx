@@ -231,7 +231,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         {pathname === "/" ? (
           children
         ) : (
-          <div className="w-full px-4 py-5 md:px-7 md:py-6">{children}</div>
+          <div className="w-full px-4 pt-[29px] pb-6 md:px-7 md:pt-[29px] md:pb-8">{children}</div>
         )}
       </main>
     </div>
