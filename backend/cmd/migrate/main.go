@@ -18,7 +18,12 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	db, err := database.Connect(ctx, cfg.DatabaseURL)
+	if err := cfg.ValidateMigration(); err != nil {
+		logger.Error("database configuration rejected", slog.Any("error", err))
+		os.Exit(1)
+	}
+
+	db, err := database.Connect(ctx, cfg.MigrationDatabaseURL)
 	if err != nil {
 		logger.Error("database connection failed", slog.Any("error", err))
 		os.Exit(1)

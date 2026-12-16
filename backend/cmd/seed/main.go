@@ -22,7 +22,10 @@ func main() {
 	defer cancel()
 
 	cfg := config.Load()
-	db, err := database.Connect(ctx, cfg.DatabaseURL)
+	if err := cfg.ValidateMigration(); err != nil {
+		log.Fatalf("database configuration rejected: %v", err)
+	}
+	db, err := database.Connect(ctx, cfg.MigrationDatabaseURL)
 	if err != nil {
 		log.Fatalf("database connect failed: %v", err)
 	}

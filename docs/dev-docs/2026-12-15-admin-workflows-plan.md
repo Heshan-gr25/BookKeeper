@@ -78,7 +78,7 @@
 - Create: `backend/internal/api/handler/invitation_handler.go`
 - Modify: `backend/internal/api/router.go`
 - Modify: `backend/cmd/server/main.go`
-- Create: `backend/internal/database/migrations/021_user_invitations.sql`
+- Create: `backend/internal/database/migrations/020_user_invitations.sql`
 - Test: `backend/tests/models/invitation_test.go`
 - Test: `backend/tests/repository/invitation_repo_test.go`
 - Test: `backend/tests/service/invitation_service_test.go`
@@ -97,7 +97,7 @@
 - [ ] **Step 2: Add repository tests** proving only a matching, unexpired, unused token is consumed and the invitee/user/audit commit atomically.
 - [ ] **Step 3: Add service tests** for role-rank rejection, out-of-hierarchy rejection, duplicate pending email, single-use acceptance, and revoke/resend behavior.
 - [ ] **Step 4: Run the focused backend tests** and verify invalid or replayed cases fail before implementation.
-- [ ] **Step 5: Add migration `021_user_invitations.sql`** with a tenant-scoped invitation table, hashed token, expiry/acceptance/revocation fields, indexes, RLS policy, and Goose Up/Down markers; wrap any PL/pgSQL block with StatementBegin/StatementEnd.
+- [ ] **Step 5: Add migration `020_user_invitations.sql`** with a tenant-scoped invitation table, hashed token, expiry/acceptance/revocation fields, indexes, RLS policy, and Goose Up/Down markers; wrap any PL/pgSQL block with StatementBegin/StatementEnd.
 - [ ] **Step 6: Implement repository/service/handler methods** with cryptographically random tokens, password-strength validation, strict hierarchy/role checks, rate limiting, and transactionally audited state changes.
 - [ ] **Step 7: Wire routes and dependencies**; return the raw invite link only on create/resend, and use a seven-day expiry.
 - [ ] **Step 8: Run `go test ./tests/models ./tests/repository ./tests/service ./tests/api/handler ./tests/api -run 'Test.*(Invitation|Invite)' -count=1`.**
