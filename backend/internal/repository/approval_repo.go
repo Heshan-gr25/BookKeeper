@@ -25,6 +25,29 @@ func NewApprovalRepository(db *database.DB) *ApprovalRepository {
 	return &ApprovalRepository{db: db}
 }
 
+// GetBranchWorkflowSettings returns the branch's approval & solo-branch workflow toggles.
+func (r *ApprovalRepository) GetBranchWorkflowSettings(
+	ctx context.Context,
+	tenantID uuid.UUID,
+) (models.BranchWorkflowSettings, error) {
+	settings := models.BranchWorkflowSettings{
+		RequireJournalApproval:       true,
+		AllowBranchAdminSelfApproval: false,
+	}
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `
+			SELECT require_journal_approval, allow_branch_admin_self_approval
+			FROM branch_workflow_settings
+			WHERE tenant_id = $1`, tenantID).
+			Scan(&settings.RequireJournalApproval, &settings.AllowBranchAdminSelfApproval)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	return settings, err
+}
+
 // FindByEntity fetches the latest approval request for a tenant-scoped entity.
 func (r *ApprovalRepository) FindByEntity(
 	ctx context.Context,

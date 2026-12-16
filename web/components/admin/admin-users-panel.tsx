@@ -3,11 +3,19 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Search, UserCog, UserPlus } from "lucide-react";
-import { useAdminFirms, useAdminUsers } from "@/hooks/use-admin-queries";
+import { assignmentOptions } from "@/lib/assignment";
+import { useAssignmentTenants, useAdminUsers } from "@/hooks/use-admin-queries";
 import type { AuthUser } from "@/lib/api/types";
 import { CustomSelect } from "@/components/ui/custom-select";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
-import { Button, Card, Input, PageHeader, StatusBadge } from "@/components/ui/primitives";
+import {
+  Button,
+  Card,
+  Input,
+  LoadError,
+  PageHeader,
+  StatusBadge,
+} from "@/components/ui/primitives";
 import { formatRoleLabel, ROLE_LABELS } from "./admin-types";
 import { CreateUserDrawer } from "./create-user-drawer";
 import { UserDetailDrawer } from "./user-detail-drawer";
@@ -18,7 +26,11 @@ interface AdminUsersPanelProps {
   onNotify: (message: string, isError?: boolean) => void;
 }
 
-export function AdminUsersPanel({ accessToken, currentUserId, onNotify }: AdminUsersPanelProps) {
+export function AdminUsersPanel({
+  accessToken,
+  currentUserId,
+  onNotify,
+}: AdminUsersPanelProps) {
   const searchParams = useSearchParams();
   const initialTenant = searchParams.get("tenant") ?? "all";
 
@@ -30,28 +42,32 @@ export function AdminUsersPanel({ accessToken, currentUserId, onNotify }: AdminU
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
 
   const usersQuery = useAdminUsers(accessToken);
-  const firmsQuery = useAdminFirms(accessToken);
-  const firms = firmsQuery.data?.firms ?? [];
+  const tenantQuery = useAssignmentTenants(accessToken);
+  const tenants = tenantQuery.data?.tenants ?? [];
   const allUsers = usersQuery.data?.users ?? [];
 
   useEffect(() => {
-    if (initialTenant && initialTenant !== "all") {
-      setTenantFilter(initialTenant);
-    }
+    setTenantFilter(initialTenant);
   }, [initialTenant]);
 
   const counts = useMemo(() => {
     let active = 0;
+    let pending = 0;
     let inactive = 0;
     let admins = 0;
     for (const u of allUsers) {
       if (u.status === "active") active++;
+      else if (u.status === "pending") pending++;
       else inactive++;
-      if (u.role === "product_owner" || u.role === "firm_admin" || u.role === "branch_admin") {
+      if (
+        u.role === "product_owner" ||
+        u.role === "firm_admin" ||
+        u.role === "branch_admin"
+      ) {
         admins++;
       }
     }
-    return { total: allUsers.length, active, inactive, admins };
+    return { total: allUsers.length, active, pending, inactive, admins };
   }, [allUsers]);
 
   const filteredUsers = useMemo(() => {
@@ -72,7 +88,7 @@ export function AdminUsersPanel({ accessToken, currentUserId, onNotify }: AdminU
 
   const selectedUser = useMemo(
     () => allUsers.find((u) => u.id === selectedUserId) ?? null,
-    [allUsers, selectedUserId]
+    [allUsers, selectedUserId],
   );
 
   const columns = useMemo<DataTableColumn<AuthUser>[]>(
@@ -82,23 +98,29 @@ export function AdminUsersPanel({ accessToken, currentUserId, onNotify }: AdminU
         header: "User",
         cell: ({ row }) => (
           <div>
-            <div className="font-semibold text-[#16261e]">{row.original.email}</div>
+            <div className="font-semibold text-[#16261e]">
+              {row.original.email}
+            </div>
             {row.original.id === currentUserId && (
-              <span className="text-[11px] font-medium text-[#07865e]">Current session</span>
+              <span className="text-[11px] font-medium text-[#07865e]">
+                Current session
+              </span>
             )}
           </div>
         ),
       },
       {
         accessorKey: "tenant_name",
-        header: "Firm",
+        header: "Assignment",
         cell: ({ row }) => (
           <div>
             <div className="font-medium text-[#1b2b25]">
               {row.original.tenant_name || "Platform"}
             </div>
             {row.original.tenant_domain && (
-              <code className="text-[11px] text-[#6b7d73]">{row.original.tenant_domain}</code>
+              <code className="text-[11px] text-[#6b7d73]">
+                {row.original.tenant_domain}
+              </code>
             )}
           </div>
         ),
@@ -107,7 +129,9 @@ export function AdminUsersPanel({ accessToken, currentUserId, onNotify }: AdminU
         accessorKey: "role",
         header: "Role",
         cell: ({ row }) => (
-          <span className="text-[#4a5c53]">{formatRoleLabel(row.original.role)}</span>
+          <span className="text-[#4a5c53]">
+            {formatRoleLabel(row.original.role)}
+          </span>
         ),
       },
       {
@@ -131,7 +155,7 @@ export function AdminUsersPanel({ accessToken, currentUserId, onNotify }: AdminU
         ),
       },
     ],
-    [currentUserId]
+    [currentUserId],
   );
 
   return (
@@ -148,96 +172,132 @@ export function AdminUsersPanel({ accessToken, currentUserId, onNotify }: AdminU
       />
 
       {/* Compact KPI Strip */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Card className="p-4">
-          <div className="text-xs font-medium text-[#6b7d73]">Total Users</div>
-          <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#16261e]">
-            {counts.total}
-          </div>
-        </Card>
-        <Card className="p-4">
-          <div className="text-xs font-medium text-[#6b7d73]">Active</div>
-          <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#07865e]">
-            {counts.active}
-          </div>
-        </Card>
-        <Card className="p-4">
-          <div className="text-xs font-medium text-[#6b7d73]">Inactive / Locked</div>
-          <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#b91c1c]">
-            {counts.inactive}
-          </div>
-        </Card>
-        <Card className="p-4">
-          <div className="text-xs font-medium text-[#6b7d73]">Administrators</div>
-          <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#16261e]">
-            {counts.admins}
-          </div>
-        </Card>
-      </div>
-
-      <Card>
-        <div className="mb-4 flex flex-wrap items-center gap-3">
-          <div className="relative min-w-[220px] flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#829089]" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search users by email or firm..."
-              className="pl-9"
-            />
-          </div>
-          <div className="w-[200px]">
-            <CustomSelect
-              ariaLabel="Filter by firm"
-              value={tenantFilter}
-              onChange={setTenantFilter}
-              options={[
-                { value: "all", label: "All firms" },
-                ...firms.map((f) => ({ value: f.id, label: f.name })),
-              ]}
-            />
-          </div>
-          <div className="w-[175px]">
-            <CustomSelect
-              ariaLabel="Filter by role"
-              value={roleFilter}
-              onChange={setRoleFilter}
-              options={[
-                { value: "all", label: "All roles" },
-                ...Object.entries(ROLE_LABELS).map(([value, label]) => ({ value, label })),
-              ]}
-            />
-          </div>
-          <div className="w-[155px]">
-            <CustomSelect
-              ariaLabel="Filter by status"
-              value={statusFilter}
-              onChange={setStatusFilter}
-              align="right"
-              options={[
-                { value: "all", label: "All statuses" },
-                { value: "active", label: "Active" },
-                { value: "inactive", label: "Inactive" },
-                { value: "locked", label: "Locked" },
-              ]}
-            />
-          </div>
-        </div>
-
-        <DataTable
-          columns={columns}
-          data={filteredUsers}
-          loading={usersQuery.isLoading}
-          pageSize={15}
-          emptyTitle="No matching users"
-          emptyDescription="Create a new user or clear your filters."
+      {tenantQuery.isError && (
+        <LoadError
+          resource="assignments"
+          retry={() => void tenantQuery.refetch()}
         />
-      </Card>
+      )}
+      {usersQuery.isError ? (
+        <LoadError resource="users" retry={() => void usersQuery.refetch()} />
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-5 max-md:[&>*:first-child]:col-span-2">
+            <Card className="p-4">
+              <div className="text-xs font-medium text-[#6b7d73]">
+                Total Users
+              </div>
+              <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#16261e]">
+                {usersQuery.isPending ? "…" : counts.total}
+              </div>
+            </Card>
+            <Card className="p-4">
+              <div className="text-xs font-medium text-[#6b7d73]">Active</div>
+              <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#07865e]">
+                {usersQuery.isPending ? "…" : counts.active}
+              </div>
+            </Card>
+            <Card className="p-4">
+              <div className="text-xs font-medium text-[#6b7d73]">Pending</div>
+              <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#946200]">
+                {usersQuery.isPending ? "…" : counts.pending}
+              </div>
+            </Card>
+            <Card className="p-4">
+              <div className="text-xs font-medium text-[#6b7d73]">
+                Inactive / Locked
+              </div>
+              <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#b91c1c]">
+                {usersQuery.isPending ? "…" : counts.inactive}
+              </div>
+            </Card>
+            <Card className="p-4">
+              <div className="text-xs font-medium text-[#6b7d73]">
+                Administrators
+              </div>
+              <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#16261e]">
+                {usersQuery.isPending ? "…" : counts.admins}
+              </div>
+            </Card>
+          </div>
 
+          <Card>
+            <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3 xl:grid-cols-[2fr_1.3fr_1fr_1fr]">
+              <div className="relative min-w-0 sm:col-span-3 xl:col-span-1">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#829089]" />
+                <Input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search users by email or assignment..."
+                  className="pl-9"
+                />
+              </div>
+              <div className="min-w-0">
+                <CustomSelect
+                  variant="form"
+                  ariaLabel="Filter by assignment"
+                  value={tenantFilter}
+                  onChange={setTenantFilter}
+                  options={[
+                    { value: "all", label: "All assignments" },
+                    ...assignmentOptions(tenants),
+                  ]}
+                />
+              </div>
+              <div className="min-w-0">
+                <CustomSelect
+                  variant="form"
+                  ariaLabel="Filter by role"
+                  value={roleFilter}
+                  onChange={setRoleFilter}
+                  options={[
+                    { value: "all", label: "All roles" },
+                    ...Object.entries(ROLE_LABELS).map(([value, label]) => ({
+                      value,
+                      label,
+                    })),
+                  ]}
+                />
+              </div>
+              <div className="min-w-0">
+                <CustomSelect
+                  variant="form"
+                  ariaLabel="Filter by status"
+                  value={statusFilter}
+                  onChange={setStatusFilter}
+                  align="right"
+                  options={[
+                    { value: "all", label: "All statuses" },
+                    { value: "active", label: "Active" },
+                    { value: "pending", label: "Pending" },
+                    { value: "inactive", label: "Inactive" },
+                    { value: "locked", label: "Locked" },
+                  ]}
+                />
+              </div>
+            </div>
+
+            <DataTable
+              columns={columns}
+              filterKey={JSON.stringify([
+                search,
+                tenantFilter,
+                roleFilter,
+                statusFilter,
+              ])}
+              data={filteredUsers}
+              loading={usersQuery.isLoading}
+              pageSize={15}
+              emptyTitle="No matching users"
+              emptyDescription="Create a new user or clear your filters."
+            />
+          </Card>
+        </>
+      )}
       <CreateUserDrawer
         open={showCreateDrawer}
         accessToken={accessToken}
-        firms={firms}
+        tenants={tenants}
         defaultTenantId={tenantFilter !== "all" ? tenantFilter : undefined}
         onClose={() => setShowCreateDrawer(false)}
         onCreated={() => void usersQuery.refetch()}
@@ -246,6 +306,7 @@ export function AdminUsersPanel({ accessToken, currentUserId, onNotify }: AdminU
 
       <UserDetailDrawer
         user={selectedUser}
+        tenants={tenants}
         currentUserId={currentUserId}
         accessToken={accessToken}
         onClose={() => setSelectedUserId(null)}

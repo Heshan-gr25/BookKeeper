@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useState, type FormEvent } from "react";
+import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { BookOpen, CheckCircle2, Eye, EyeOff, KeyRound } from "lucide-react";
 import { PasswordStrengthChecklist } from "@/components/ui/password-strength";
 import { Button, Card, Input } from "@/components/ui/primitives";
@@ -13,7 +13,17 @@ function ResetPasswordForm() {
   const searchParams = useSearchParams();
   const initialToken = searchParams.get("token") ?? "";
 
+  const [fromLink, setFromLink] = useState(false);
   const [token, setToken] = useState(initialToken);
+  useEffect(() => {
+    const fragment = new URLSearchParams(window.location.hash.slice(1)).get("token");
+    if (fragment) {
+      setToken(fragment);
+      setFromLink(true);
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, []);
+  const invitation = token.startsWith("invite_");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
@@ -53,9 +63,9 @@ function ResetPasswordForm() {
           </div>
           <div>
             <h1 className="text-[17px] font-bold tracking-[-0.02em] text-[#16261e]">
-              Reset Password
+              {invitation ? "Activate account" : "Reset Password"}
             </h1>
-            <p className="text-xs text-[#6b7d73]">Book-Keeper Account Recovery</p>
+            <p className="text-xs text-[#6b7d73]">{invitation ? "Choose your Book-Keeper password" : "Book-Keeper Account Recovery"}</p>
           </div>
         </div>
 
@@ -79,7 +89,7 @@ function ResetPasswordForm() {
           </div>
         ) : (
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3.5">
-            {!initialToken && (
+            {!initialToken && !fromLink && (
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#2b3d33]">
                   Reset Token
@@ -87,7 +97,7 @@ function ResetPasswordForm() {
                 <Input
                   value={token}
                   onChange={(e) => setToken(e.target.value)}
-                  placeholder="Paste your 1-hour reset token"
+                  placeholder="Paste your 30-minute reset token"
                   required
                 />
               </div>

@@ -15,10 +15,11 @@ const (
 
 // PageParams carries the shared limit/offset/search/status filters accepted by list endpoints.
 type PageParams struct {
-	Limit  int
-	Offset int
-	Search string
-	Status string
+	BookScope string `json:"-"` // Set from the authenticated role only.
+	Limit     int
+	Offset    int
+	Search    string
+	Status    string
 }
 
 // PageMeta is returned alongside every paginated list response.

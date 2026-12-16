@@ -84,6 +84,7 @@ func main() {
 	}
 	usersToSeed := []seedUser{
 		{firmID, "admin@serendib.lk", "firm_admin"},
+		{bizID, "owner@serendib.lk", "business_owner"},
 		{branchID, "branch@serendib.lk", "branch_admin"},
 		{branchID, "accountant@serendib.lk", "accountant"},
 		{branchID, "cashier@serendib.lk", "cashier"},

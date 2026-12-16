@@ -52,10 +52,269 @@ type WorkspaceInvoice struct {
 // WorkspaceTransaction is a branch transaction batch linked to its journal state and book.
 type WorkspaceTransaction struct {
 	ID              uuid.UUID `json:"id"`
+	JournalEntryID  uuid.UUID `json:"journal_entry_id"`
 	Reference       string    `json:"reference"`
 	Description     string    `json:"description"`
 	TransactionDate string    `json:"transaction_date"`
 	BookType        string    `json:"book_type"`
 	State           string    `json:"state"`
 	Amount          string    `json:"amount"`
+}
+
+// WorkspaceBook is a branch accounting book (cash, sales, petty_cash, bank).
+type WorkspaceBook struct {
+	ID       uuid.UUID `json:"id"`
+	BookType string    `json:"book_type"`
+	Name     string    `json:"name"`
+	IsActive bool      `json:"is_active"`
+}
+
+// CreateAccountInput is the payload for creating a branch posting account.
+type CreateAccountInput struct {
+	Code           string `json:"code"`
+	Name           string `json:"name"`
+	Type           string `json:"type"`
+	OpeningBalance string `json:"opening_balance"`
+}
+
+// UpdateAccountInput is the payload for updating a branch posting account.
+type UpdateAccountInput struct {
+	Name     *string `json:"name,omitempty"`
+	IsActive *bool   `json:"is_active,omitempty"`
+}
+
+// CreateTransactionInput records a double-entry book transaction (cash, sales, petty_cash, bank).
+type CreateTransactionInput struct {
+	BookType        string    `json:"book_type"`
+	TransactionDate string    `json:"transaction_date"`
+	Reference       string    `json:"reference"`
+	Description     string    `json:"description"`
+	DebitAccountID  uuid.UUID `json:"debit_account_id"`
+	CreditAccountID uuid.UUID `json:"credit_account_id"`
+	Amount          string    `json:"amount"`
+}
+
+// CreateCustomerInput creates a firm-level customer linked to the current branch.
+type CreateCustomerInput struct {
+	Code        string `json:"code"`
+	Name        string `json:"name"`
+	Email       string `json:"email"`
+	Phone       string `json:"phone"`
+	CreditLimit string `json:"credit_limit"`
+}
+
+// UpdateCustomerInput updates a customer's branch details or active status.
+type UpdateCustomerInput struct {
+	Name        *string `json:"name,omitempty"`
+	Email       *string `json:"email,omitempty"`
+	Phone       *string `json:"phone,omitempty"`
+	CreditLimit *string `json:"credit_limit,omitempty"`
+	IsActive    *bool   `json:"is_active,omitempty"`
+}
+
+// CreateInvoiceLineInput is a single line item on a new invoice.
+type CreateInvoiceLineInput struct {
+	Description string `json:"description"`
+	Quantity    string `json:"quantity"`
+	UnitPrice   string `json:"unit_price"`
+	TaxRate     string `json:"tax_rate"`
+}
+
+// CreateInvoiceInput creates a draft branch invoice with line items.
+type CreateInvoiceInput struct {
+	CustomerID    uuid.UUID                `json:"customer_id"`
+	InvoiceNumber string                   `json:"invoice_number"`
+	InvoiceDate   string                   `json:"invoice_date"`
+	DueDate       string                   `json:"due_date"`
+	Lines         []CreateInvoiceLineInput `json:"lines"`
+}
+
+// RecordInvoicePaymentInput records a payment against a sent/partial invoice.
+type RecordInvoicePaymentInput struct {
+	Amount        string `json:"amount"`
+	PaymentDate   string `json:"payment_date"`
+	PaymentMethod string `json:"payment_method"`
+	Reference     string `json:"reference"`
+}
+
+// ReportAccountLine is a single account row in Trial Balance, P&L, or Balance Sheet.
+type ReportAccountLine struct {
+	AccountID   uuid.UUID `json:"account_id"`
+	Code        string    `json:"code"`
+	Name        string    `json:"name"`
+	Type        string    `json:"type"`
+	DebitTotal  string    `json:"debit_total"`
+	CreditTotal string    `json:"credit_total"`
+	Balance     string    `json:"balance"`
+}
+
+// TrialBalanceReport summarizes posted debits and credits per account up to AsOf.
+type TrialBalanceReport struct {
+	AsOf         string              `json:"as_of"`
+	Lines        []ReportAccountLine `json:"lines"`
+	TotalDebits  string              `json:"total_debits"`
+	TotalCredits string              `json:"total_credits"`
+	Balanced     bool                `json:"balanced"`
+}
+
+// ProfitAndLossReport summarizes posted income, COGS, and expenses over [From, To].
+type ProfitAndLossReport struct {
+	From          string              `json:"from"`
+	To            string              `json:"to"`
+	Income        []ReportAccountLine `json:"income"`
+	COGS          []ReportAccountLine `json:"cogs"`
+	Expenses      []ReportAccountLine `json:"expenses"`
+	TotalIncome   string              `json:"total_income"`
+	TotalCOGS     string              `json:"total_cogs"`
+	GrossProfit   string              `json:"gross_profit"`
+	TotalExpenses string              `json:"total_expenses"`
+	NetProfit     string              `json:"net_profit"`
+}
+
+// BalanceSheetReport summarizes posted assets, liabilities, and equity up to AsOf.
+type BalanceSheetReport struct {
+	AsOf             string              `json:"as_of"`
+	Assets           []ReportAccountLine `json:"assets"`
+	Liabilities      []ReportAccountLine `json:"liabilities"`
+	Equity           []ReportAccountLine `json:"equity"`
+	RetainedEarnings string              `json:"retained_earnings"`
+	TotalAssets      string              `json:"total_assets"`
+	TotalLiabilities string              `json:"total_liabilities"`
+	TotalEquity      string              `json:"total_equity"`
+	Balanced         bool                `json:"balanced"`
+}
+
+// CashFlowBookLine summarizes posted cash inflows and outflows for a cash/bank/petty_cash book.
+type CashFlowBookLine struct {
+	BookType string `json:"book_type"`
+	BookName string `json:"book_name"`
+	Inflows  string `json:"inflows"`
+	Outflows string `json:"outflows"`
+	NetFlow  string `json:"net_flow"`
+}
+
+// CashFlowReport summarizes posted cash movements over [From, To].
+type CashFlowReport struct {
+	From          string             `json:"from"`
+	To            string             `json:"to"`
+	Books         []CashFlowBookLine `json:"books"`
+	TotalInflows  string             `json:"total_inflows"`
+	TotalOutflows string             `json:"total_outflows"`
+	NetCashFlow   string             `json:"net_cash_flow"`
+}
+
+// BranchWorkflowSettings controls practical branch-level approval rules.
+type BranchWorkflowSettings struct {
+	RequireJournalApproval       bool `json:"require_journal_approval"`
+	AllowBranchAdminSelfApproval bool `json:"allow_branch_admin_self_approval"`
+}
+
+// BranchRoleCapabilityRow represents one role's effective permissions in a branch.
+type BranchRoleCapabilityRow struct {
+	Role        string          `json:"role"`
+	Permissions map[string]bool `json:"permissions"`
+}
+
+// BranchCapabilitiesMatrix is the GET/PUT payload for branch-level role capabilities.
+type BranchCapabilitiesMatrix struct {
+	Roles            []BranchRoleCapabilityRow `json:"roles"`
+	WorkflowSettings BranchWorkflowSettings    `json:"workflow_settings"`
+}
+
+// WorkspaceSupplier is a branch AP supplier with open payable exposure.
+type WorkspaceSupplier struct {
+	ID          uuid.UUID `json:"id"`
+	Code        string    `json:"code"`
+	Name        string    `json:"name"`
+	Email       string    `json:"email"`
+	Phone       string    `json:"phone"`
+	OpenBills   int       `json:"open_bills"`
+	Outstanding string    `json:"outstanding"`
+	IsActive    bool      `json:"is_active"`
+}
+
+// CreateSupplierInput creates a branch supplier.
+type CreateSupplierInput struct {
+	Code  string `json:"code"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	Phone string `json:"phone"`
+}
+
+// UpdateSupplierInput updates a branch supplier.
+type UpdateSupplierInput struct {
+	Name     *string `json:"name,omitempty"`
+	Email    *string `json:"email,omitempty"`
+	Phone    *string `json:"phone,omitempty"`
+	IsActive *bool   `json:"is_active,omitempty"`
+}
+
+// WorkspaceBill is a branch AP bill with derived outstanding balance.
+type WorkspaceBill struct {
+	ID           uuid.UUID `json:"id"`
+	BillNumber   string    `json:"bill_number"`
+	SupplierName string    `json:"supplier_name"`
+	BillDate     string    `json:"bill_date"`
+	DueDate      string    `json:"due_date"`
+	Description  string    `json:"description"`
+	Status       string    `json:"status"`
+	TotalAmount  string    `json:"total_amount"`
+	PaidAmount   string    `json:"paid_amount"`
+	Outstanding  string    `json:"outstanding"`
+}
+
+// CreateBillInput creates an open branch supplier bill.
+type CreateBillInput struct {
+	SupplierID  uuid.UUID `json:"supplier_id"`
+	BillNumber  string    `json:"bill_number"`
+	BillDate    string    `json:"bill_date"`
+	DueDate     string    `json:"due_date"`
+	Description string    `json:"description"`
+	TotalAmount string    `json:"total_amount"`
+}
+
+// RecordBillPaymentInput records a payment against an open/partial bill.
+type RecordBillPaymentInput struct {
+	Amount string `json:"amount"`
+}
+
+// GovernancePolicy holds effective financial control thresholds for a tenant (Firm -> Business -> Branch).
+type GovernancePolicy struct {
+	TenantID                       uuid.UUID `json:"tenant_id"`
+	EffectiveSource                string    `json:"effective_source"` // branch, business, firm, default
+	ApprovalThresholdLKR           string    `json:"approval_threshold_lkr"`
+	RequireChequeApproval          bool      `json:"require_cheque_approval"`
+	RequireOutgoingApproval        bool      `json:"require_outgoing_approval"`
+	OutgoingThresholdLKR           string    `json:"outgoing_threshold_lkr"`
+	BusinessCanApproveLimitChanges bool      `json:"business_can_approve_limit_changes"`
+	PeriodLockDate                 string    `json:"period_lock_date"`
+	PettyCashVoucherCapLKR         string    `json:"petty_cash_voucher_cap_lkr"`
+	MaxDiscountPercent             string    `json:"max_discount_percent"`
+	EnforceCreditLimit             bool      `json:"enforce_credit_limit"`
+	CashVarianceToleranceLKR       string    `json:"cash_variance_tolerance_lkr"`
+}
+
+// PolicyChangeRequest tracks an escalated branch request to change financial control limits.
+type PolicyChangeRequest struct {
+	ID                              uuid.UUID `json:"id"`
+	BranchTenantID                  uuid.UUID `json:"branch_tenant_id"`
+	BranchName                      string    `json:"branch_name"`
+	RequestedBy                     uuid.UUID `json:"requested_by"`
+	State                           string    `json:"state"` // pending_business, escalated_to_firm, approved, rejected
+	ProposedThresholdLKR            string    `json:"proposed_threshold_lkr"`
+	ProposedOutgoingThresholdLKR    string    `json:"proposed_outgoing_threshold_lkr"`
+	ProposedRequireChequeApproval   bool      `json:"proposed_require_cheque_approval"`
+	ProposedRequireOutgoingApproval bool      `json:"proposed_require_outgoing_approval"`
+	Reason                          string    `json:"reason"`
+	ReviewNote                      string    `json:"review_note"`
+	CreatedAt                       string    `json:"created_at"`
+}
+
+// CreatePolicyChangeRequestInput is submitted by a Branch Admin to request a policy change.
+type CreatePolicyChangeRequestInput struct {
+	ProposedThresholdLKR            string `json:"proposed_threshold_lkr"`
+	ProposedOutgoingThresholdLKR    string `json:"proposed_outgoing_threshold_lkr"`
+	ProposedRequireChequeApproval   bool   `json:"proposed_require_cheque_approval"`
+	ProposedRequireOutgoingApproval bool   `json:"proposed_require_outgoing_approval"`
+	Reason                          string `json:"reason"`
 }

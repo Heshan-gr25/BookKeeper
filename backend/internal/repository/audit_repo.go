@@ -33,6 +33,7 @@ func (r *AuditRepository) Append(ctx context.Context, entry *models.AuditLog) er
 }
 
 func appendAuditTx(ctx context.Context, tx pgx.Tx, entry *models.AuditLog) error {
+	entry.AttachClient(ctx)
 	beforeBytes, err := marshalOptionalJSON(entry.BeforeJSON)
 	if err != nil {
 		return err
@@ -166,4 +167,47 @@ func marshalOptionalJSON(v map[string]any) ([]byte, error) {
 		return nil, nil
 	}
 	return json.Marshal(v)
+}
+
+// PlatformEvents selects only display fields. Keep snapshots and metadata out of cross-firm responses.
+func (r *AuditRepository) PlatformEvents(ctx context.Context, root uuid.UUID, f models.PlatformAuditFilter, emit func(models.AuditLog) error) error {
+	rows, err := r.db.Pool.Query(ctx, `
+ WITH RECURSIVE firms AS (
+ SELECT id,name FROM tenants WHERE type='firm'
+ UNION ALL SELECT t.id,f.name FROM tenants t JOIN firms f ON t.parent_id=f.id WHERE t.type<>'firm'
+ )
+ SELECT a.id,a.tenant_id,t.name,coalesce(f.name,''),a.event_type,a.actor_id,a.actor_email,a.actor_role,
+ a.resource_type,a.resource_id,a.action,a.status,a.ip_address,a.user_agent,a.created_at,
+ coalesce(a.metadata->>'login_country',''),
+ CASE WHEN a.metadata ? 'login_country' THEN coalesce((
+ SELECT prev.metadata->>'login_country' FROM audit_logs prev
+ WHERE prev.actor_id=a.actor_id AND prev.event_type='AUTH.LOGIN' AND prev.status='success'
+ AND prev.created_at<a.created_at AND prev.metadata ? 'login_country'
+ ORDER BY prev.created_at DESC,prev.id DESC LIMIT 1),'') ELSE '' END
+ FROM audit_logs a JOIN tenants t ON t.id=a.tenant_id LEFT JOIN firms f ON f.id=t.id
+ WHERE EXISTS(SELECT 1 FROM tenants WHERE id=$1 AND type='owner')
+ AND strpos(lower(a.actor_email || ' ' || coalesce(a.actor_id::text,'')),lower($2))>0
+ AND strpos(lower(t.name || ' ' || coalesce(f.name,'') || ' ' || coalesce(t.domain,'') || ' ' || t.id::text),lower($3))>0
+ AND strpos(lower(a.event_type),lower($4))>0
+ AND ($5='' OR lower(a.resource_type)=lower($5))
+ AND ($6='' OR a.status=$6)
+ AND ($7::timestamptz IS NULL OR a.created_at >= $7)
+ AND ($8::timestamptz IS NULL OR a.created_at < $8)
+ AND ($11='' OR a.metadata->>'login_country'=$11)
+ ORDER BY a.created_at DESC,a.id DESC LIMIT NULLIF($9::int,0) OFFSET $10`,
+		root, f.Actor, f.Firm, f.Event, f.Resource, f.Status, f.From, f.Until, f.Limit, f.Offset, f.Country)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a models.AuditLog
+		if err := rows.Scan(&a.ID, &a.TenantID, &a.TenantName, &a.FirmName, &a.EventType, &a.ActorID, &a.ActorEmail, &a.ActorRole, &a.ResourceType, &a.ResourceID, &a.Action, &a.Status, &a.IPAddress, &a.UserAgent, &a.CreatedAt, &a.Country, &a.PreviousCountry); err != nil {
+			return err
+		}
+		if err := emit(a); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }

@@ -1,0 +1,42 @@
+  agents/general-improvements-and-updates                [m 40d73dd Markdown Files Completed
+  agents/now-check-worktress-and-import-or-develop-missin[m 40d73dd Markdown Files Completed
+  agents/proceed                                         [m 40d73dd Markdown Files Completed
+  backend/dev1-auth-and-tenants                          [m 54ea716 [[34morigin/backend/dev1-auth-and-tenants[m] feat(platform): add audit logs, subscriptions with read-only expiry, approval workflow, and dev handoff
+  backend/dev2-accounting-engine                         [m 71fb9a9 [[34morigin/backend/dev2-accounting-engine[m] chore: scaffold dev environment for backend, frontend, and docker
+  chore/docker-ui-rebuild-rule                           [m 0631a17 [[34morigin/chore/docker-ui-rebuild-rule[m] chore(docs): require Docker web rebuild after every UI change
++ [36mchore/ignore-local-artifacts                           [m a896dca ([36mC:/D/Gargantua/Projects/BookKeeper/Book-Keeper-Workspace-ignore-artifacts[m) [[34morigin/chore/ignore-local-artifacts[m] chore(gitignore): ignore local test artifacts
+  chore/ui-consistency-rule                              [m e5fd891 [[34morigin/chore/ui-consistency-rule[m] chore(docs): require consistent UI styling and motion across workspace and admin
+  develop                                                [m a824134 [[34morigin/develop[m] Merge pull request #34 from Sahan-gr25/docs/project-guidance-audit-status
++ [36mdocs/project-guidance-audit-status                     [m 2469419 ([36mC:/D/Gargantua/Projects/BookKeeper/Book-Keeper-Workspace-docs-work[m) [[34morigin/docs/project-guidance-audit-status[m] docs: add project status and RBAC analysis
+  feat/admin-security-center                             [m 847dc2c [[34morigin/feat/admin-security-center[m] feat(security): build Security & Access Center with KPI posture, live 2FA status, strength meter, devices & alerts
+  feat/admin-subscriptions-table-drawer                  [m 7c24e75 [[34morigin/feat/admin-subscriptions-table-drawer[m] fix(admin): align subscription drawer API call signatures
+  feat/admin-system-management                           [m 9bbb47d [[34morigin/feat/admin-system-management[m] feat(admin): add system health diagnostics, security alerts, and platform settings panel
+  feat/admin-user-management                             [m c09018a [[34morigin/feat/admin-user-management[m] feat(admin): full user creation, role management, password reset, and firm-scoped user table
++ [36mfeat/auth-admin-mvp                                    [m 9422f19 ([36mC:/D/Gargantua/Projects/BookKeeper/Book-Keeper-Workspace.worktrees/auth-admin-mvp[m) [[34morigin/develop[m: ahead 8] chore: Untrack local Task 2 report
+  feat/business-owner-and-user-mgmt                      [m 036156a [[34morigin/feat/business-owner-and-user-mgmt[m] feat(rbac): add business_owner role and tenant-scoped user, branch, and password management
+  feat/demo-seed-and-docker-guide                        [m 13e9312 Merge pull request #29 from Sahan-gr25/fix/docker-full-stack
+  feat/dynamic-subscription-plans                        [m 6c00a05 [[34morigin/feat/dynamic-subscription-plans[m] feat(subscriptions): move plans to PostgreSQL with LKR 3,000/branch default and admin upsert API
+  feat/force-password-change-and-rbac-fix                [m 425b293 [[34morigin/feat/force-password-change-and-rbac-fix[m] feat(auth): enforce must_change_password on first login and block branch_admin user deactivation
++ [36mfeat/password-policy-enforcement                       [m 58872d2 ([36mC:/Users/sahan/.gemini/antigravity/brain/32f7c0e9-81f8-41e4-b260-1b6ecbf2e455/scratch/wt-pw-policy[m) [[34morigin/develop[m: behind 31] Merge fix/neon-local-db-profile into develop
+  feat/recursive-tenant-inspector                        [m 96b5cdc [[34morigin/feat/recursive-tenant-inspector[m] fix(web): use /admin/firms/inspect?id=... for Next.js static export compatibility
+  feat/security-hardening-suite                          [m 9a8cb37 [[34morigin/feat/security-hardening-suite[m] feat(security): add TOTP MFA, HttpOnly refresh cookies, active sessions, reset-password page, and multi-branch memberships
+  feat/security-ui-and-neon-compose                      [m 90d54f1 [[34morigin/feat/security-ui-and-neon-compose[m] feat(security): add TOTP 2FA and Active Sessions UI + Neon DATABASE_URL compose support
+  feat/subscription-detail-page                          [m f699818 [[34morigin/feat/subscription-detail-page[m] feat(web): replace cramped subscription drawer with full-page /admin/subscriptions/manage view & portal Drawer/Modal
+* [32mfeature/platform-audit-visibility                      [m 9b36de4 Merge branch 'develop' into fix/auth-workflow-alignment
+  fix/admin-button-contrast-and-badge                    [m b351061 [[34morigin/fix/admin-button-contrast-and-badge[m] fix(web): layer base button styles for white primary button text, green Healthy badge, and remove duplicate Refresh
+  fix/admin-security-layout                              [m cde8d29 [[34morigin/fix/admin-security-layout[m] fix(web): balance /admin/security 2x2 grid layout and prevent 2FA button wrapping
+  fix/auth-workflow-alignment                            [m 9b36de4 Merge branch 'develop' into fix/auth-workflow-alignment
++ [36mfix/auth-workflow-alignment-sync                       [m 770ef03 ([36mC:/D/Gargantua/Projects/BookKeeper/Book-Keeper-Workspace.worktrees/proceed[m) [[34morigin/fix/auth-workflow-alignment[m: behind 2] Merge remote-tracking branch 'origin/develop' into fix/auth-workflow-alignment-sync
++ [36mfix/auth-workflow-alignment-validation                 [m ab0719c ([36mC:/D/Gargantua/Projects/BookKeeper/Book-Keeper-Workspace.worktrees/now-check-worktress-and-import-or-develop-missin[m) [[34morigin/fix/auth-workflow-alignment[m: ahead 7] fix(auth): persist user status and role audits atomically
+  fix/drawer-horizontal-overflow                         [m fb35de3 [[34morigin/fix/drawer-horizontal-overflow[m] fix(web): clip off-screen drawer overflow to prevent horizontal page scroll
+  fix/input-autofill-highlight                           [m aadaf31 [[34morigin/fix/input-autofill-highlight[m] fix(web): override browser autofill highlight in auth and app inputs
+  fix/live-firm-overview                                 [m c39ff4b [[34morigin/fix/live-firm-overview[m] fix(web): replace hardcoded Serendib Holdings demo data in Firm Overview with live tenant APIs
+  fix/next-soft-navigation                               [m 24cbcff [[34morigin/fix/next-soft-navigation[m] fix(web): remove output:export so next start serves App Router RSC payloads without full page reloads
+  fix/prevent-horizontal-scroll                          [m 90d54f1 feat(security): add TOTP 2FA and Active Sessions UI + Neon DATABASE_URL compose support
++ [36mfix/receipt-storage-safety                             [m b4533fa ([36mC:/D/Gargantua/Projects/BookKeeper/Book-Keeper-Workspace.worktrees/general-improvements-and-updates[m) [[34morigin/fix/receipt-storage-safety[m] docs: mark safeguard plan complete
+  fix/security-rbac-hardening                            [m 2da24ca [[34morigin/fix/security-rbac-hardening[m] chore: merge latest develop into security branch
+  frontend/dev1-auth-and-shell                           [m 71fb9a9 [[34morigin/frontend/dev1-auth-and-shell[m] chore: scaffold dev environment for backend, frontend, and docker
+  frontend/dev2-accounting-ui                            [m 71fb9a9 [[34morigin/frontend/dev2-accounting-ui[m] chore: scaffold dev environment for backend, frontend, and docker
+  main                                                   [m 40d73dd [[34morigin/main[m] Markdown Files Completed
+  polish/admin-firms-directory                           [m d2a2e85 [[34morigin/polish/admin-firms-directory[m] polish(web): elevate /admin/firms with KPI strip, filter pills, Inspect action, suspend confirm & Onboard Drawer
+  polish/admin-motion-and-primitives                     [m 6683994 [[34morigin/polish/admin-motion-and-primitive

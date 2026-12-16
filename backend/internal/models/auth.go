@@ -35,11 +35,16 @@ const (
 	PermJournalWrite      = "journal:write"
 	PermJournalApprove    = "journal:approve"
 	PermJournalPost       = "journal:post"
+	PermJournalReverse    = "journal:reverse"
+	PermAccountsManage    = "accounts:manage"
 	PermCashBookWrite     = "cashbook:write"
 	PermSalesWrite        = "sales:write"
+	PermInvoicesCancel    = "invoices:cancel"
+	PermInvoicesPayment   = "invoices:payment"
 	PermBankReconcile     = "bank:reconcile"
 	PermPettyCashManage   = "pettycash:manage"
 	PermReportsView       = "reports:view"
+	PermPlatformAudit     = "platform:audit:view"
 	PermAuditView         = "audit:view"
 	PermSettingsManage    = "settings:manage"
 	PermSubscriptionAdmin = "subscription:manage"
@@ -58,13 +63,15 @@ var roleRank = map[string]int{
 
 var rolePermissions = map[string][]string{
 	RoleProductOwner: {
-		PermFirmsManage, PermBusinessesManage, PermBranchesManage, PermUsersManage,
-		PermJournalWrite, PermJournalApprove, PermJournalPost,
+		PermPlatformAudit, PermFirmsManage, PermBusinessesManage, PermBranchesManage, PermUsersManage,
+		PermJournalWrite, PermJournalApprove, PermJournalPost, PermJournalReverse, PermAccountsManage,
+		PermInvoicesCancel, PermInvoicesPayment,
 		PermReportsView, PermAuditView, PermSettingsManage, PermSubscriptionAdmin,
 	},
 	RoleFirmAdmin: {
 		PermBusinessesManage, PermBranchesManage, PermUsersManage,
-		PermJournalWrite, PermJournalApprove, PermJournalPost,
+		PermJournalWrite, PermJournalApprove, PermJournalPost, PermJournalReverse, PermAccountsManage,
+		PermInvoicesCancel, PermInvoicesPayment,
 		PermReportsView, PermAuditView, PermSubscriptionAdmin,
 	},
 	RoleBusinessOwner: {
@@ -72,19 +79,20 @@ var rolePermissions = map[string][]string{
 		PermReportsView, PermAuditView,
 	},
 	RoleBranchAdmin: {
-		PermUsersManage, PermJournalWrite, PermJournalApprove, PermJournalPost,
-		PermCashBookWrite, PermSalesWrite, PermBankReconcile, PermPettyCashManage,
+		PermUsersManage, PermJournalWrite, PermJournalApprove, PermJournalPost, PermJournalReverse, PermAccountsManage,
+		PermCashBookWrite, PermSalesWrite, PermInvoicesCancel, PermInvoicesPayment, PermBankReconcile, PermPettyCashManage,
 		PermReportsView, PermAuditView, PermSettingsManage,
 	},
 	RoleAccountant: {
-		PermJournalWrite, PermJournalApprove, PermCashBookWrite, PermSalesWrite,
+		PermJournalWrite, PermJournalApprove, PermJournalReverse, PermAccountsManage,
+		PermCashBookWrite, PermSalesWrite, PermInvoicesCancel, PermInvoicesPayment,
 		PermBankReconcile, PermPettyCashManage, PermReportsView, PermAuditView,
 	},
 	RoleCashier: {
-		PermCashBookWrite,
+		PermCashBookWrite, PermInvoicesPayment,
 	},
 	RoleSalesperson: {
-		PermSalesWrite,
+		PermSalesWrite, PermInvoicesPayment,
 	},
 	RoleViewer: {
 		PermReportsView, PermAuditView,
@@ -151,26 +159,30 @@ type Tenant struct {
 // User represents an authenticated staff account scoped to a tenant_id and RBAC role.
 // Sensitive fields (PasswordHash, lockout counters) are omitted from JSON serialization.
 type User struct {
-	ID                  uuid.UUID  `json:"id"`
-	TenantID            uuid.UUID  `json:"tenant_id"`
-	TenantName          string     `json:"tenant_name,omitempty"`
-	TenantDomain        string     `json:"tenant_domain,omitempty"`
-	Email               string     `json:"email"`
-	PasswordHash        string     `json:"-"`
-	Role                string     `json:"role"`
-	Status              string     `json:"status"`
-	Permissions         []string   `json:"permissions,omitempty"`
-	FailedLoginAttempts int        `json:"-"`
-	LockedUntil         *time.Time `json:"locked_until,omitempty"`
-	MustChangePassword  bool       `json:"must_change_password"`
-	MFAEnabled          bool       `json:"mfa_enabled"`
-	CreatedAt           time.Time  `json:"created_at"`
-	LastLoginAt         *time.Time `json:"last_login_at,omitempty"`
+	InvitationState     string            `json:"invitation_state,omitempty"`
+	CreationToken       string            `json:"-"`
+	Invitation          map[string]string `json:"invitation,omitempty"`
+	ID                  uuid.UUID         `json:"id"`
+	TenantID            uuid.UUID         `json:"tenant_id"`
+	TenantName          string            `json:"tenant_name,omitempty"`
+	TenantDomain        string            `json:"tenant_domain,omitempty"`
+	Email               string            `json:"email"`
+	PasswordHash        string            `json:"-"`
+	Role                string            `json:"role"`
+	Status              string            `json:"status"`
+	Permissions         []string          `json:"permissions,omitempty"`
+	FailedLoginAttempts int               `json:"-"`
+	LockedUntil         *time.Time        `json:"locked_until,omitempty"`
+	MustChangePassword  bool              `json:"must_change_password"`
+	MFAEnabled          bool              `json:"mfa_enabled"`
+	CreatedAt           time.Time         `json:"created_at"`
+	LastLoginAt         *time.Time        `json:"last_login_at,omitempty"`
 }
 
 type AccessIdentity struct {
 	Role               string
 	MustChangePassword bool
+	Permissions        []string
 }
 
 type RefreshToken struct {
@@ -191,4 +203,20 @@ type PasswordResetToken struct {
 	ExpiresAt time.Time
 	UsedAt    *time.Time
 	CreatedAt time.Time
+}
+
+// RoleTenantType is the single primary assignment level for a role.
+func RoleTenantType(role string) string {
+	switch role {
+	case RoleProductOwner:
+		return TenantTypeOwner
+	case RoleFirmAdmin:
+		return TenantTypeFirm
+	case RoleBusinessOwner:
+		return TenantTypeBusiness
+	case RoleBranchAdmin, RoleAccountant, RoleCashier, RoleSalesperson, RoleViewer:
+		return TenantTypeBranch
+	default:
+		return ""
+	}
 }

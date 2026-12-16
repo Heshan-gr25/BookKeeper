@@ -16,6 +16,8 @@ export type ApiRole =
   | "viewer";
 
 export interface AuthUser {
+  invitation_state?: "valid" | "expired" | "replacement_required";
+  invitation?: { delivery: "sent" | "manual"; token?: string };
   id: string;
   tenant_id: string;
   tenant_name?: string;
@@ -32,6 +34,7 @@ export interface AuthUser {
 }
 
 export interface AuthTenant {
+  parent_id?: string;
   id: string;
   type: string;
   name: string;
@@ -75,6 +78,11 @@ export interface ApiErrorDetails {
 }
 
 export interface AuditLogItem {
+  country?: string;
+  previous_country?: string;
+  tenant_name?: string;
+  firm_name?: string;
+  user_agent?: string;
   id: string;
   tenant_id: string;
   event_type: string;
@@ -284,6 +292,7 @@ export interface WorkspaceInvoiceItem {
 
 export interface WorkspaceTransactionItem {
   id: string;
+  journal_entry_id?: string;
   reference: string;
   description: string;
   transaction_date: string;

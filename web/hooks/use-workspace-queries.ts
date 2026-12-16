@@ -5,13 +5,24 @@ import {
   approveWorkspaceApproval,
   approveWorkspaceJournal,
   cancelWorkspaceApproval,
+  cancelWorkspaceInvoice,
   cancelWorkspaceJournal,
+  createWorkspaceAccount,
+  createWorkspaceCustomer,
+  createWorkspaceInvoice,
+  createWorkspaceJournal,
+  createWorkspaceTransaction,
   postWorkspaceApproval,
   postWorkspaceJournal,
+  recordWorkspaceInvoicePayment,
   rejectWorkspaceApproval,
+  rejectWorkspaceJournal,
   resubmitWorkspaceApproval,
+  reverseWorkspaceJournal,
+  sendWorkspaceInvoice,
   listWorkspaceAccounts,
   listWorkspaceApprovals,
+  listWorkspaceBooks,
   listWorkspaceCustomers,
   listWorkspaceInvoices,
   listWorkspaceJournals,
@@ -21,6 +32,13 @@ import {
   listWorkspaceUsers,
   submitWorkspaceApproval,
   submitWorkspaceJournal,
+  updateWorkspaceAccount,
+  updateWorkspaceCustomer,
+  type CreateAccountPayload,
+  type CreateCustomerPayload,
+  type CreateInvoicePayload,
+  type CreateJournalPayload,
+  type CreateTransactionPayload,
 } from "@/lib/api/workspace";
 import type { PageQuery } from "@/lib/api/types";
 
@@ -77,20 +95,20 @@ export function useWorkspaceTransactions(accessToken: string | null, params?: Pa
   });
 }
 
-export function useWorkspaceApprovals(accessToken: string | null, enabled = true) {
+export  function useWorkspaceApprovals(accessToken: string | null, enabled = true, branchId?: string) {
   return useQuery({
-    queryKey: workspaceKeys.approvals(),
-    queryFn: () => listWorkspaceApprovals(accessToken!),
+    queryKey: [...workspaceKeys.approvals(), branchId],
+    queryFn: () => listWorkspaceApprovals(accessToken!, branchId),
     enabled: Boolean(accessToken) && enabled,
   });
 }
 
-export function useWorkspaceSubscription(accessToken: string | null) {
+export function useWorkspaceSubscription(accessToken: string | null, branchId?: string) {
   return useQuery({
-    queryKey: workspaceKeys.subscription(),
+    queryKey: [...workspaceKeys.subscription(), branchId],
     queryFn: () => {
       if (!accessToken) throw new Error("Workspace session is unavailable.");
-      return getWorkspaceSubscription(accessToken);
+      return getWorkspaceSubscription(accessToken, branchId);
     },
     enabled: Boolean(accessToken),
   });
@@ -119,35 +137,35 @@ export function useSubmitWorkspaceApprovalMutation(accessToken: string | null) {
   return useWorkspaceWorkflowMutation(accessToken, submitWorkspaceApproval);
 }
 
-export function useApproveWorkspaceApprovalMutation(accessToken: string | null) {
+export function useApproveWorkspaceApprovalMutation(accessToken: string | null, branchId?: string) {
   return useWorkspaceWorkflowMutation(accessToken, (token, approvalId: string) =>
-    approveWorkspaceApproval(token, approvalId)
+    approveWorkspaceApproval(token, approvalId, branchId)
   );
 }
 
-export function useRejectWorkspaceApprovalMutation(accessToken: string | null) {
+export function useRejectWorkspaceApprovalMutation(accessToken: string | null, branchId?: string) {
   return useWorkspaceWorkflowMutation(
     accessToken,
     (token, variables: { approvalId: string; reason: string }) =>
-      rejectWorkspaceApproval(token, variables.approvalId, variables.reason)
+      rejectWorkspaceApproval(token, variables.approvalId, variables.reason, branchId)
   );
 }
 
-export function usePostWorkspaceApprovalMutation(accessToken: string | null) {
+export function usePostWorkspaceApprovalMutation(accessToken: string | null, branchId?: string) {
   return useWorkspaceWorkflowMutation(accessToken, (token, approvalId: string) =>
-    postWorkspaceApproval(token, approvalId)
+    postWorkspaceApproval(token, approvalId, branchId)
   );
 }
 
-export function useCancelWorkspaceApprovalMutation(accessToken: string | null) {
+export function useCancelWorkspaceApprovalMutation(accessToken: string | null, branchId?: string) {
   return useWorkspaceWorkflowMutation(accessToken, (token, approvalId: string) =>
-    cancelWorkspaceApproval(token, approvalId)
+    cancelWorkspaceApproval(token, approvalId, branchId)
   );
 }
 
-export function useResubmitWorkspaceApprovalMutation(accessToken: string | null) {
+export function useResubmitWorkspaceApprovalMutation(accessToken: string | null, branchId?: string) {
   return useWorkspaceWorkflowMutation(accessToken, (token, approvalId: string) =>
-    resubmitWorkspaceApproval(token, approvalId)
+    resubmitWorkspaceApproval(token, approvalId, branchId)
   );
 }
 
@@ -172,6 +190,103 @@ export function usePostWorkspaceJournalMutation(accessToken: string | null) {
 export function useCancelWorkspaceJournalMutation(accessToken: string | null) {
   return useWorkspaceWorkflowMutation(accessToken, (token, journalId: string) =>
     cancelWorkspaceJournal(token, journalId)
+  );
+}
+
+export function useRejectWorkspaceJournalMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(
+    accessToken,
+    (token, input: { journalId: string; reason: string }) =>
+      rejectWorkspaceJournal(token, input.journalId, input.reason)
+  );
+}
+
+export function useReverseWorkspaceJournalMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, journalId: string) =>
+    reverseWorkspaceJournal(token, journalId)
+  );
+}
+
+export function useCreateWorkspaceJournalMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, payload: CreateJournalPayload) =>
+    createWorkspaceJournal(token, payload)
+  );
+}
+
+export function useCreateWorkspaceTransactionMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, payload: CreateTransactionPayload) =>
+    createWorkspaceTransaction(token, payload)
+  );
+}
+
+export function useCreateWorkspaceCustomerMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, payload: CreateCustomerPayload) =>
+    createWorkspaceCustomer(token, payload)
+  );
+}
+
+export function useUpdateWorkspaceCustomerMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(
+    accessToken,
+    (token, input: { customerId: string; is_active?: boolean; name?: string }) =>
+      updateWorkspaceCustomer(token, input.customerId, {
+        is_active: input.is_active,
+        name: input.name,
+      })
+  );
+}
+
+export function useCreateWorkspaceInvoiceMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, payload: CreateInvoicePayload) =>
+    createWorkspaceInvoice(token, payload)
+  );
+}
+
+export function useSendWorkspaceInvoiceMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, invoiceId: string) =>
+    sendWorkspaceInvoice(token, invoiceId)
+  );
+}
+
+export function useCancelWorkspaceInvoiceMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, invoiceId: string) =>
+    cancelWorkspaceInvoice(token, invoiceId)
+  );
+}
+
+export function useRecordWorkspaceInvoicePaymentMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(
+    accessToken,
+    (token, input: { invoiceId: string; amount: string; payment_date: string }) =>
+      recordWorkspaceInvoicePayment(token, input.invoiceId, {
+        amount: input.amount,
+        payment_date: input.payment_date,
+      })
+  );
+}
+
+export function useWorkspaceBooks(accessToken: string | null) {
+  return useQuery({
+    queryKey: ["workspace", "books"],
+    queryFn: () => listWorkspaceBooks(accessToken!),
+    enabled: Boolean(accessToken),
+  });
+}
+
+export function useCreateWorkspaceAccountMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, payload: CreateAccountPayload) =>
+    createWorkspaceAccount(token, payload)
+  );
+}
+
+export function useUpdateWorkspaceAccountMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(
+    accessToken,
+    (token, input: { accountId: string; name?: string; is_active?: boolean }) =>
+      updateWorkspaceAccount(token, input.accountId, {
+        name: input.name,
+        is_active: input.is_active,
+      })
   );
 }
 

@@ -153,16 +153,14 @@ func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	devToken, err := h.authService.RequestPasswordReset(r.Context(), body.TenantDomain, body.Email)
+	err := h.authService.RequestPasswordReset(r.Context(), body.TenantDomain, body.Email)
 	if err != nil {
 		HandleServiceError(w, err)
 		return
 	}
 
 	resp := map[string]string{"message": "if the account exists, a password reset link has been sent"}
-	if devToken != "" {
-		resp["dev_reset_token"] = devToken
-	}
+
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -237,7 +235,7 @@ func (h *AuthHandler) CreateTenant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tenant, err := h.authService.CreateChildTenant(r.Context(), ac.Role, ac.TenantID, body.ParentID, body.Type, body.Name)
+	tenant, err := h.authService.CreateChildTenant(r.Context(), ac.UserID, ac.Email, ac.Role, ac.TenantID, body.ParentID, body.Type, body.Name)
 	if err != nil {
 		HandleServiceError(w, err)
 		return
@@ -290,6 +288,7 @@ func (h *AuthHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		HandleServiceError(w, err)
 		return
 	}
+	deliverCreatedInvitation(w, user)
 	writeJSON(w, http.StatusCreated, user)
 }
 
@@ -464,21 +463,58 @@ func (h *AuthHandler) AdminCreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		TenantID uuid.UUID `json:"tenant_id"`
-		Email    string    `json:"email"`
-		Password string    `json:"password"`
-		Role     string    `json:"role"`
+		SendInvitation bool      `json:"send_invitation"`
+		TenantID       uuid.UUID `json:"tenant_id"`
+		Email          string    `json:"email"`
+		Password       string    `json:"password"`
+		Role           string    `json:"role"`
 	}
 	if err := DecodeJSON(w, r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
-	user, err := h.authService.AdminCreateUser(r.Context(), claims.UserID, claims.Email, claims.Role, req.TenantID, req.Email, req.Password, req.Role)
+	user, err := h.authService.AdminCreateUser(r.Context(), claims.UserID, claims.Email, claims.Role, req.TenantID, req.Email, req.Password, req.Role, req.SendInvitation)
 	if err != nil {
 		HandleServiceError(w, err)
 		return
 	}
+	deliverCreatedInvitation(w, user)
 	writeJSON(w, http.StatusCreated, map[string]any{"user": user})
+}
+
+// ApprovalBranch resolves scope before subscription checks and only for approval routes.
+func (h *AuthHandler) ApprovalBranch(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("branch_id") {
+			ac, ok := middleware.FromContext(r.Context())
+			id, err := uuid.Parse(r.URL.Query().Get("branch_id"))
+			if !ok || err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid branch"})
+				return
+			}
+			if err = h.authService.CheckApprovalBranch(r.Context(), ac.TenantID, id, ac.Role); err != nil {
+				HandleServiceError(w, err)
+				return
+			}
+			scoped := *ac
+			scoped.TenantID = id
+			r = r.WithContext(middleware.WithAuthContext(r.Context(), &scoped))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func deliverCreatedInvitation(w http.ResponseWriter, user *models.User) {
+	if user.CreationToken == "" {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if service.SendInvitation(user.Email, user.CreationToken) {
+		user.Invitation = map[string]string{"delivery": "sent"}
+	} else {
+		user.Invitation = map[string]string{"delivery": "manual", "token": user.CreationToken}
+	}
+	user.CreationToken = ""
 }
 
 // AdminResetUserPassword handles POST /api/v1/admin/users/{id}/reset-password.
@@ -546,13 +582,14 @@ func (h *AuthHandler) ReassignUserTenant(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var req struct {
+		Role     string    `json:"role"`
 		TenantID uuid.UUID `json:"tenant_id"`
 	}
 	if err := DecodeJSON(w, r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
-	if err := h.authService.TenantReassignUserBranch(r.Context(), claims.UserID, claims.TenantID, claims.Email, claims.Role, targetID, req.TenantID); err != nil {
+	if err := h.authService.TenantReassignUserBranch(r.Context(), claims.UserID, claims.TenantID, claims.Email, claims.Role, targetID, req.TenantID, req.Role); err != nil {
 		HandleServiceError(w, err)
 		return
 	}
@@ -790,4 +827,28 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func (h *AuthHandler) Invite(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, 401, map[string]string{"error": "unauthorized"})
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		HandleServiceError(w, service.ErrInvalidInput)
+		return
+	}
+	token, email, err := h.authService.Invite(r.Context(), ac.UserID, ac.TenantID, id, ac.Email, ac.Role)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if service.SendInvitation(email, token) {
+		writeJSON(w, 200, map[string]string{"delivery": "sent"})
+		return
+	}
+	writeJSON(w, 200, map[string]string{"delivery": "manual", "token": token})
 }

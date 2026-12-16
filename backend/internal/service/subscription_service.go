@@ -63,7 +63,11 @@ func (s *SubscriptionService) GetCurrent(ctx context.Context, actorTenantID uuid
 	if err != nil {
 		return nil, err
 	}
-	return s.repo.GetByTenant(ctx, effectiveTenant)
+	sub, err := s.repo.GetEffectiveByTenant(ctx, effectiveTenant)
+	if err == nil {
+		sub.ReadOnly = !sub.IsWriteAllowed(time.Now())
+	}
+	return sub, err
 }
 
 // ListPlans returns active (or all) subscription plans from PostgreSQL.
