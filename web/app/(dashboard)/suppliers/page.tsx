@@ -236,19 +236,17 @@ export default function SuppliersPage() {
           )}
           <p className="text-xs">Fields marked * are required.</p>
           <div>
-            <label
-              className="mb-1 block text-xs font-semibold text-[#4a5c53]"
-              htmlFor="code"
-            >
-              Supplier code *
-            </label>
-            <Input
-              id="code"
-              required
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              placeholder="SUP-001"
-            />
+            <span className="mb-1 block text-xs font-semibold text-[#4a5c53]">
+              Supplier code
+            </span>
+            <div className="flex min-h-10 items-center justify-between gap-2 rounded-xl border border-[#e3ece7] bg-[#f5f8f6] px-3 text-xs text-[#4a5c53]">
+              <span className="font-mono font-semibold text-[#16261e]">
+                Auto-assigned (SUP-XXXX)
+              </span>
+              <span className="rounded-md bg-white px-2 py-0.5 text-[10px] font-semibold text-[#056b4b] shadow-xs">
+                Auto
+              </span>
+            </div>
           </div>
           <div>
             <label

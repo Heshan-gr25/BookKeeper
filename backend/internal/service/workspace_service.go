@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -173,7 +174,7 @@ func (s *WorkspaceService) CreateCustomer(
 	if in.CreditLimit == "" {
 		in.CreditLimit = "0.00"
 	}
-	if tenantID == uuid.Nil || actorID == uuid.Nil || in.Code == "" || in.Name == "" {
+	if tenantID == uuid.Nil || actorID == uuid.Nil || in.Name == "" {
 		return nil, ErrInvalidInput
 	}
 	cl, err := decimal.NewFromString(in.CreditLimit)
@@ -209,10 +210,14 @@ func (s *WorkspaceService) CreateInvoice(
 	in models.CreateInvoiceInput,
 ) (*models.WorkspaceInvoice, error) {
 	in.InvoiceNumber = strings.TrimSpace(in.InvoiceNumber)
-	in.InvoiceDate = strings.TrimSpace(in.InvoiceDate)
+	// Enforce tamper-proof server date on invoice creation.
+	in.InvoiceDate = time.Now().Format("2006-01-02")
 	in.DueDate = strings.TrimSpace(in.DueDate)
 	if tenantID == uuid.Nil || actorID == uuid.Nil || in.CustomerID == uuid.Nil ||
-		in.InvoiceNumber == "" || in.InvoiceDate == "" || in.DueDate == "" || len(in.Lines) == 0 {
+		in.DueDate == "" || len(in.Lines) == 0 {
+		return nil, ErrInvalidInput
+	}
+	if in.DueDate < in.InvoiceDate {
 		return nil, ErrInvalidInput
 	}
 
@@ -607,7 +612,7 @@ func (s *WorkspaceService) CreateSupplier(ctx context.Context, tenantID, actorID
 	in.Name = strings.TrimSpace(in.Name)
 	in.Email = strings.TrimSpace(in.Email)
 	in.Phone = strings.TrimSpace(in.Phone)
-	if tenantID == uuid.Nil || actorID == uuid.Nil || in.Code == "" || in.Name == "" {
+	if tenantID == uuid.Nil || actorID == uuid.Nil || in.Name == "" {
 		return nil, ErrInvalidInput
 	}
 	return s.repo.CreateSupplier(ctx, tenantID, actorID, in)

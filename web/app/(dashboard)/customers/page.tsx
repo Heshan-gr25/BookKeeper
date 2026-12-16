@@ -1,7 +1,7 @@
 "use client";
 
 import { BranchDialog } from "@/components/branch/branch-dialog";
-import { Plus } from "lucide-react";
+import { Lock, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import {
@@ -58,7 +58,7 @@ export default function CustomersPage() {
     setFeedback(null);
     try {
       await createMutation.mutateAsync({
-        code: code.trim(),
+        code: "",
         name: name.trim(),
         email: email.trim() || undefined,
         phone: phone.trim() || undefined,
@@ -243,19 +243,15 @@ export default function CustomersPage() {
           <p className="text-xs">Fields marked * are required.</p>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label
-                className="mb-1 block text-xs font-semibold text-[#4a5c53]"
-                htmlFor="code"
-              >
-                Customer code *
-              </label>
-              <Input
-                id="code"
-                required
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder="e.g. CUST-001"
-              />
+              <span className="mb-1 block text-xs font-semibold text-[#4a5c53]">
+                Customer code
+              </span>
+              <div className="flex min-h-10 items-center justify-between gap-2 rounded-xl border border-[#e3ece7] bg-[#f5f8f6] px-3 text-xs text-[#4a5c53]">
+                <span className="font-mono font-semibold text-[#16261e]">
+                  Auto-assigned (CUST-XXXX)
+                </span>
+                <Lock className="h-3.5 w-3.5 shrink-0 text-[#056b4b]" />
+              </div>
             </div>
             <div>
               <label

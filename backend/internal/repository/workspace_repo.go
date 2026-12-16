@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -494,6 +495,13 @@ func (r *WorkspaceRepository) CreateCustomer(
 
 		custID := uuid.New()
 		code := strings.ToUpper(strings.TrimSpace(in.Code))
+		if code == "" {
+			var seqErr error
+			code, seqErr = nextDocumentNumber(ctx, tx, firmID, "customer", "all", "CUST")
+			if seqErr != nil {
+				return seqErr
+			}
+		}
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO customers (id, firm_tenant_id, code, name, legal_name, email, phone, address, created_by)
 			VALUES ($1, $2, $3, $4, $4, $5, $6, '{}'::jsonb, $7)
@@ -617,11 +625,21 @@ func (r *WorkspaceRepository) CreateInvoice(
 			}
 		}
 
+		invoiceNumber := strings.TrimSpace(in.InvoiceNumber)
+		if invoiceNumber == "" {
+			year := time.Now().Format("2006")
+			var seqErr error
+			invoiceNumber, seqErr = nextDocumentNumber(ctx, tx, tenantID, "invoice", year, fmt.Sprintf("INV-%s", year))
+			if seqErr != nil {
+				return seqErr
+			}
+		}
+
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO invoices (id, tenant_id, invoice_number, customer_id, invoice_date, due_date, status, subtotal, tax_amount, total_amount, paid_amount, created_by)
 			VALUES ($1, $2, $3, $4, $5::date, $6::date, 'draft', $7::numeric(15,2), $8::numeric(15,2), $9::numeric(15,2), 0, $10)
 			RETURNING id, invoice_number, to_char(invoice_date,'YYYY-MM-DD'), to_char(due_date,'YYYY-MM-DD'), status, total_amount::text, paid_amount::text`,
-			invID, tenantID, in.InvoiceNumber, in.CustomerID, in.InvoiceDate, in.DueDate, subtotal, taxAmount, totalAmount, actorID,
+			invID, tenantID, invoiceNumber, in.CustomerID, in.InvoiceDate, in.DueDate, subtotal, taxAmount, totalAmount, actorID,
 		).Scan(&created.ID, &created.InvoiceNumber, &created.InvoiceDate, &created.DueDate, &created.Status, &created.TotalAmount, &created.PaidAmount); err != nil {
 			return err
 		}
@@ -997,11 +1015,19 @@ func (r *WorkspaceRepository) CreateSupplier(
 ) (*models.WorkspaceSupplier, error) {
 	var created models.WorkspaceSupplier
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		code := strings.ToUpper(strings.TrimSpace(in.Code))
+		if code == "" {
+			var seqErr error
+			code, seqErr = nextDocumentNumber(ctx, tx, tenantID, "supplier", "all", "SUP")
+			if seqErr != nil {
+				return seqErr
+			}
+		}
 		return tx.QueryRow(ctx, `
 			INSERT INTO suppliers (tenant_id, code, name, email, phone, created_by)
 			VALUES ($1, $2, $3, $4, $5, $6)
 			RETURNING id, code, name, email, phone, is_active`,
-			tenantID, strings.ToUpper(in.Code), in.Name, in.Email, in.Phone, actorID,
+			tenantID, code, in.Name, in.Email, in.Phone, actorID,
 		).Scan(&created.ID, &created.Code, &created.Name, &created.Email, &created.Phone, &created.IsActive)
 	})
 	if err != nil {
@@ -1543,4 +1569,22 @@ func resolveFirmTenant(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) (uuid
 		return tenantID, err
 	}
 	return firmID, nil
+}
+
+// nextDocumentNumber atomically increments and returns the next formatted document number
+// (e.g., INV-2026-0001, CUST-0001, SUP-0001) inside the caller's transaction.
+func nextDocumentNumber(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, docType, periodKey, prefix string) (string, error) {
+	var nextVal int64
+	err := tx.QueryRow(ctx, `
+		INSERT INTO tenant_document_sequences (tenant_id, doc_type, period_key, last_value, updated_at)
+		VALUES ($1, $2, $3, 1, NOW())
+		ON CONFLICT (tenant_id, doc_type, period_key)
+		DO UPDATE SET last_value = tenant_document_sequences.last_value + 1, updated_at = NOW()
+		RETURNING last_value`,
+		tenantID, docType, periodKey,
+	).Scan(&nextVal)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s-%04d", prefix, nextVal), nil
 }

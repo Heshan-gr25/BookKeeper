@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Plus, Receipt, Trash2 } from "lucide-react";
+import { Lock, Plus, Receipt, Trash2, Users } from "lucide-react";
 import { useRef, useState } from "react";
+import { SetupRequiredCard } from "@/components/branch/setup-card";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import {
   useCreateWorkspaceInvoiceMutation,
@@ -49,15 +50,25 @@ export default function NewInvoicePage() {
   );
 
   const [customerId, setCustomerId] = useState("");
-  const [invoiceNumber, setInvoiceNumber] = useState("");
-  const [invoiceDate, setInvoiceDate] = useState(() =>
-    new Date().toISOString().slice(0, 10),
-  );
+  const [issuedAt] = useState(() => new Date());
+  const todayIso = issuedAt.toISOString().slice(0, 10);
+  const formattedIssuedAt = new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(issuedAt);
   const [dueDate, setDueDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() + 30);
     return d.toISOString().slice(0, 10);
   });
+  const setDueDays = (days: number) => {
+    const d = new Date(issuedAt);
+    d.setDate(d.getDate() + days);
+    setDueDate(d.toISOString().slice(0, 10));
+  };
   const sequence = useRef(1);
   const [lines, setLines] = useState<DraftInvoiceLine[]>([
     { key: 0, description: "", quantity: "1", unit_price: "", tax_rate: "0" },
@@ -155,8 +166,8 @@ export default function NewInvoicePage() {
     try {
       await createMutation.mutateAsync({
         customer_id: customerId,
-        invoice_number: invoiceNumber.trim(),
-        invoice_date: invoiceDate,
+        invoice_number: "",
+        invoice_date: todayIso,
         due_date: dueDate,
         lines: normalizedLines.map((l) => ({
           description: l.description.trim(),
@@ -191,11 +202,26 @@ export default function NewInvoicePage() {
         </Card>
       )}
 
+      {!customersQuery.isPending &&
+      !customersQuery.isError &&
+      activeCustomers.length === 0 ? (
+        <SetupRequiredCard
+          icon={Users}
+          title="Add a customer first"
+          description="Invoices must be linked to an active customer. Create your first customer profile to start issuing invoices."
+          primaryHref="/customers"
+          primaryLabel="Open Customers"
+          secondaryLabel="Back to Invoices"
+          onSecondary={() => router.push("/invoices")}
+        />
+      ) : (
       <form onSubmit={handleSubmit} className="space-y-5">
         <Card className="space-y-4">
           <h2 className="text-sm font-bold">Invoice details</h2>
-          <p className="text-xs">Fields marked * are required.</p>
-          {customersQuery.isError ? (
+          <p className="text-xs text-[#6b7d73]">
+            Invoice number and issued timestamp are automatically assigned and locked by the server for audit integrity.
+          </p>
+          {customersQuery.isError && (
             <div role="alert" className="text-sm">
               Could not load customers.{" "}
               <Button
@@ -206,16 +232,6 @@ export default function NewInvoicePage() {
                 Retry
               </Button>
             </div>
-          ) : (
-            <p role="status" className="text-xs">
-              {customersQuery.isPending
-                ? "Loading customers…"
-                : !activeCustomers.length
-                  ? "No active customers in these results."
-                  : customersQuery.data?.pagination?.has_more
-                    ? "Showing active customers from the first 200 records."
-                    : null}
-            </p>
           )}
           <div className="grid gap-4 @lg/invoice:grid-cols-2">
             <div className="sm:col-span-2 lg:col-span-1">
@@ -237,46 +253,66 @@ export default function NewInvoicePage() {
               />
             </div>
             <div>
-              <label
-                className="mb-1.5 block text-xs font-semibold text-[#4a5c53]"
-                htmlFor="invoiceNumber"
-              >
-                Invoice # *
-              </label>
-              <Input
-                id="invoiceNumber"
-                required
-                value={invoiceNumber}
-                onChange={(e) => setInvoiceNumber(e.target.value)}
-                placeholder="INV-2026-001"
-              />
+              <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
+                Invoice #
+              </span>
+              <div className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-[#e3ece7] bg-[#f5f8f6] px-3.5 text-xs text-[#4a5c53]">
+                <span className="font-mono font-semibold text-[#16261e]">
+                  Auto-generated · INV-{issuedAt.getFullYear()}-XXXX
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[10px] font-semibold text-[#056b4b] shadow-xs">
+                  <Lock className="h-3 w-3" />
+                  Auto
+                </span>
+              </div>
             </div>
             <div>
-              <label
-                className="mb-1.5 block text-xs font-semibold text-[#4a5c53]"
-                htmlFor="invoiceDate"
-              >
-                Issued *
-              </label>
-              <Input
-                id="invoiceDate"
-                type="date"
-                required
-                value={invoiceDate}
-                onChange={(e) => setInvoiceDate(e.target.value)}
-              />
+              <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
+                Issued date &amp; time
+              </span>
+              <div className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-[#e3ece7] bg-[#f5f8f6] px-3.5 text-xs text-[#4a5c53]">
+                <span className="font-mono font-semibold text-[#16261e]">
+                  {formattedIssuedAt}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[10px] font-semibold text-[#5c6f64] shadow-xs">
+                  <Lock className="h-3 w-3" />
+                  Locked
+                </span>
+              </div>
             </div>
             <div>
-              <label
-                className="mb-1.5 block text-xs font-semibold text-[#4a5c53]"
-                htmlFor="dueDate"
-              >
-                Due date *
-              </label>
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                <label
+                  className="text-xs font-semibold text-[#4a5c53]"
+                  htmlFor="dueDate"
+                >
+                  Due date *
+                </label>
+                <div className="flex flex-wrap gap-1">
+                  {(
+                    [
+                      [0, "Today"],
+                      [15, "Net 15"],
+                      [30, "Net 30"],
+                      [60, "Net 60"],
+                    ] as const
+                  ).map(([days, label]) => (
+                    <button
+                      key={days}
+                      type="button"
+                      onClick={() => setDueDays(days)}
+                      className="rounded-md border border-[#d6e2dc] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#4a5c53] transition-colors hover:border-[#07865e] hover:text-[#056b4b]"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <Input
                 id="dueDate"
                 type="date"
                 required
+                min={todayIso}
                 value={dueDate}
                 onChange={(e) => setDueDate(e.target.value)}
               />
@@ -510,6 +546,7 @@ export default function NewInvoicePage() {
           </Button>
         </div>
       </form>
+      )}
     </div>
   );
 }
