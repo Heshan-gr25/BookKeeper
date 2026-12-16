@@ -373,6 +373,8 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 								Post("/daily-close", deps.WorkspaceHandler.SubmitDailyClose)
 							r.With(middleware.RequireAnyPermission(models.PermJournalApprove, models.PermPeriodClose)).
 								Post("/daily-close/{id}/approve", deps.WorkspaceHandler.ApproveDailyClose)
+							r.With(middleware.RequireAnyPermission(models.PermJournalApprove, models.PermPeriodClose)).
+								Post("/daily-close/{id}/reject", deps.WorkspaceHandler.RejectDailyClose)
 						})
 					})
 				}

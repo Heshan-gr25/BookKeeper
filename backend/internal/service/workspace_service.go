@@ -815,9 +815,16 @@ func (s *WorkspaceService) SubmitDailyClose(ctx context.Context, tenantID, actor
 	return s.repo.SubmitDailyClose(ctx, tenantID, actorID, in)
 }
 
-func (s *WorkspaceService) ApproveDailyClose(ctx context.Context, tenantID, closeID, actorID uuid.UUID) (*models.DailyCashClose, error) {
+func (s *WorkspaceService) ApproveDailyClose(ctx context.Context, tenantID, closeID, actorID uuid.UUID, actorRole string) (*models.DailyCashClose, error) {
 	if tenantID == uuid.Nil || closeID == uuid.Nil || actorID == uuid.Nil {
 		return nil, ErrInvalidInput
 	}
-	return s.repo.ApproveDailyClose(ctx, tenantID, closeID, actorID)
+	return s.repo.ApproveDailyClose(ctx, tenantID, closeID, actorID, actorRole)
+}
+
+func (s *WorkspaceService) RejectDailyClose(ctx context.Context, tenantID, closeID, actorID uuid.UUID) (*models.DailyCashClose, error) {
+	if tenantID == uuid.Nil || closeID == uuid.Nil || actorID == uuid.Nil {
+		return nil, ErrInvalidInput
+	}
+	return s.repo.RejectDailyClose(ctx, tenantID, closeID, actorID)
 }

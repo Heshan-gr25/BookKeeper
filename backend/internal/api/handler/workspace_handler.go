@@ -847,7 +847,27 @@ func (h *WorkspaceHandler) ApproveDailyClose(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid daily close id"})
 		return
 	}
-	updated, err := h.workspaceService.ApproveDailyClose(r.Context(), ac.TenantID, id, ac.UserID)
+	updated, err := h.workspaceService.ApproveDailyClose(r.Context(), ac.TenantID, id, ac.UserID, ac.Role)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+// RejectDailyClose handles POST /api/v1/daily-close/{id}/reject.
+func (h *WorkspaceHandler) RejectDailyClose(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid daily close id"})
+		return
+	}
+	updated, err := h.workspaceService.RejectDailyClose(r.Context(), ac.TenantID, id, ac.UserID)
 	if err != nil {
 		HandleServiceError(w, err)
 		return

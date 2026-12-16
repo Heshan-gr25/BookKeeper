@@ -1119,3 +1119,17 @@ export function approveDailyClose(
     },
   );
 }
+
+export function rejectDailyClose(
+  accessToken: string,
+  closeId: string,
+): Promise<DailyCashCloseItem> {
+  return apiFetch<DailyCashCloseItem>(
+    `/api/v1/daily-close/${encodeURIComponent(closeId)}/reject`,
+    {
+      method: "POST",
+      authScope: "workspace",
+      accessToken,
+    },
+  );
+}

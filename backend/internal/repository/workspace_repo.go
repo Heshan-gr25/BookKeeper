@@ -455,6 +455,17 @@ func (r *WorkspaceRepository) CreateTransaction(
 		if lockDate != "" && in.TransactionDate <= lockDate {
 			return fmt.Errorf("period is locked through %s; backdated transactions are not allowed", lockDate)
 		}
+		if in.BookType == "cash" {
+			var isClosed bool
+			_ = tx.QueryRow(ctx, `
+				SELECT EXISTS(
+					SELECT 1 FROM daily_cash_closes
+					WHERE tenant_id = $1 AND close_date = $2::date AND status = 'closed'
+				)`, tenantID, in.TransactionDate).Scan(&isClosed)
+			if isClosed {
+				return fmt.Errorf("cash book for %s is already closed; cannot record new cash transactions", in.TransactionDate)
+			}
+		}
 		if in.BookType == "petty_cash" && pettyCashCap > 0 {
 			var amt float64
 			_, _ = fmt.Sscanf(in.Amount, "%f", &amt)
@@ -1911,12 +1922,27 @@ func (r *WorkspaceRepository) SubmitDailyClose(
 			status = "pending_approval"
 		}
 
-		return tx.QueryRow(ctx, `
+		err = tx.QueryRow(ctx, `
 			INSERT INTO daily_cash_closes (
 				tenant_id, close_date, opening_cash, cash_inflows, cash_outflows,
 				expected_cash, counted_cash, variance, tolerance_lkr, status, notes, closed_by
 			) VALUES ($1, $2::date, $3::numeric(15,2), $4::numeric(15,2), $5::numeric(15,2),
 			          $6::numeric(15,2), $7::numeric(15,2), $8::numeric(15,2), $9::numeric(15,2), $10, $11, $12)
+			ON CONFLICT (tenant_id, close_date) DO UPDATE SET
+				opening_cash = EXCLUDED.opening_cash,
+				cash_inflows = EXCLUDED.cash_inflows,
+				cash_outflows = EXCLUDED.cash_outflows,
+				expected_cash = EXCLUDED.expected_cash,
+				counted_cash = EXCLUDED.counted_cash,
+				variance = EXCLUDED.variance,
+				tolerance_lkr = EXCLUDED.tolerance_lkr,
+				status = EXCLUDED.status,
+				notes = EXCLUDED.notes,
+				closed_by = EXCLUDED.closed_by,
+				approved_by = NULL,
+				approved_at = NULL,
+				created_at = NOW()
+			WHERE daily_cash_closes.status = 'rejected'
 			RETURNING id, tenant_id, to_char(close_date,'YYYY-MM-DD'),
 			          opening_cash::text, cash_inflows::text, cash_outflows::text,
 			          expected_cash::text, counted_cash::text, variance::text,
@@ -1932,17 +1958,67 @@ func (r *WorkspaceRepository) SubmitDailyClose(
 			&created.ToleranceLKR, &created.Status, &created.Notes, &created.ClosedBy,
 			&created.ApprovedBy, &created.CreatedAt,
 		)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("day-end close for %s is already closed or pending approval", in.CloseDate)
+		}
+		return err
 	})
 	return &created, err
 }
 
-// ApproveDailyClose approves a pending_approval day-end cash close variance.
-func (r *WorkspaceRepository) ApproveDailyClose(ctx context.Context, tenantID, closeID, actorID uuid.UUID) (*models.DailyCashClose, error) {
+// ApproveDailyClose approves a pending_approval day-end cash close variance with segregation of duties.
+func (r *WorkspaceRepository) ApproveDailyClose(ctx context.Context, tenantID, closeID, actorID uuid.UUID, actorRole string) (*models.DailyCashClose, error) {
+	var updated models.DailyCashClose
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var closedBy uuid.UUID
+		if err := tx.QueryRow(ctx, `
+			SELECT closed_by FROM daily_cash_closes
+			WHERE tenant_id = $1 AND id = $2 AND status = 'pending_approval'`,
+			tenantID, closeID,
+		).Scan(&closedBy); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if closedBy == actorID {
+			var allowSelf bool
+			_ = tx.QueryRow(ctx, `SELECT allow_branch_admin_self_approval FROM branch_approval_settings WHERE tenant_id = $1`, tenantID).Scan(&allowSelf)
+			if !(actorRole == models.RoleBranchAdmin && allowSelf) {
+				return errors.New("segregation of duties: you cannot approve your own cash variance")
+			}
+		}
+		err := tx.QueryRow(ctx, `
+			UPDATE daily_cash_closes
+			SET status = 'closed', approved_by = $3, approved_at = NOW()
+			WHERE tenant_id = $1 AND id = $2 AND status = 'pending_approval'
+			RETURNING id, tenant_id, to_char(close_date,'YYYY-MM-DD'),
+			          opening_cash::text, cash_inflows::text, cash_outflows::text,
+			          expected_cash::text, counted_cash::text, variance::text,
+			          tolerance_lkr::text, status, notes, closed_by, approved_by, to_char(created_at,'YYYY-MM-DD HH24:MI')`,
+			tenantID, closeID, actorID,
+		).Scan(
+			&updated.ID, &updated.TenantID, &updated.CloseDate,
+			&updated.OpeningCash, &updated.CashInflows, &updated.CashOutflows,
+			&updated.ExpectedCash, &updated.CountedCash, &updated.Variance,
+			&updated.ToleranceLKR, &updated.Status, &updated.Notes, &updated.ClosedBy,
+			&updated.ApprovedBy, &updated.CreatedAt,
+		)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	})
+	return &updated, err
+}
+
+// RejectDailyClose marks a pending_approval day-end close as rejected so the cashier can recount.
+func (r *WorkspaceRepository) RejectDailyClose(ctx context.Context, tenantID, closeID, actorID uuid.UUID) (*models.DailyCashClose, error) {
 	var updated models.DailyCashClose
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `
 			UPDATE daily_cash_closes
-			SET status = 'closed', approved_by = $3, approved_at = NOW()
+			SET status = 'rejected', approved_by = $3, approved_at = NOW()
 			WHERE tenant_id = $1 AND id = $2 AND status = 'pending_approval'
 			RETURNING id, tenant_id, to_char(close_date,'YYYY-MM-DD'),
 			          opening_cash::text, cash_inflows::text, cash_outflows::text,

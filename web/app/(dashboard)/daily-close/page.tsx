@@ -15,6 +15,7 @@ import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import {
   approveDailyClose,
   getDailyCloseSummary,
+  rejectDailyClose,
   submitDailyClose,
 } from "@/lib/api/workspace";
 import { Button, Card, Input, PageHeader } from "@/components/ui/primitives";
@@ -38,7 +39,39 @@ export default function DailyClosePage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [countedCash, setCountedCash] = useState("");
   const [notes, setNotes] = useState("");
+  const [showDenoms, setShowDenoms] = useState(false);
+  const [denoms, setDenoms] = useState<Record<number, string>>({
+    5000: "",
+    2000: "",
+    1000: "",
+    500: "",
+    100: "",
+    50: "",
+    20: "",
+    10: "",
+  });
+  const [coins, setCoins] = useState("");
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+
+  const updateDenom = (face: number, qtyStr: string) => {
+    const next = { ...denoms, [face]: qtyStr };
+    setDenoms(next);
+    const notesSum = Object.entries(next).reduce(
+      (sum, [f, q]) => sum + Number(f) * (Number(q) || 0),
+      0,
+    );
+    const total = notesSum + (Number(coins) || 0);
+    setCountedCash(total.toFixed(2));
+  };
+
+  const updateCoins = (val: string) => {
+    setCoins(val);
+    const notesSum = Object.entries(denoms).reduce(
+      (sum, [f, q]) => sum + Number(f) * (Number(q) || 0),
+      0,
+    );
+    setCountedCash((notesSum + (Number(val) || 0)).toFixed(2));
+  };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -94,6 +127,19 @@ export default function DailyClosePage() {
       }),
   });
 
+  const rejectMutation = useMutation({
+    mutationFn: (closeId: string) => rejectDailyClose(accessToken!, closeId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["workspace", "daily-close"] });
+      setFeedback({ kind: "ok", text: "Day-end count rejected. Cashier can now recount and resubmit." });
+    },
+    onError: (err) =>
+      setFeedback({
+        kind: "err",
+        text: err instanceof Error ? err.message : "Could not reject day-end count.",
+      }),
+  });
+
   const data = summaryQuery.data;
   const current = data?.current_close;
   const expectedNum = Number(data?.expected_cash ?? 0);
@@ -121,7 +167,7 @@ export default function DailyClosePage() {
                 onChange={(e) => setCloseDate(e.target.value)}
               />
             </div>
-            {canSubmit && !current && (
+            {canSubmit && (!current || current.status === "rejected") && (
               <Button
                 variant="primary"
                 onClick={() => {
@@ -130,7 +176,7 @@ export default function DailyClosePage() {
                 }}
               >
                 <CalendarCheck2 className="mr-1.5 h-4 w-4" />
-                Record day-end count
+                {current?.status === "rejected" ? "Recount & resubmit" : "Record day-end count"}
               </Button>
             )}
           </div>
@@ -316,14 +362,24 @@ export default function DailyClosePage() {
                       {canApprove && (
                         <td className="px-4 py-3 text-right">
                           {row.status === "pending_approval" ? (
-                            <button
-                              type="button"
-                              disabled={approveMutation.isPending}
-                              onClick={() => approveMutation.mutate(row.id)}
-                              className="rounded-lg bg-[#07865e] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#056b4b]"
-                            >
-                              Approve variance
-                            </button>
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={approveMutation.isPending || rejectMutation.isPending}
+                                onClick={() => approveMutation.mutate(row.id)}
+                                className="rounded-lg bg-[#07865e] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#056b4b]"
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                disabled={approveMutation.isPending || rejectMutation.isPending}
+                                onClick={() => rejectMutation.mutate(row.id)}
+                                className="rounded-lg border border-[#f3c6cc] bg-white px-2.5 py-1 text-xs font-semibold text-[#a32035] hover:bg-[#fdf2f4]"
+                              >
+                                Reject
+                              </button>
+                            </div>
                           ) : (
                             <span className="text-xs text-[#94a39b]">—</span>
                           )}
@@ -389,9 +445,18 @@ export default function DailyClosePage() {
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
-                    Physical counted cash (LKR) *
-                  </label>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="text-xs font-semibold text-[#4a5c53]">
+                      Physical counted cash (LKR) *
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowDenoms((v) => !v)}
+                      className="text-[11px] font-semibold text-[#056b4b] hover:underline"
+                    >
+                      {showDenoms ? "Hide note counter" : "Use LKR note counter"}
+                    </button>
+                  </div>
                   <Input
                     type="number"
                     step="0.01"
@@ -402,6 +467,40 @@ export default function DailyClosePage() {
                     className="font-mono"
                   />
                 </div>
+
+                {showDenoms && (
+                  <div className="grid grid-cols-3 gap-2 rounded-xl border border-[#e3ece7] bg-[#f8fbf9] p-3">
+                    {[5000, 2000, 1000, 500, 100, 50, 20, 10].map((face) => (
+                      <div key={face}>
+                        <label className="mb-0.5 block font-mono text-[10px] font-semibold text-[#5c6f64]">
+                          LKR {face}
+                        </label>
+                        <Input
+                          type="number"
+                          min="0"
+                          placeholder="0"
+                          value={denoms[face]}
+                          onChange={(e) => updateDenom(face, e.target.value)}
+                          className="h-8 font-mono text-xs"
+                        />
+                      </div>
+                    ))}
+                    <div>
+                      <label className="mb-0.5 block font-mono text-[10px] font-semibold text-[#5c6f64]">
+                        Coins (LKR)
+                      </label>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        placeholder="0.00"
+                        value={coins}
+                        onChange={(e) => updateCoins(e.target.value)}
+                        className="h-8 font-mono text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
 
                 {liveVariance !== null && (
                   <div
