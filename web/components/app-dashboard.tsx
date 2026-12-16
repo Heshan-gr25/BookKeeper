@@ -462,13 +462,6 @@ export default function AppDashboard() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const [toast, setToast] = useState("");
-
-  useEffect(() => {
-    if (!toast) return;
-    const timer = window.setTimeout(() => setToast(""), 4500);
-    return () => window.clearTimeout(timer);
-  }, [toast]);
   const [toast, setToastText] = useState("");
   const [toastRevision, setToastRevision] = useState(0);
   const [toastExiting, setToastExiting] = useState(false);

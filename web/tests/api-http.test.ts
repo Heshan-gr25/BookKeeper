@@ -243,7 +243,7 @@ describe("workspace workflow mutations", () => {
     await expect(adminExportAuditLogsCsv("admin-token")).resolves.toBeInstanceOf(Blob);
 
     const [requestUrl, requestInit] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(requestUrl).toContain("/api/v1/audit-logs?format=csv");
+    expect(requestUrl).toContain("/api/v1/admin/audit-logs?format=csv");
     expect(new Headers(requestInit.headers).get("X-Auth-Scope")).toBe("admin");
   });
 });
