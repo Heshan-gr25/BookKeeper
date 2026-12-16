@@ -1402,6 +1402,129 @@ func (r *WorkspaceRepository) ReviewPolicyChangeRequest(
 	return &updated, nil
 }
 
+// GetBankReconciliation loads statement lines and Bank Book transactions for a branch.
+func (r *WorkspaceRepository) GetBankReconciliation(
+	ctx context.Context,
+	tenantID uuid.UUID,
+) ([]models.BankStatementLine, []models.WorkspaceTransaction, error) {
+	lines := make([]models.BankStatementLine, 0)
+	txns := make([]models.WorkspaceTransaction, 0)
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT id, to_char(statement_date,'YYYY-MM-DD'), description, reference,
+			       amount::text, direction, status, matched_transaction_id
+			FROM bank_statement_lines
+			WHERE tenant_id = $1
+			ORDER BY statement_date DESC, created_at DESC
+			LIMIT 200`, tenantID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var l models.BankStatementLine
+			if err := rows.Scan(&l.ID, &l.StatementDate, &l.Description, &l.Reference,
+				&l.Amount, &l.Direction, &l.Status, &l.MatchedTransactionID); err != nil {
+				return err
+			}
+			lines = append(lines, l)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+
+		tRows, err := tx.Query(ctx, `
+			SELECT t.id, t.journal_entry_id, t.reference, t.description, to_char(t.transaction_date,'YYYY-MM-DD'),
+			       b.book_type, j.state, COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit = 'debit'), 0)::text
+			FROM transactions t
+			JOIN journal_entries j ON j.id = t.journal_entry_id AND j.tenant_id = t.tenant_id
+			JOIN accounting_books b ON b.id = j.book_id AND b.tenant_id = j.tenant_id
+			LEFT JOIN journal_line_items l ON l.journal_entry_id = j.id AND l.tenant_id = j.tenant_id
+			WHERE t.tenant_id = $1 AND b.book_type = 'bank' AND j.state <> 'cancelled'
+			GROUP BY t.id, t.journal_entry_id, t.reference, t.description, t.transaction_date, b.book_type, j.state, t.created_at
+			ORDER BY t.transaction_date DESC, t.created_at DESC
+			LIMIT 200`, tenantID)
+		if err != nil {
+			return err
+		}
+		defer tRows.Close()
+		for tRows.Next() {
+			var item models.WorkspaceTransaction
+			if err := tRows.Scan(&item.ID, &item.JournalEntryID, &item.Reference, &item.Description,
+				&item.TransactionDate, &item.BookType, &item.State, &item.Amount); err != nil {
+				return err
+			}
+			txns = append(txns, item)
+		}
+		return tRows.Err()
+	})
+	return lines, txns, err
+}
+
+// CreateBankStatementLines inserts one or more bank statement lines atomically.
+func (r *WorkspaceRepository) CreateBankStatementLines(
+	ctx context.Context,
+	tenantID, actorID uuid.UUID,
+	inputs []models.CreateBankStatementLineInput,
+) ([]models.BankStatementLine, error) {
+	created := make([]models.BankStatementLine, 0, len(inputs))
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		for _, in := range inputs {
+			var l models.BankStatementLine
+			if err := tx.QueryRow(ctx, `
+				INSERT INTO bank_statement_lines (tenant_id, statement_date, description, reference, amount, direction, status, created_by)
+				VALUES ($1, $2::date, $3, $4, $5::numeric(15,2), $6, 'unmatched', $7)
+				RETURNING id, to_char(statement_date,'YYYY-MM-DD'), description, reference, amount::text, direction, status, matched_transaction_id`,
+				tenantID, in.StatementDate, in.Description, in.Reference, in.Amount, in.Direction, actorID,
+			).Scan(&l.ID, &l.StatementDate, &l.Description, &l.Reference, &l.Amount, &l.Direction, &l.Status, &l.MatchedTransactionID); err != nil {
+				return err
+			}
+			created = append(created, l)
+		}
+		return nil
+	})
+	return created, err
+}
+
+// SetBankStatementLineMatch updates a statement line's matched status and optional transaction link.
+func (r *WorkspaceRepository) SetBankStatementLineMatch(
+	ctx context.Context,
+	tenantID, lineID, actorID uuid.UUID,
+	matched bool,
+	txnID *uuid.UUID,
+) (*models.BankStatementLine, error) {
+	var updated models.BankStatementLine
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		status := "unmatched"
+		var recBy *uuid.UUID
+		if matched {
+			status = "matched"
+			recBy = &actorID
+		} else {
+			txnID = nil
+		}
+		err := tx.QueryRow(ctx, `
+			UPDATE bank_statement_lines
+			SET status = $3,
+			    matched_transaction_id = $4,
+			    reconciled_by = $5,
+			    reconciled_at = CASE WHEN $3 = 'matched' THEN NOW() ELSE NULL END
+			WHERE tenant_id = $1 AND id = $2
+			RETURNING id, to_char(statement_date,'YYYY-MM-DD'), description, reference, amount::text, direction, status, matched_transaction_id`,
+			tenantID, lineID, status, txnID, recBy,
+		).Scan(&updated.ID, &updated.StatementDate, &updated.Description, &updated.Reference,
+			&updated.Amount, &updated.Direction, &updated.Status, &updated.MatchedTransactionID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &updated, nil
+}
+
 // resolveFirmTenant walks up the tenant hierarchy to the owning firm, falling back to the
 // tenant itself for platform-level or already-firm accounts.
 func resolveFirmTenant(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) (uuid.UUID, error) {

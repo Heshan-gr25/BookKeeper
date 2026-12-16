@@ -791,6 +791,60 @@ export function reviewPolicyChangeRequest(
   );
 }
 
+export type BankStatementLineItem = {
+  id: string;
+  statement_date: string;
+  description: string;
+  reference: string;
+  amount: string;
+  direction: "credit" | "debit";
+  status: "unmatched" | "matched" | "excluded";
+  matched_transaction_id?: string;
+};
+
+export type BankReconciliationSummary = {
+  statement_lines: BankStatementLineItem[];
+  book_transactions: WorkspaceTransactionItem[];
+  statement_balance: string;
+  cleared_balance: string;
+  difference: string;
+  unmatched_count: number;
+  matched_count: number;
+};
+
+export function getBankReconciliation(accessToken: string): Promise<BankReconciliationSummary> {
+  return apiFetch<BankReconciliationSummary>("/api/v1/bank/reconciliation", {
+    authScope: "workspace",
+    accessToken,
+  });
+}
+
+export function createBankStatementLines(
+  accessToken: string,
+  lines: {
+    statement_date: string;
+    description: string;
+    reference?: string;
+    amount: string;
+    direction: "credit" | "debit";
+  }[]
+) {
+  return postWorkspaceMutation(accessToken, "/api/v1/bank/reconciliation/lines", { lines });
+}
+
+export function matchBankStatementLine(
+  accessToken: string,
+  lineId: string,
+  matched: boolean,
+  transactionId?: string
+) {
+  return postWorkspaceMutation(
+    accessToken,
+    `/api/v1/bank/reconciliation/lines/${encodeURIComponent(lineId)}/${matched ? "match" : "unmatch"}`,
+    transactionId ? { transaction_id: transactionId } : {}
+  );
+}
+
 export function setWorkspaceTenantStatus(accessToken: string, id: string, status: "active" | "inactive") {
   return apiFetch<AuthTenant>("/api/v1/tenants/" + encodeURIComponent(id) + "/status", {
     method: "PATCH", authScope: "workspace", accessToken, body: JSON.stringify({status}),

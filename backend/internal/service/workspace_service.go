@@ -702,3 +702,76 @@ func (s *WorkspaceService) ReviewPolicyChangeRequest(ctx context.Context, actorT
 	}
 	return s.repo.ReviewPolicyChangeRequest(ctx, actorTenantID, actorID, reqID, actorRole, decision, strings.TrimSpace(note))
 }
+
+func (s *WorkspaceService) GetBankReconciliation(ctx context.Context, tenantID uuid.UUID) (*models.BankReconciliationSummary, error) {
+	lines, txns, err := s.repo.GetBankReconciliation(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	stmtBal := decimal.Zero
+	clearedBal := decimal.Zero
+	matched := 0
+	unmatched := 0
+	for _, l := range lines {
+		amt, _ := decimal.NewFromString(l.Amount)
+		signed := amt
+		if l.Direction == "debit" {
+			signed = amt.Neg()
+		}
+		stmtBal = stmtBal.Add(signed)
+		if l.Status == "matched" {
+			clearedBal = clearedBal.Add(signed)
+			matched++
+		} else if l.Status == "unmatched" {
+			unmatched++
+		}
+	}
+	return &models.BankReconciliationSummary{
+		StatementLines:   lines,
+		BookTransactions: txns,
+		StatementBalance: stmtBal.StringFixed(2),
+		ClearedBalance:   clearedBal.StringFixed(2),
+		Difference:       stmtBal.Sub(clearedBal).StringFixed(2),
+		UnmatchedCount:   unmatched,
+		MatchedCount:     matched,
+	}, nil
+}
+
+func (s *WorkspaceService) CreateBankStatementLines(
+	ctx context.Context,
+	tenantID, actorID uuid.UUID,
+	inputs []models.CreateBankStatementLineInput,
+) ([]models.BankStatementLine, error) {
+	if tenantID == uuid.Nil || actorID == uuid.Nil || len(inputs) == 0 {
+		return nil, ErrInvalidInput
+	}
+	clean := make([]models.CreateBankStatementLineInput, 0, len(inputs))
+	for _, in := range inputs {
+		in.StatementDate = strings.TrimSpace(in.StatementDate)
+		in.Description = strings.TrimSpace(in.Description)
+		in.Reference = strings.TrimSpace(in.Reference)
+		in.Direction = strings.ToLower(strings.TrimSpace(in.Direction))
+		if in.Direction == "" {
+			in.Direction = "credit"
+		}
+		amt, err := decimal.NewFromString(strings.TrimSpace(in.Amount))
+		if err != nil || !amt.IsPositive() || in.StatementDate == "" || in.Description == "" || (in.Direction != "credit" && in.Direction != "debit") {
+			return nil, ErrInvalidInput
+		}
+		in.Amount = amt.StringFixed(2)
+		clean = append(clean, in)
+	}
+	return s.repo.CreateBankStatementLines(ctx, tenantID, actorID, clean)
+}
+
+func (s *WorkspaceService) MatchBankStatementLine(
+	ctx context.Context,
+	tenantID, lineID, actorID uuid.UUID,
+	matched bool,
+	txnID *uuid.UUID,
+) (*models.BankStatementLine, error) {
+	if tenantID == uuid.Nil || lineID == uuid.Nil || actorID == uuid.Nil {
+		return nil, ErrInvalidInput
+	}
+	return s.repo.SetBankStatementLineMatch(ctx, tenantID, lineID, actorID, matched, txnID)
+}

@@ -299,6 +299,8 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 							Get("/reports/balance-sheet", deps.WorkspaceHandler.GetBalanceSheet)
 						r.With(middleware.RequirePermission(models.PermReportsView)).
 							Get("/reports/cash-flow", deps.WorkspaceHandler.GetCashFlow)
+						r.With(middleware.RequireAnyPermission(models.PermBankReconcile, models.PermReportsView)).
+							Get("/bank/reconciliation", deps.WorkspaceHandler.GetBankReconciliation)
 						r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).
 							Get("/branch/capabilities", deps.WorkspaceHandler.GetBranchCapabilities)
 						r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).
@@ -355,6 +357,12 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 								Post("/bills", deps.WorkspaceHandler.CreateBill)
 							r.With(middleware.RequireAnyPermission(models.PermJournalWrite, models.PermCashBookWrite)).
 								Post("/bills/{id}/payments", deps.WorkspaceHandler.RecordBillPayment)
+							r.With(middleware.RequirePermission(models.PermBankReconcile)).
+								Post("/bank/reconciliation/lines", deps.WorkspaceHandler.CreateBankStatementLines)
+							r.With(middleware.RequirePermission(models.PermBankReconcile)).
+								Post("/bank/reconciliation/lines/{id}/match", deps.WorkspaceHandler.MatchBankStatementLine(true))
+							r.With(middleware.RequirePermission(models.PermBankReconcile)).
+								Post("/bank/reconciliation/lines/{id}/unmatch", deps.WorkspaceHandler.MatchBankStatementLine(false))
 						})
 					})
 				}

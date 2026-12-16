@@ -318,3 +318,35 @@ type CreatePolicyChangeRequestInput struct {
 	ProposedRequireOutgoingApproval bool   `json:"proposed_require_outgoing_approval"`
 	Reason                          string `json:"reason"`
 }
+
+// BankStatementLine is a single imported or manual bank statement row.
+type BankStatementLine struct {
+	ID                   uuid.UUID  `json:"id"`
+	StatementDate        string     `json:"statement_date"`
+	Description          string     `json:"description"`
+	Reference            string     `json:"reference"`
+	Amount               string     `json:"amount"`
+	Direction            string     `json:"direction"` // credit (deposit) or debit (withdrawal)
+	Status               string     `json:"status"`    // unmatched, matched, excluded
+	MatchedTransactionID *uuid.UUID `json:"matched_transaction_id,omitempty"`
+}
+
+// CreateBankStatementLineInput adds a bank statement line.
+type CreateBankStatementLineInput struct {
+	StatementDate string `json:"statement_date"`
+	Description   string `json:"description"`
+	Reference     string `json:"reference"`
+	Amount        string `json:"amount"`
+	Direction     string `json:"direction"`
+}
+
+// BankReconciliationSummary is the full payload for GET /api/v1/bank/reconciliation.
+type BankReconciliationSummary struct {
+	StatementLines    []BankStatementLine    `json:"statement_lines"`
+	BookTransactions  []WorkspaceTransaction `json:"book_transactions"`
+	StatementBalance  string                 `json:"statement_balance"`
+	ClearedBalance    string                 `json:"cleared_balance"`
+	Difference        string                 `json:"difference"`
+	UnmatchedCount    int                    `json:"unmatched_count"`
+	MatchedCount      int                    `json:"matched_count"`
+}

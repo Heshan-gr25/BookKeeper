@@ -639,6 +639,69 @@ func (h *WorkspaceHandler) ReviewPolicyChangeRequest(decision string) http.Handl
 	}
 }
 
+// GetBankReconciliation handles GET /api/v1/bank/reconciliation.
+func (h *WorkspaceHandler) GetBankReconciliation(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	summary, err := h.workspaceService.GetBankReconciliation(r.Context(), ac.TenantID)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, summary)
+}
+
+// CreateBankStatementLines handles POST /api/v1/bank/reconciliation/lines.
+func (h *WorkspaceHandler) CreateBankStatementLines(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	var payload struct {
+		Lines []models.CreateBankStatementLineInput `json:"lines"`
+	}
+	if err := DecodeJSON(w, r, &payload); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
+		return
+	}
+	created, err := h.workspaceService.CreateBankStatementLines(r.Context(), ac.TenantID, ac.UserID, payload.Lines)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"lines": created})
+}
+
+// MatchBankStatementLine handles POST /api/v1/bank/reconciliation/lines/{id}/match and /unmatch.
+func (h *WorkspaceHandler) MatchBankStatementLine(matched bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ac, ok := middleware.FromContext(r.Context())
+		if !ok {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		id, err := uuid.Parse(chi.URLParam(r, "id"))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid statement line id"})
+			return
+		}
+		var payload struct {
+			TransactionID *uuid.UUID `json:"transaction_id"`
+		}
+		_ = DecodeJSON(w, r, &payload)
+		updated, err := h.workspaceService.MatchBankStatementLine(r.Context(), ac.TenantID, id, ac.UserID, matched, payload.TransactionID)
+		if err != nil {
+			HandleServiceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, updated)
+	}
+}
+
 // ListBooks handles GET /api/v1/books.
 func (h *WorkspaceHandler) ListBooks(w http.ResponseWriter, r *http.Request) {
 	ac, ok := middleware.FromContext(r.Context())
