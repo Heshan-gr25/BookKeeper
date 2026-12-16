@@ -94,14 +94,16 @@ export default function ReportsPage() {
 
   const [tab, setTab] = useState<ReportTab>("trial-balance");
   const [searchQuery, setSearchQuery] = useState("");
+  const [activePreset, setActivePreset] = useState<string>("today");
   const [fromDate, setFromDate] = useState(() => {
     const d = new Date();
     return `${d.getFullYear()}-01-01`;
   });
   const [toDate, setToDate] = useState(() => formatDateIso(new Date()));
 
-  const applyPreset = (preset: "this-month" | "last-month" | "this-quarter" | "ytd") => {
+  const applyRangePreset = (preset: "this-month" | "last-month" | "this-quarter" | "ytd") => {
     const now = new Date();
+    setActivePreset(preset);
     if (preset === "this-month") {
       setFromDate(formatDateIso(new Date(now.getFullYear(), now.getMonth(), 1)));
       setToDate(formatDateIso(now));
@@ -115,6 +117,19 @@ export default function ReportsPage() {
     } else {
       setFromDate(`${now.getFullYear()}-01-01`);
       setToDate(formatDateIso(now));
+    }
+  };
+
+  const applyAsOfPreset = (preset: "today" | "end-last-month" | "end-last-quarter") => {
+    const now = new Date();
+    setActivePreset(preset);
+    if (preset === "today") {
+      setToDate(formatDateIso(now));
+    } else if (preset === "end-last-month") {
+      setToDate(formatDateIso(new Date(now.getFullYear(), now.getMonth(), 0)));
+    } else {
+      const qStartMonth = Math.floor(now.getMonth() / 3) * 3;
+      setToDate(formatDateIso(new Date(now.getFullYear(), qStartMonth, 0)));
     }
   };
 
@@ -294,96 +309,82 @@ export default function ReportsPage() {
         />
       </div>
 
-      {/* Report Switcher & Period Controls */}
-      <Card className="space-y-4 print:hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex flex-wrap rounded-xl bg-[#edf3ef] p-1">
-            {(
-              [
-                ["trial-balance", "Trial Balance"],
-                ["pnl", "Profit & Loss"],
-                ["balance-sheet", "Balance Sheet"],
-                ["cash-flow", "Cash Flow"],
-                ["ar-aging", "AR Aging"],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setTab(key)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
-                  tab === key
-                    ? "bg-white text-[#056b4b] shadow-sm"
-                    : "text-[#5c6f64] hover:text-[#16261e]"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                ["this-month", "This month"],
-                ["last-month", "Last month"],
-                ["this-quarter", "This quarter"],
-                ["ytd", "YTD"],
-              ] as const
-            ).map(([preset, label]) => (
-              <button
-                key={preset}
-                type="button"
-                onClick={() => applyPreset(preset)}
-                className="rounded-lg border border-[#d6e2dc] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#4a5c53] transition-colors hover:border-[#07865e] hover:text-[#056b4b]"
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+      {/* Standalone Report Tab Switcher + Contextual Presets */}
+      <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
+        <div className="inline-flex flex-wrap rounded-xl bg-[#e7efe9] p-1">
+          {(
+            [
+              ["trial-balance", "Trial Balance"],
+              ["pnl", "Profit & Loss"],
+              ["balance-sheet", "Balance Sheet"],
+              ["cash-flow", "Cash Flow"],
+              ["ar-aging", "AR Aging"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => {
+                setTab(key);
+                const nextIsRange = key === "pnl" || key === "cash-flow";
+                setActivePreset(nextIsRange ? "ytd" : "today");
+              }}
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                tab === key
+                  ? "bg-white text-[#056b4b] shadow-sm"
+                  : "text-[#5c6f64] hover:text-[#16261e]"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
 
-        <div className="flex flex-wrap items-end justify-between gap-3 border-t border-[#eef3f0] pt-3">
-          <div className="relative w-full sm:w-72">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7c8982]" />
-            <Input
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={
-                tab === "ar-aging"
-                  ? "Search customer code or name..."
-                  : "Search account code or name..."
-              }
-              className="pl-9"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-end gap-3">
-            {isRangeReport && (
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-[#6b7d73]">From</label>
-                <Input
-                  type="date"
-                  value={fromDate}
-                  onChange={(e) => setFromDate(e.target.value)}
-                  className="w-40"
-                />
-              </div>
-            )}
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[#6b7d73]">
-                {isRangeReport ? "To" : "As of"}
-              </label>
-              <Input
-                type="date"
-                value={toDate}
-                onChange={(e) => setToDate(e.target.value)}
-                className="w-40"
-              />
-            </div>
-          </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {isRangeReport
+            ? (
+                [
+                  ["this-month", "This month"],
+                  ["last-month", "Last month"],
+                  ["this-quarter", "This quarter"],
+                  ["ytd", "YTD"],
+                ] as const
+              ).map(([preset, label]) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => applyRangePreset(preset)}
+                  className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                    activePreset === preset
+                      ? "border-[#07865e]/40 bg-[#eaf6ef] text-[#056b4b]"
+                      : "border-[#d6e2dc] bg-white text-[#4a5c53] hover:border-[#07865e] hover:text-[#056b4b]"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))
+            : (
+                [
+                  ["today", "Today"],
+                  ["end-last-month", "End of last month"],
+                  ["end-last-quarter", "End of last quarter"],
+                ] as const
+              ).map(([preset, label]) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => applyAsOfPreset(preset)}
+                  className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                    activePreset === preset
+                      ? "border-[#07865e]/40 bg-[#eaf6ef] text-[#056b4b]"
+                      : "border-[#d6e2dc] bg-white text-[#4a5c53] hover:border-[#07865e] hover:text-[#056b4b]"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
         </div>
-      </Card>
+      </div>
 
       {/* Dynamic 3-Card KPI Stat Row */}
       {tab === "trial-balance" && tbQuery.data && (
@@ -391,7 +392,7 @@ export default function ReportsPage() {
           <Card className="flex items-start justify-between gap-3 p-4">
             <div className="space-y-1">
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Total debits</p>
-              <p className="font-mono text-lg font-bold tabular-nums text-[#16261e]">
+              <p className="font-mono text-xl font-bold tracking-tight tabular-nums text-[#16261e]">
                 {financialValue(tbQuery.data.total_debits)}
               </p>
               <p className="text-[11px] text-[#7c8982]">As of {toDate}</p>
@@ -403,7 +404,7 @@ export default function ReportsPage() {
           <Card className="flex items-start justify-between gap-3 p-4">
             <div className="space-y-1">
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Total credits</p>
-              <p className="font-mono text-lg font-bold tabular-nums text-[#16261e]">
+              <p className="font-mono text-xl font-bold tracking-tight tabular-nums text-[#16261e]">
                 {financialValue(tbQuery.data.total_credits)}
               </p>
               <p className="text-[11px] text-[#7c8982]">{(tbQuery.data.lines ?? []).length} active accounts</p>
@@ -432,7 +433,7 @@ export default function ReportsPage() {
           <Card className="flex items-start justify-between gap-3 p-4">
             <div className="space-y-1">
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Total income</p>
-              <p className="font-mono text-lg font-bold tabular-nums text-[#056b4b]">
+              <p className="font-mono text-xl font-bold tracking-tight tabular-nums text-[#056b4b]">
                 {financialValue(pnlQuery.data.total_income)}
               </p>
               <p className="text-[11px] text-[#7c8982]">{fromDate} – {toDate}</p>
@@ -444,7 +445,7 @@ export default function ReportsPage() {
           <Card className="flex items-start justify-between gap-3 p-4">
             <div className="space-y-1">
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Total expenses</p>
-              <p className="font-mono text-lg font-bold tabular-nums text-[#16261e]">
+              <p className="font-mono text-xl font-bold tracking-tight tabular-nums text-[#16261e]">
                 {financialValue(pnlQuery.data.total_expenses)}
               </p>
               <p className="text-[11px] text-[#7c8982]">COGS: {financialValue(pnlQuery.data.total_cogs)}</p>
@@ -456,7 +457,7 @@ export default function ReportsPage() {
           <Card className="flex items-start justify-between gap-3 p-4">
             <div className="space-y-1">
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Net profit</p>
-              <p className={`font-mono text-lg font-bold tabular-nums ${Number(pnlQuery.data.net_profit) >= 0 ? "text-[#056b4b]" : "text-[#a32035]"}`}>
+              <p className={`font-mono text-xl font-bold tracking-tight tabular-nums ${Number(pnlQuery.data.net_profit) >= 0 ? "text-[#056b4b]" : "text-[#a32035]"}`}>
                 {financialValue(pnlQuery.data.net_profit)}
               </p>
               <p className="text-[11px] text-[#7c8982]">Gross profit: {financialValue(pnlQuery.data.gross_profit)}</p>
@@ -473,7 +474,7 @@ export default function ReportsPage() {
           <Card className="flex items-start justify-between gap-3 p-4">
             <div className="space-y-1">
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Total assets</p>
-              <p className="font-mono text-lg font-bold tabular-nums text-[#16261e]">
+              <p className="font-mono text-xl font-bold tracking-tight tabular-nums text-[#16261e]">
                 {financialValue(bsQuery.data.total_assets)}
               </p>
               <p className="text-[11px] text-[#7c8982]">As of {toDate}</p>
@@ -485,7 +486,7 @@ export default function ReportsPage() {
           <Card className="flex items-start justify-between gap-3 p-4">
             <div className="space-y-1">
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Liabilities &amp; equity</p>
-              <p className="font-mono text-lg font-bold tabular-nums text-[#16261e]">
+              <p className="font-mono text-xl font-bold tracking-tight tabular-nums text-[#16261e]">
                 {financialValue(
                   (
                     Number(bsQuery.data.total_liabilities || 0) +
@@ -521,7 +522,7 @@ export default function ReportsPage() {
           <Card className="flex items-start justify-between gap-3 p-4">
             <div className="space-y-1">
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Total inflows</p>
-              <p className="font-mono text-lg font-bold tabular-nums text-[#056b4b]">
+              <p className="font-mono text-xl font-bold tracking-tight tabular-nums text-[#056b4b]">
                 {financialValue(cfQuery.data.total_inflows)}
               </p>
               <p className="text-[11px] text-[#7c8982]">{fromDate} – {toDate}</p>
@@ -533,7 +534,7 @@ export default function ReportsPage() {
           <Card className="flex items-start justify-between gap-3 p-4">
             <div className="space-y-1">
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Total outflows</p>
-              <p className="font-mono text-lg font-bold tabular-nums text-[#16261e]">
+              <p className="font-mono text-xl font-bold tracking-tight tabular-nums text-[#16261e]">
                 {financialValue(cfQuery.data.total_outflows)}
               </p>
               <p className="text-[11px] text-[#7c8982]">{(cfQuery.data.books ?? []).length} books</p>
@@ -545,7 +546,7 @@ export default function ReportsPage() {
           <Card className="flex items-start justify-between gap-3 p-4">
             <div className="space-y-1">
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Net cash movement</p>
-              <p className={`font-mono text-lg font-bold tabular-nums ${Number(cfQuery.data.net_cash_flow) >= 0 ? "text-[#056b4b]" : "text-[#a32035]"}`}>
+              <p className={`font-mono text-xl font-bold tracking-tight tabular-nums ${Number(cfQuery.data.net_cash_flow) >= 0 ? "text-[#056b4b]" : "text-[#a32035]"}`}>
                 {financialValue(cfQuery.data.net_cash_flow)}
               </p>
               <p className="text-[11px] text-[#7c8982]">Inflows minus outflows</p>
@@ -562,7 +563,7 @@ export default function ReportsPage() {
           <Card className="flex items-start justify-between gap-3 p-4">
             <div className="space-y-1">
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Total receivables</p>
-              <p className="font-mono text-lg font-bold tabular-nums text-[#16261e]">
+              <p className="font-mono text-xl font-bold tracking-tight tabular-nums text-[#16261e]">
                 {financialValue(arQuery.data.total_outstanding)}
               </p>
               <p className="text-[11px] text-[#7c8982]">{arQuery.data.customers.length} customers with open balance</p>
@@ -574,7 +575,7 @@ export default function ReportsPage() {
           <Card className="flex items-start justify-between gap-3 p-4">
             <div className="space-y-1">
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Current (not due)</p>
-              <p className="font-mono text-lg font-bold tabular-nums text-[#056b4b]">
+              <p className="font-mono text-xl font-bold tracking-tight tabular-nums text-[#056b4b]">
                 {financialValue(arQuery.data.total_current)}
               </p>
               <p className="text-[11px] text-[#7c8982]">Within payment terms</p>
@@ -586,7 +587,7 @@ export default function ReportsPage() {
           <Card className="flex items-start justify-between gap-3 p-4">
             <div className="space-y-1">
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Overdue balance</p>
-              <p className={`font-mono text-lg font-bold tabular-nums ${Number(arQuery.data.total_overdue) > 0 ? "text-[#d97706]" : "text-[#056b4b]"}`}>
+              <p className={`font-mono text-xl font-bold tracking-tight tabular-nums ${Number(arQuery.data.total_overdue) > 0 ? "text-[#d97706]" : "text-[#056b4b]"}`}>
                 {financialValue(arQuery.data.total_overdue)}
               </p>
               <p className="text-[11px] text-[#7c8982]">Past due date as of {toDate}</p>
@@ -599,7 +600,54 @@ export default function ReportsPage() {
       )}
 
       {/* Report Body */}
-      <Card className="space-y-5">
+      <Card className="space-y-4">
+        {/* Statement Header & Compact Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#eef3f0] pb-4 print:hidden">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="text-sm font-bold text-[#16261e]">{reportTitle}</h2>
+            <span className="rounded-full bg-[#f1f6f3] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#4a5c53]">
+              {isRangeReport ? `${fromDate} → ${toDate}` : `As of ${toDate}`}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7c8982]" />
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={
+                  tab === "ar-aging"
+                    ? "Search customer..."
+                    : "Search account..."
+                }
+                className="pl-9"
+              />
+            </div>
+            {isRangeReport && (
+              <Input
+                type="date"
+                aria-label="From date"
+                value={fromDate}
+                onChange={(e) => {
+                  setFromDate(e.target.value);
+                  setActivePreset("");
+                }}
+                className="w-36"
+              />
+            )}
+            <Input
+              type="date"
+              aria-label={isRangeReport ? "To date" : "As of date"}
+              value={toDate}
+              onChange={(e) => {
+                setToDate(e.target.value);
+                setActivePreset("");
+              }}
+              className="w-36"
+            />
+          </div>
+        </div>
         {current.isLoading ? (
           <div className="space-y-2.5 py-4">
             <div className="h-10 animate-pulse rounded-xl bg-[#f1f6f3]" />
