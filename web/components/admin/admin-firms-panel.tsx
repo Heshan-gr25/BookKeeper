@@ -61,6 +61,7 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "suspended">("all");
   const [showOnboard, setShowOnboard] = useState(false);
+  const [onboardStep, setOnboardStep] = useState<1 | 2 | 3>(1);
   const [setupStructure, setSetupStructure] = useState(true);
   const [maxBusinesses, setMaxBusinesses] = useState("3");
   const [maxBranches, setMaxBranches] = useState("10");
@@ -117,6 +118,7 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
     reset({ companyName: "", domain: "", email: "", password: "" });
     setDomainTouched(false);
     setShowPassword(false);
+    setOnboardStep(1);
     setSetupStructure(true);
     setMaxBusinesses("3");
     setMaxBranches("10");
@@ -447,306 +449,388 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
         )}
       </Card>
 
-      {/* Onboard Firm Modal / Bottom Sheet */}
+      {/* Onboard Firm 3-Step Wizard Modal */}
       <ResponsiveModal
         open={showOnboard}
         onClose={() => setShowOnboard(false)}
         title="Onboard New Firm"
-        subtitle="Creates the firm tenant and provisions its initial Firm Administrator account."
-        maxWidthClassName="md:max-w-[560px]"
+        subtitle="Set up a new firm, negotiate plan limits, and optionally provision initial businesses & branches."
+        maxWidthClassName="md:max-w-[600px]"
       >
-        <form onSubmit={handleSubmit(onSubmitFirm)} className="space-y-4" noValidate>
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-[#16261e]">
-              Company Name
-            </label>
-            <Input
-              placeholder="Serendib Accounting Partners"
-              {...register("companyName", {
-                onChange: (e) => {
-                  if (!domainTouched) {
-                    setValue("domain", slugifyDomain(e.target.value), { shouldValidate: false });
-                  }
-                },
-              })}
-            />
-            {errors.companyName && (
-              <p className="mt-1 text-xs text-[#b91c1c]">{errors.companyName.message}</p>
-            )}
+        <form onSubmit={handleSubmit(onSubmitFirm)} className="space-y-5" noValidate>
+          {/* 3-Step Progress Stepper */}
+          <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#f1f6f3] p-1">
+            {(
+              [
+                [1, "1. Firm & Admin"],
+                [2, "2. Plan & Quotas"],
+                [3, "3. Structure"],
+              ] as const
+            ).map(([stepNum, label]) => (
+              <button
+                key={stepNum}
+                type="button"
+                onClick={() => setOnboardStep(stepNum)}
+                className={`rounded-lg py-2 text-xs font-semibold transition-all ${
+                  onboardStep === stepNum
+                    ? "bg-white text-[#056b4b] shadow-sm"
+                    : "text-[#5c6f64] hover:text-[#16261e]"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
 
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-[#16261e]">
-              Tenant Domain Slug
-            </label>
-            <Input
-              placeholder="serendib-partners"
-              className="font-mono text-xs"
-              {...register("domain", {
-                onChange: () => setDomainTouched(true),
-              })}
-            />
-            <p className="mt-1 text-[11px] text-[#829089]">
-              Staff enter this domain when signing in (lowercase letters, numbers, hyphens).
-            </p>
-            {errors.domain && (
-              <p className="mt-1 text-xs text-[#b91c1c]">{errors.domain.message}</p>
-            )}
-          </div>
+          {/* Step 1: Firm & Admin */}
+          {onboardStep === 1 && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#16261e]">
+                    Company Name
+                  </label>
+                  <Input
+                    placeholder="Serendib Accounting Partners"
+                    {...register("companyName", {
+                      onChange: (e) => {
+                        if (!domainTouched) {
+                          setValue("domain", slugifyDomain(e.target.value), { shouldValidate: false });
+                        }
+                      },
+                    })}
+                  />
+                  {errors.companyName && (
+                    <p className="mt-1 text-xs text-[#b91c1c]">{errors.companyName.message}</p>
+                  )}
+                </div>
 
-          <div className="border-t border-[#eef3f0] pt-4">
-            <div className="mb-3 text-xs font-bold uppercase tracking-wider text-[#07865e]">
-              Initial Firm Administrator
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#16261e]">
+                    Tenant Domain Slug
+                  </label>
+                  <Input
+                    placeholder="serendib-partners"
+                    className="font-mono text-xs"
+                    {...register("domain", {
+                      onChange: () => setDomainTouched(true),
+                    })}
+                  />
+                  {errors.domain && (
+                    <p className="mt-1 text-xs text-[#b91c1c]">{errors.domain.message}</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="border-t border-[#eef3f0] pt-4">
+                <p className="mb-3 text-[11px] font-bold uppercase tracking-wider text-[#07865e]">
+                  Initial Firm Administrator
+                </p>
+                <div className="space-y-3">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-[#16261e]">
+                      Admin Email Address
+                    </label>
+                    <Input type="email" placeholder="admin@serendib.lk" {...register("email")} />
+                    {errors.email && (
+                      <p className="mt-1 text-xs text-[#b91c1c]">{errors.email.message}</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <label className="text-xs font-semibold text-[#16261e]">
+                        Temporary Password
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const pw = generateCompliantPassword();
+                          setValue("password", pw, { shouldValidate: true });
+                          setShowPassword(true);
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[11.5px] font-semibold text-[#07865e] hover:underline"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        Generate strong password
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <Input
+                        type={showPassword ? "text" : "password"}
+                        placeholder="Minimum 8 characters"
+                        className="pr-10 font-mono text-xs"
+                        {...register("password")}
+                      />
+                      <button
+                        type="button"
+                        aria-label={showPassword ? "Hide password" : "Show password"}
+                        onClick={() => setShowPassword((v) => !v)}
+                        className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer border-0 bg-transparent p-1 text-[#6b7d73]"
+                      >
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                    <PasswordStrengthChecklist password={watchedPassword ?? ""} />
+                    {errors.password && (
+                      <p className="mt-1 text-xs text-[#b91c1c]">{errors.password.message}</p>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
+          )}
 
+          {/* Step 2: Plan & Quotas */}
+          {onboardStep === 2 && (
             <div className="space-y-4">
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[#16261e]">
-                  Admin Email Address
-                </label>
-                <Input type="email" placeholder="admin@serendib.lk" {...register("email")} />
-                {errors.email && (
-                  <p className="mt-1 text-xs text-[#b91c1c]">{errors.email.message}</p>
-                )}
-              </div>
-
-              <div>
-                <div className="mb-1.5 flex items-center justify-between">
-                  <label className="text-xs font-semibold text-[#16261e]">
-                    Temporary Password
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const pw = generateCompliantPassword();
-                      setValue("password", pw, { shouldValidate: true });
-                      setShowPassword(true);
-                    }}
-                    className="inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[11.5px] font-semibold text-[#07865e] hover:underline"
-                  >
-                    <Sparkles className="h-3 w-3" />
-                    Generate strong password
-                  </button>
-                </div>
-                <div className="relative">
-                  <Input
-                    type={showPassword ? "text" : "password"}
-                    placeholder="Minimum 8 characters"
-                    className="pr-10 font-mono text-xs"
-                    {...register("password")}
-                  />
-                  <button
-                    type="button"
-                    aria-label={showPassword ? "Hide password" : "Show password"}
-                    onClick={() => setShowPassword((v) => !v)}
-                    className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer border-0 bg-transparent p-1 text-[#6b7d73]"
-                  >
-                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-                <PasswordStrengthChecklist password={watchedPassword ?? ""} />
-                <p className="mt-1 text-[11px] text-[#829089]">
-                  The Firm Admin will be prompted to set their own private password on first login.
+                <p className="text-xs font-bold text-[#16261e]">Quick plan presets</p>
+                <p className="text-[11px] text-[#6b7d73]">
+                  Pick a standard tier or customize the exact limits agreed with the firm owner.
                 </p>
-                {errors.password && (
-                  <p className="mt-1 text-xs text-[#b91c1c]">{errors.password.message}</p>
+                <div className="mt-2.5 grid grid-cols-3 gap-2.5">
+                  {(
+                    [
+                      { label: "Starter", sub: "1 biz · 1 branch · 5 users", b: "1", br: "1", u: "5" },
+                      { label: "Growth", sub: "3 biz · 10 branches · 25 users", b: "3", br: "10", u: "25" },
+                      { label: "Enterprise", sub: "Unlimited everything", b: "", br: "", u: "" },
+                    ] as const
+                  ).map((preset) => {
+                    const active =
+                      maxBusinesses === preset.b &&
+                      maxBranches === preset.br &&
+                      maxUsers === preset.u;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => {
+                          setMaxBusinesses(preset.b);
+                          setMaxBranches(preset.br);
+                          setMaxUsers(preset.u);
+                        }}
+                        className={`rounded-xl border p-3 text-left transition-all ${
+                          active
+                            ? "border-[#07865e] bg-[#eaf6ef]/70 shadow-xs"
+                            : "border-[#e3ece7] bg-white hover:border-[#c4d6cc]"
+                        }`}
+                      >
+                        <p className="text-xs font-bold text-[#16261e]">{preset.label}</p>
+                        <p className="mt-0.5 text-[11px] text-[#6b7d73]">{preset.sub}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3 rounded-xl border border-[#e3ece7] bg-[#f8fbf9] p-4">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">
+                    Max businesses
+                  </label>
+                  <Input
+                    type="number"
+                    min="1"
+                    placeholder="Unlimited"
+                    value={maxBusinesses}
+                    onChange={(e) => setMaxBusinesses(e.target.value)}
+                    className="font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">
+                    Max branches
+                  </label>
+                  <Input
+                    type="number"
+                    min="1"
+                    placeholder="Unlimited"
+                    value={maxBranches}
+                    onChange={(e) => setMaxBranches(e.target.value)}
+                    className="font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">
+                    Max users
+                  </label>
+                  <Input
+                    type="number"
+                    min="1"
+                    placeholder="Unlimited"
+                    value={maxUsers}
+                    onChange={(e) => setMaxUsers(e.target.value)}
+                    className="font-mono text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Step 3: Optional Businesses & Branches */}
+          {onboardStep === 3 && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-[#e3ece7] bg-[#f8fbf9] px-4 py-3">
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-[#16261e]">
+                  <input
+                    type="checkbox"
+                    checked={setupStructure}
+                    onChange={(e) => setSetupStructure(e.target.checked)}
+                    className="h-4 w-4 accent-[#07865e]"
+                  />
+                  Provision initial Business &amp; Branches now
+                </label>
+                {setupStructure && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBusinesses((prev) => [...prev, { name: "", branches: ["Main Branch"] }])
+                    }
+                    className="text-xs font-semibold text-[#056b4b] hover:underline"
+                  >
+                    + Add business
+                  </button>
                 )}
               </div>
-            </div>
-          </div>
 
-          {/* Negotiated Contract / Plan Quota Limits */}
-          <div className="space-y-2.5 rounded-xl border border-[#e3ece7] bg-[#f8fbf9] p-4">
-            <div>
-              <p className="text-xs font-bold text-[#16261e]">
-                Contract &amp; Quota Limits
-              </p>
-              <p className="text-[11px] text-[#6b7d73]">
-                Set maximum allowed businesses, branches, and users per the client&apos;s agreed plan. Leave blank for unlimited.
-              </p>
-            </div>
-            <div className="grid grid-cols-3 gap-2.5">
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-[#4a5c53]">
-                  Max businesses
-                </label>
-                <Input
-                  type="number"
-                  min="1"
-                  placeholder="Unlimited"
-                  value={maxBusinesses}
-                  onChange={(e) => setMaxBusinesses(e.target.value)}
-                  className="font-mono text-xs"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-[#4a5c53]">
-                  Max branches
-                </label>
-                <Input
-                  type="number"
-                  min="1"
-                  placeholder="Unlimited"
-                  value={maxBranches}
-                  onChange={(e) => setMaxBranches(e.target.value)}
-                  className="font-mono text-xs"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-[#4a5c53]">
-                  Max users
-                </label>
-                <Input
-                  type="number"
-                  min="1"
-                  placeholder="Unlimited"
-                  value={maxUsers}
-                  onChange={(e) => setMaxUsers(e.target.value)}
-                  className="font-mono text-xs"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Optional Initial Businesses & Branches Setup */}
-          <div className="space-y-3 rounded-xl border border-[#e3ece7] bg-[#f8fbf9] p-4">
-            <div className="flex items-center justify-between gap-2">
-              <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-[#16261e]">
-                <input
-                  type="checkbox"
-                  checked={setupStructure}
-                  onChange={(e) => setSetupStructure(e.target.checked)}
-                  className="h-4 w-4 accent-[#07865e]"
-                />
-                Set up initial Business &amp; Branches now
-              </label>
               {setupStructure && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setBusinesses((prev) => [...prev, { name: "", branches: ["Main Branch"] }])
-                  }
-                  className="text-[11px] font-semibold text-[#056b4b] hover:underline"
-                >
-                  + Add business
-                </button>
-              )}
-            </div>
-            <p className="text-[11px] text-[#6b7d73]">
-              Optional — you can also add more businesses or branches anytime after onboarding.
-            </p>
-
-            {setupStructure && (
-              <div className="space-y-3 pt-1">
-                {businesses.map((biz, bIdx) => (
-                  <div
-                    key={bIdx}
-                    className="space-y-2.5 rounded-xl border border-[#dce6e0] bg-white p-3"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold uppercase tracking-wide text-[#5c6f64]">
-                        Business {bIdx + 1}
-                      </span>
-                      {businesses.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setBusinesses((prev) => prev.filter((_, i) => i !== bIdx))
-                          }
-                          className="text-[11px] font-semibold text-[#a32035] hover:underline"
-                        >
-                          Remove
-                        </button>
-                      )}
-                    </div>
-                    <Input
-                      value={biz.name}
-                      onChange={(e) =>
-                        setBusinesses((prev) =>
-                          prev.map((item, i) =>
-                            i === bIdx ? { ...item, name: e.target.value } : item,
-                          ),
-                        )
-                      }
-                      placeholder="e.g. Serendib Retail (Pvt) Ltd"
-                    />
-                    <div className="space-y-1.5 pl-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-semibold text-[#5c6f64]">
-                          Branches / Locations
+                <div className="max-h-64 space-y-3 overflow-y-auto pr-1">
+                  {businesses.map((biz, bIdx) => (
+                    <div
+                      key={bIdx}
+                      className="space-y-2.5 rounded-xl border border-[#dce6e0] bg-white p-3.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wide text-[#5c6f64]">
+                          Business {bIdx + 1}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setBusinesses((prev) =>
-                              prev.map((item, i) =>
-                                i === bIdx
-                                  ? { ...item, branches: [...item.branches, ""] }
-                                  : item,
-                              ),
-                            )
-                          }
-                          className="text-[11px] font-semibold text-[#056b4b] hover:underline"
-                        >
-                          + Add branch
-                        </button>
+                        {businesses.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setBusinesses((prev) => prev.filter((_, i) => i !== bIdx))
+                            }
+                            className="text-[11px] font-semibold text-[#a32035] hover:underline"
+                          >
+                            Remove
+                          </button>
+                        )}
                       </div>
-                      {biz.branches.map((br, brIdx) => (
-                        <div key={brIdx} className="flex items-center gap-2">
-                          <Input
-                            value={br}
-                            onChange={(e) =>
+                      <Input
+                        value={biz.name}
+                        onChange={(e) =>
+                          setBusinesses((prev) =>
+                            prev.map((item, i) =>
+                              i === bIdx ? { ...item, name: e.target.value } : item,
+                            ),
+                          )
+                        }
+                        placeholder="e.g. Serendib Retail (Pvt) Ltd"
+                      />
+                      <div className="space-y-1.5 pl-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-semibold text-[#5c6f64]">
+                            Branches / Locations
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
                               setBusinesses((prev) =>
                                 prev.map((item, i) =>
                                   i === bIdx
-                                    ? {
-                                        ...item,
-                                        branches: item.branches.map((bName, j) =>
-                                          j === brIdx ? e.target.value : bName,
-                                        ),
-                                      }
+                                    ? { ...item, branches: [...item.branches, ""] }
                                     : item,
                                 ),
                               )
                             }
-                            placeholder="e.g. Colombo Main Branch"
-                          />
-                          {biz.branches.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() =>
+                            className="text-[11px] font-semibold text-[#056b4b] hover:underline"
+                          >
+                            + Add branch
+                          </button>
+                        </div>
+                        {biz.branches.map((br, brIdx) => (
+                          <div key={brIdx} className="flex items-center gap-2">
+                            <Input
+                              value={br}
+                              onChange={(e) =>
                                 setBusinesses((prev) =>
                                   prev.map((item, i) =>
                                     i === bIdx
                                       ? {
                                           ...item,
-                                          branches: item.branches.filter((_, j) => j !== brIdx),
+                                          branches: item.branches.map((bName, j) =>
+                                            j === brIdx ? e.target.value : bName,
+                                          ),
                                         }
                                       : item,
                                   ),
                                 )
                               }
-                              className="shrink-0 text-xs font-semibold text-[#a32035] hover:underline"
-                            >
-                              ×
-                            </button>
-                          )}
-                        </div>
-                      ))}
+                              placeholder="e.g. Colombo Main Branch"
+                            />
+                            {biz.branches.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBusinesses((prev) =>
+                                    prev.map((item, i) =>
+                                      i === bIdx
+                                        ? {
+                                            ...item,
+                                            branches: item.branches.filter((_, j) => j !== brIdx),
+                                          }
+                                        : item,
+                                    ),
+                                  )
+                                }
+                                className="shrink-0 text-xs font-semibold text-[#a32035] hover:underline"
+                              >
+                                ×
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
-          <div className="flex items-center justify-end gap-2 border-t border-[#eef3f0] pt-4">
-            <Button type="button" variant="secondary" onClick={() => setShowOnboard(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="primary" disabled={createFirm.isPending}>
-              {createFirm.isPending ? "Onboarding..." : "Create Firm"}
-            </Button>
+          {/* Wizard Footer */}
+          <div className="flex items-center justify-between gap-2 border-t border-[#eef3f0] pt-4">
+            <div>
+              {onboardStep > 1 ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setOnboardStep((s) => (s === 3 ? 2 : 1))}
+                >
+                  Back
+                </Button>
+              ) : (
+                <Button type="button" variant="secondary" onClick={() => setShowOnboard(false)}>
+                  Cancel
+                </Button>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              {onboardStep < 3 ? (
+                <Button
+                  type="button"
+                  variant="primary"
+                  onClick={() => setOnboardStep((s) => (s === 1 ? 2 : 3))}
+                >
+                  Continue
+                </Button>
+              ) : (
+                <Button type="submit" variant="primary" disabled={createFirm.isPending}>
+                  {createFirm.isPending ? "Onboarding..." : "Create Firm"}
+                </Button>
+              )}
+            </div>
           </div>
         </form>
       </ResponsiveModal>
