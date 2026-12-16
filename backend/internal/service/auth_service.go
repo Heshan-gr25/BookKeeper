@@ -1152,6 +1152,31 @@ func (s *AuthService) AdminCreateFirm(ctx context.Context, actorID uuid.UUID, ac
 	return tenant, user, nil
 }
 
+// AdminUpdateFirmQuotas updates a firm's negotiated max_businesses, max_branches, and max_users limits.
+func (s *AuthService) AdminUpdateFirmQuotas(
+	ctx context.Context,
+	actorID uuid.UUID,
+	actorEmail, actorRole string,
+	firmID uuid.UUID,
+	maxBusinesses, maxBranches, maxUsers *int,
+) error {
+	if actorRole != models.RoleProductOwner {
+		return ErrForbiddenRole
+	}
+	if firmID == uuid.Nil {
+		return ErrInvalidInput
+	}
+	if err := s.repo.SetFirmQuotaLimits(ctx, firmID, maxBusinesses, maxBranches, maxUsers); err != nil {
+		return err
+	}
+	_ = s.logAudit(ctx, firmID, &actorID, actorEmail, actorRole, "DATA.FIRM_QUOTA_UPDATE", "tenants", firmID.String(), "UPDATE", "success", map[string]any{
+		"max_businesses": maxBusinesses,
+		"max_branches":   maxBranches,
+		"max_users":      maxUsers,
+	})
+	return nil
+}
+
 func (s *AuthService) checkTenantManagement(ctx context.Context, role string, id uuid.UUID) error {
 	if models.HasPermission(role, models.PermBusinessesManage) {
 		return nil

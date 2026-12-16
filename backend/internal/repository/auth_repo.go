@@ -674,8 +674,34 @@ const validInvitationScope = `EXISTS (
  (users.role IN ('branch_admin','accountant','cashier','salesperson','viewer') AND t.type='branch' AND p.type='business' AND g.type='firm')
  ))`
 
-// CreateUser inserts a new staff user with a bcrypt password hash inside tenantID.
+// CreateUser inserts a new staff user with a bcrypt password hash inside tenantID, enforcing the firm's max_users quota.
 func (r *AuthRepository) CreateUser(ctx context.Context, tenantID uuid.UUID, email, passwordHash, role string, invite ...string) (*models.User, error) {
+	var firmID uuid.UUID
+	var maxUsers *int
+	if err := r.db.Pool.QueryRow(ctx, `
+		WITH RECURSIVE chain AS (
+			SELECT id, type, parent_id, max_users FROM tenants WHERE id = $1
+			UNION ALL
+			SELECT t.id, t.type, t.parent_id, t.max_users FROM tenants t INNER JOIN chain c ON t.id = c.parent_id
+		)
+		SELECT id, max_users FROM chain WHERE type = 'firm' LIMIT 1`,
+		tenantID,
+	).Scan(&firmID, &maxUsers); err == nil && maxUsers != nil && *maxUsers > 0 {
+		var cur int
+		_ = r.db.Pool.QueryRow(ctx, `
+			WITH RECURSIVE tree AS (
+				SELECT id FROM tenants WHERE id = $1
+				UNION ALL
+				SELECT t.id FROM tenants t INNER JOIN tree tr ON t.parent_id = tr.id
+			)
+			SELECT COUNT(*) FROM users u WHERE u.tenant_id IN (SELECT id FROM tree)`,
+			firmID,
+		).Scan(&cur)
+		if cur >= *maxUsers {
+			return nil, fmt.Errorf("user limit reached (%d/%d); contact BookKeeper support to upgrade your plan", cur, *maxUsers)
+		}
+	}
+
 	user := &models.User{}
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `

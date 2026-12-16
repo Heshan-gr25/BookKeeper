@@ -441,6 +441,34 @@ func (h *AuthHandler) AdminCreateFirm(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// AdminUpdateFirmQuotas handles PATCH /api/v1/admin/firms/{id}/quotas.
+func (h *AuthHandler) AdminUpdateFirmQuotas(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	firmID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid firm id"})
+		return
+	}
+	var req struct {
+		MaxBusinesses *int `json:"max_businesses"`
+		MaxBranches   *int `json:"max_branches"`
+		MaxUsers      *int `json:"max_users"`
+	}
+	if err := DecodeJSON(w, r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
+		return
+	}
+	if err := h.authService.AdminUpdateFirmQuotas(r.Context(), ac.UserID, ac.Email, ac.Role, firmID, req.MaxBusinesses, req.MaxBranches, req.MaxUsers); err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+}
+
 // AdminListUsers handles GET /api/v1/admin/users for Product Owner user status monitoring.
 func (h *AuthHandler) AdminListUsers(w http.ResponseWriter, r *http.Request) {
 	users, err := h.authService.ListAllPlatformUsers(r.Context())

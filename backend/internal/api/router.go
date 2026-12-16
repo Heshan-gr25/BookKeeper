@@ -147,6 +147,8 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 				r.With(middleware.RequirePermission(models.PermFirmsManage)).
 					Post("/admin/firms", deps.AuthHandler.AdminCreateFirm)
 				r.With(middleware.RequirePermission(models.PermFirmsManage)).
+					Patch("/admin/firms/{id}/quotas", deps.AuthHandler.AdminUpdateFirmQuotas)
+				r.With(middleware.RequirePermission(models.PermFirmsManage)).
 					Get("/admin/users", deps.AuthHandler.AdminListUsers)
 				r.With(middleware.RequirePermission(models.PermFirmsManage)).
 					Post("/admin/users", deps.AuthHandler.AdminCreateUser)
