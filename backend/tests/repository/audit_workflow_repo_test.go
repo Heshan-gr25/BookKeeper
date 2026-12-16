@@ -2,6 +2,7 @@ package repository_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -78,7 +79,7 @@ func TestJournalAuditFailureRollsBackTransition(t *testing.T) {
 	fixture := createApprovalFixture(t, ctx, db, "audit-rollback")
 	approvalRepo := repository.NewApprovalRepository(db)
 	journalService := service.NewJournalService(
-		repository.NewJournalRepository(db), nil, service.NewApprovalService(approvalRepo),
+		repository.NewJournalRepository(db), service.NewApprovalService(approvalRepo),
 	)
 	if _, err := journalService.SubmitJournalEntry(
 		ctx, fixture.creatorID, fixture.tenantID, fixture.entry.ID, "creator@example.test", models.RoleBranchAdmin,
@@ -118,6 +119,31 @@ func TestJournalAuditFailureRollsBackTransition(t *testing.T) {
 	}
 }
 
+func TestJournalAuditFailureRollsBackCreation(t *testing.T) {
+	db := connectWorkflowTestDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	fixture := createApprovalFixture(t, ctx, db, "audit-create-rollback")
+
+	entry := *fixture.entry
+	entry.LineItems = append([]models.JournalLineItem(nil), fixture.entry.LineItems...)
+	audit := &models.AuditLog{
+		TenantID:     fixture.tenantID,
+		EventType:    "ACC.JOURNAL_CREATED",
+		ActorID:      &fixture.creatorID,
+		ResourceType: "journal_entry",
+		Action:       "invalid-action",
+		Status:       "success",
+	}
+	if err := repository.NewJournalRepository(db).CreateWithAudit(ctx, &entry, audit); err == nil {
+		t.Fatal("journal creation succeeded despite audit persistence failure")
+	}
+
+	if _, err := repository.NewJournalRepository(db).FindByID(ctx, fixture.tenantID, entry.ID); !errors.Is(err, repository.ErrNotFound) {
+		t.Fatalf("journal persisted after audit failure: find error = %v, want not found", err)
+	}
+}
+
 func TestJournalWorkflowAuditActionsUseUppercaseVocabulary(t *testing.T) {
 	db := connectWorkflowTestDB(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -125,7 +151,7 @@ func TestJournalWorkflowAuditActionsUseUppercaseVocabulary(t *testing.T) {
 	fixture := createApprovalFixture(t, ctx, db, "audit-actions")
 	approvalRepo := repository.NewApprovalRepository(db)
 	journalService := service.NewJournalService(
-		repository.NewJournalRepository(db), nil, service.NewApprovalService(approvalRepo),
+		repository.NewJournalRepository(db), service.NewApprovalService(approvalRepo),
 	)
 	if _, err := journalService.SubmitJournalEntry(
 		ctx, fixture.creatorID, fixture.tenantID, fixture.entry.ID, "creator@example.test", models.RoleBranchAdmin,

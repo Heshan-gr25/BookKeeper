@@ -20,6 +20,7 @@ var (
 // JournalStore scopes journal reads and writes to tenantID.
 type JournalStore interface {
 	Create(context.Context, *models.JournalEntry) error
+	CreateWithAudit(context.Context, *models.JournalEntry, *models.AuditLog) error
 	FindByID(context.Context, uuid.UUID, uuid.UUID) (*models.JournalEntry, error)
 }
 
@@ -27,12 +28,11 @@ type JournalStore interface {
 // lifecycle transitions, and audit events. HTTP handlers should call this layer.
 type JournalService struct {
 	journals JournalStore
-	audit    AuditLogger
 	workflow JournalApprovalWorkflow
 }
 
-func NewJournalService(journals JournalStore, audit AuditLogger, workflow JournalApprovalWorkflow) *JournalService {
-	return &JournalService{journals: journals, audit: audit, workflow: workflow}
+func NewJournalService(journals JournalStore, workflow JournalApprovalWorkflow) *JournalService {
+	return &JournalService{journals: journals, workflow: workflow}
 }
 
 // CreateJournalEntry creates a balanced draft in the authenticated tenant. Tenant and
@@ -56,10 +56,7 @@ func (s *JournalService) CreateJournalEntry(
 	if err := entry.ValidateForSubmission(); err != nil {
 		return nil, err
 	}
-	if err := s.journals.Create(ctx, entry); err != nil {
-		return nil, err
-	}
-	if err := s.logAccountingAudit(ctx, tenantID, actorID, actorEmail, actorRole, "ACC.JOURNAL_CREATED", entry, "CREATE"); err != nil {
+	if err := s.journals.CreateWithAudit(ctx, entry, journalCreatedAudit(tenantID, actorID, actorEmail, actorRole, entry)); err != nil {
 		return nil, err
 	}
 	return entry, nil
@@ -141,34 +138,30 @@ func (s *JournalService) transition(
 	return s.journals.FindByID(ctx, tenantID, entryID)
 }
 
-func (s *JournalService) logAccountingAudit(
-	ctx context.Context,
+func journalCreatedAudit(
 	tenantID, actorID uuid.UUID,
-	email, role, eventType string,
+	email, role string,
 	entry *models.JournalEntry,
-	action string,
-) error {
-	if s.audit == nil {
-		return nil
-	}
-	return s.audit.Log(ctx, &models.AuditLog{
+) *models.AuditLog {
+	debits, credits := entry.CalculateTotals()
+	return &models.AuditLog{
 		TenantID:     tenantID,
 		ActorID:      &actorID,
 		ActorEmail:   strings.TrimSpace(email),
 		ActorRole:    role,
-		EventType:    eventType,
+		EventType:    "ACC.JOURNAL_CREATED",
 		ResourceType: "journal_entry",
 		ResourceID:   entry.ID.String(),
-		Action:       action,
+		Action:       "CREATE",
 		Status:       "success",
 		Metadata: map[string]any{
 			"book_id":       entry.BookID.String(),
 			"reference":     entry.Reference,
-			"total_debits":  entry.TotalDebits.StringFixed(2),
-			"total_credits": entry.TotalCredits.StringFixed(2),
+			"total_debits":  debits.StringFixed(2),
+			"total_credits": credits.StringFixed(2),
 			"state":         entry.State,
 		},
-	})
+	}
 }
 
 var _ JournalStore = (*repository.JournalRepository)(nil)

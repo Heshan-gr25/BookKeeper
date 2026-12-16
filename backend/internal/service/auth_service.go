@@ -210,6 +210,12 @@ func (s *AuthService) Refresh(ctx context.Context, rawRefreshToken string) (*Aut
 	if err != nil || user.Status != "active" {
 		return nil, ErrUserInactive
 	}
+	if _, err := s.repo.VerifyAccessIdentity(ctx, user.ID, tenant.ID, user.Role); err != nil {
+		if errors.Is(err, models.ErrStaleAccessIdentity) {
+			return nil, ErrTenantInactive
+		}
+		return nil, err
+	}
 
 	return s.issueTokens(ctx, tenant, user)
 }

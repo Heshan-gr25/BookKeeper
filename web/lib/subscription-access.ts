@@ -43,9 +43,6 @@ export function getWorkspaceAccessState(
   if (paymentRequired || (subscription && (subscription.read_only || subscription.status !== "active"))) {
     return { kind: "read-only", canWrite: false, canUseApprovalWorkflow: false };
   }
-  if (!subscription) {
-    return { kind: "missing", canWrite: false, canUseApprovalWorkflow: false };
-  }
   const forbidden = errors.find((item) => getErrorStatus(item) === 403);
   if (forbidden) {
     return isFeatureDenied(forbidden)
@@ -55,6 +52,9 @@ export function getWorkspaceAccessState(
   const requestError = errors.find(Boolean);
   if (requestError) {
     return { kind: "unavailable", canWrite: false, canUseApprovalWorkflow: false };
+  }
+  if (!subscription) {
+    return { kind: "missing", canWrite: false, canUseApprovalWorkflow: false };
   }
   return { kind: "writable", canWrite: true, canUseApprovalWorkflow: true };
 }

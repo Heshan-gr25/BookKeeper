@@ -22,6 +22,18 @@ func NewJournalRepository(db *database.DB) *JournalRepository {
 
 // Create inserts a balanced draft journal entry and all lines in one transaction.
 func (r *JournalRepository) Create(ctx context.Context, entry *models.JournalEntry) error {
+	return r.create(ctx, entry, nil)
+}
+
+// CreateWithAudit persists a journal entry and its required audit event atomically.
+func (r *JournalRepository) CreateWithAudit(ctx context.Context, entry *models.JournalEntry, audit *models.AuditLog) error {
+	if audit == nil {
+		return errors.New("journal audit entry is required")
+	}
+	return r.create(ctx, entry, audit)
+}
+
+func (r *JournalRepository) create(ctx context.Context, entry *models.JournalEntry, audit *models.AuditLog) error {
 	if err := entry.ValidateForSubmission(); err != nil {
 		return err
 	}
@@ -51,7 +63,15 @@ func (r *JournalRepository) Create(ctx context.Context, entry *models.JournalEnt
 			return errors.New("one or more accounts are missing, inactive, or belong to another tenant")
 		}
 
-		return createJournalEntry(ctx, tx, entry)
+		if err := createJournalEntry(ctx, tx, entry); err != nil {
+			return err
+		}
+		if audit == nil {
+			return nil
+		}
+		audit.TenantID = entry.TenantID
+		audit.ResourceID = entry.ID.String()
+		return appendAuditTx(ctx, tx, audit)
 	})
 }
 
