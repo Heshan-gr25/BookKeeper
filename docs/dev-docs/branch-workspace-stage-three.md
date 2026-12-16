@@ -52,6 +52,27 @@ No financial mutation was sent during automated verification. Browser fixtures a
 5. Bank reconciliation and cash-flow accuracy remain outside the frontend-only scope.
 6. Native browser zoom, physical-device testing and complete screen-reader testing remain unverified.
 
+## Final integration fix pass
+
+The final integration pass removed remaining frontend precision and stale-state risks without changing the accounting API or database behavior.
+
+- Workspace mutations now invalidate the complete workspace query group after success, so invoices, customers, accounts, journals and related records refresh instead of retaining stale list state.
+- Journal draft totals and balanced-entry checks use exact cent strings. The submitted journal line amounts are normalized to two decimal places rather than converted through floating-point `Number` arithmetic.
+- Invoice draft totals use exact cent arithmetic for quantity, unit price and tax percentage. Submitted unit prices and tax rates are normalized to decimal strings and retain two-decimal precision.
+- Journal entry and invoice creation routes now present explicit subscription and role gates for `journal:write` or `sales:write` where applicable.
+- Rejection prompts for journal entries and approval requests now use `BranchDialog` forms with required reasons and keyboard/mobile-friendly controls.
+- Native `window.prompt` and `parseFloat`/`toFixed` flows were removed from the changed journal, invoice, approval and bill paths.
+- The exact-cent and payment-normalization unit tests pass.
+
+Final integration verification:
+
+- Frontend TypeScript passed.
+- Vitest passed 110 tests across 12 test files.
+- Production build passed.
+- Lint passed with no errors; existing diagnostics remain informational/style warnings.
+- Docker rebuilt and the frontend container returned HTTP 200.
+- `origin/develop` is an ancestor of the task branch; no merge or upstream conflict was introduced.
+
 ## Design and security gate
 
 The backend, migrations, API contracts, accounting calculations and authorization rules remain unchanged. Existing shared global colors and component defaults remain in use. Green primary actions and existing StatusBadge semantics are preserved. Remaining changes are confined to branch frontend routes and a shared branch payment dialog.

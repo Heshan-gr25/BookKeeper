@@ -7,6 +7,13 @@ import {
   reportRange,
   selectedBook,
   writableBooks,
+  centsAdd,
+  centsMultiply,
+  centsSubtract,
+  centsForTax,
+  centsToDecimal,
+  decimalToCents,
+  taxPercentToBasisPoints,
 } from "../features/workspace/branch-books";
 import { listWorkspaceTransactions } from "../lib/api/workspace";
 import { transactionDraftSchema } from "../lib/validation/schemas";
@@ -93,6 +100,17 @@ describe("branch books", () => {
     expect(writableBooks({ ...user, role: "salesperson" }, available).map((b) => b.value)).toEqual(["sales"]);
     expect(writableBooks({ ...user, permissions: ["bank:reconcile"] }, available)).toEqual([]);
     expect(writableBooks(user, [])).toEqual([]);
+  });
+
+  it("calculates invoice and journal totals as exact cent strings", () => {
+    expect(decimalToCents("9999999999999.99")).toBe("999999999999999");
+    expect(centsToDecimal("999999999999999")).toBe("9999999999999.99");
+    expect(centsAdd("100", "25")).toBe("125");
+    expect(centsSubtract("125", "25")).toBe("100");
+    expect(centsMultiply("125", "3")).toBe("375");
+    expect(centsForTax("10000", "1500")).toBe("1500");
+    expect(centsForTax("1", "5000")).toBe("1");
+    expect(taxPercentToBasisPoints("15.25")).toBe("1525");
   });
 
   it("keeps post-save feedback scoped to user, branch and book", () => {
