@@ -47,7 +47,6 @@ export type WorkflowAction =
   | "chart-account"
   | "opening-import"
   | "bank-transaction"
-  | "bank-statement-import"
   | "petty-allocation"
   | "petty-expense"
   | "petty-replenishment"
@@ -509,7 +508,6 @@ export const moduleRows: Record<string, { columns: string[]; rows: string[][] }>
   "Journal entries": { columns: ["Reference", "Description", "Date", "State", "Amount"], rows: [] },
   "Approval queue": { columns: ["Reference", "Description", "Submitted", "Decision", "Amount"], rows: [] },
   "Chart of accounts": { columns: ["Code", "Account", "Type", "Balance", "Status"], rows: [] },
-  "Bank reconciliation": { columns: ["Statement date", "Description", "Reference", "Book status", "Amount"], rows: [] },
   Invoices: { columns: ["Invoice", "Customer", "Issued", "Due date", "Status", "Total", "Paid", "Outstanding"], rows: [] },
   Customers: { columns: ["Customer", "Contact", "Open invoices", "Outstanding", "Credit limit", "Status"], rows: [] },
   Suppliers: { columns: ["Supplier", "Contact", "Open bills", "Outstanding", "Status"], rows: [] },
@@ -702,13 +700,6 @@ export const workflowSpecs: Record<WorkflowAction, WorkflowSpec> = {
       { key: "amount", label: "Amount (LKR)", type: "number", required: true, step: "0.01" },
       { key: "reference", label: "Reference", required: true },
       { key: "description", label: "Description", type: "textarea", required: true },
-    ],
-  },
-  "bank-statement-import": {
-    title: "Import bank statement", targetPage: "Bank reconciliation", status: "For review",
-    fields: [
-      { key: "account", label: "Bank account", type: "select", required: true, options: ["Commercial Bank · 4821", "Sampath Bank · 1904"] },
-      { key: "file", label: "Statement CSV", type: "file", required: true, accept: ".csv,text/csv" },
     ],
   },
   "petty-allocation": {
@@ -940,7 +931,6 @@ export const pageActionDefinitions: Record<string, { label: string; action: Work
     { label: "Import opening balances", action: "opening-import" },
   ],
   "Bank book": [{ label: "Record transaction", action: "bank-transaction" }],
-  "Bank reconciliation": [{ label: "Import statement CSV", action: "bank-statement-import" }],
   Invoices: [
     { label: "Create invoice", action: "invoice" },
     { label: "Record payment", action: "invoice-payment" },
@@ -1047,7 +1037,6 @@ export function rowActionText(page: string, row: string[], roleTitle: string) {
     return "View details";
   }
   if (page === "Month-end close") return row[2] === "Completed" ? "Complete" : "Mark complete";
-  if (page === "Bank reconciliation" && row[3] !== "Matched") return "Match transaction";
   if (page === "Invoices") {
     const status = row[4]?.toLowerCase() ?? "";
     if (status === "draft") return "Send invoice";

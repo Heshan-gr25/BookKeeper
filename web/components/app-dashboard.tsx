@@ -737,11 +737,6 @@ export default function AppDashboard() {
       setToast("That account code already exists in this preview.");
       return;
     }
-    if (workflowDialog === "bank-statement-import" && file) {
-      await importCsvFile(file, values.account);
-      setWorkflowDialog(null);
-      return;
-    }
     if (workflowDialog === "opening-import" && file) {
       const content = await file.text();
       const lines = content.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
