@@ -557,11 +557,16 @@ export default function AppDashboard() {
     if (!signedIn || typeof window === "undefined") return;
     const requestedPage = new URLSearchParams(window.location.search).get("page");
     if (requestedPage && rolePages.includes(requestedPage)) {
+      const targetRoute = getRouteForNavLabel(requestedPage);
+      if (targetRoute && targetRoute !== "/") {
+        router.replace(targetRoute);
+        return;
+      }
       setActivePage(requestedPage);
     } else if (!requestedPage) {
       setActivePage("Dashboard");
     }
-  }, [signedIn, rolePages]);
+  }, [signedIn, rolePages, router]);
 
   function showPage(label: string) {
     if (!rolePages.includes(label)) {
