@@ -56,6 +56,36 @@ func (s *AuditService) List(ctx context.Context, tenantID uuid.UUID, filter mode
 	return s.repo.List(ctx, tenantID, filter)
 }
 
+// ListForRole returns audit events across all tenants for product_owner, or the actor's subtree otherwise.
+func (s *AuditService) ListForRole(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	role string,
+	filter models.AuditFilter,
+) ([]*models.AuditLog, error) {
+	if role == models.RoleProductOwner {
+		if allLister, ok := s.hierarchy.(interface {
+			ListAllTenants(context.Context) ([]*models.Tenant, error)
+		}); ok {
+			tenants, err := allLister.ListAllTenants(ctx)
+			if err != nil {
+				return nil, err
+			}
+			tenantIDs := make([]uuid.UUID, 0, len(tenants))
+			for _, tenant := range tenants {
+				if tenant != nil {
+					tenantIDs = append(tenantIDs, tenant.ID)
+				}
+			}
+			if len(tenantIDs) == 0 {
+				return []*models.AuditLog{}, nil
+			}
+			return s.repo.ListForTenants(ctx, tenantID, tenantIDs, filter)
+		}
+	}
+	return s.ListForActor(ctx, tenantID, filter)
+}
+
 // ListForActor returns audit events for the authenticated tenant and its descendants.
 func (s *AuditService) ListForActor(
 	ctx context.Context,

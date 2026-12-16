@@ -385,8 +385,11 @@ func (s *AuthService) GetProfile(ctx context.Context, tenantID, userID uuid.UUID
 	return user, tenant, nil
 }
 
-// ListTenants returns the caller's tenant and all descendant businesses/branches.
-func (s *AuthService) ListTenants(ctx context.Context, rootTenantID uuid.UUID) ([]*models.Tenant, error) {
+// ListTenants returns all platform tenants for product_owner, or the caller's tenant and descendants otherwise.
+func (s *AuthService) ListTenants(ctx context.Context, actorRole string, rootTenantID uuid.UUID) ([]*models.Tenant, error) {
+	if actorRole == models.RoleProductOwner {
+		return s.repo.ListAllTenants(ctx)
+	}
 	return s.repo.ListTenantsInHierarchy(ctx, rootTenantID)
 }
 
@@ -441,8 +444,14 @@ func (s *AuthService) CreateChildTenant(ctx context.Context, actorID uuid.UUID, 
 	})
 }
 
-// ListUsers lists users in actorTenantID or a verified descendant targetTenantID.
-func (s *AuthService) ListUsers(ctx context.Context, actorTenantID uuid.UUID, targetTenantID *uuid.UUID) ([]*models.User, error) {
+// ListUsers lists users in actorTenantID or a verified descendant targetTenantID (or all platform users for product_owner).
+func (s *AuthService) ListUsers(ctx context.Context, actorRole string, actorTenantID uuid.UUID, targetTenantID *uuid.UUID) ([]*models.User, error) {
+	if actorRole == models.RoleProductOwner {
+		if targetTenantID != nil {
+			return s.repo.ListDescendantUsers(ctx, *targetTenantID)
+		}
+		return s.repo.ListAllPlatformUsers(ctx)
+	}
 	if targetTenantID != nil {
 		allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, *targetTenantID)
 		if err != nil {
@@ -508,12 +517,14 @@ func (s *AuthService) CreateUser(ctx context.Context, actorID uuid.UUID, actorEm
 	// Step 2: Default to the caller's tenant, or verify that a requested child branch belongs to their hierarchy.
 	targetTenant := actorTenantID
 	if in.TargetTenantID != nil {
-		allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, *in.TargetTenantID)
-		if err != nil {
-			return nil, err
-		}
-		if !allowed {
-			return nil, ErrForbiddenTenant
+		if actorRole != models.RoleProductOwner {
+			allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, *in.TargetTenantID)
+			if err != nil {
+				return nil, err
+			}
+			if !allowed {
+				return nil, ErrForbiddenTenant
+			}
 		}
 		targetTenant = *in.TargetTenantID
 	}
@@ -559,7 +570,13 @@ func (s *AuthService) UpdateUserStatus(ctx context.Context, actorID uuid.UUID, a
 		return nil, ErrForbiddenRole
 	}
 
-	target, err := s.repo.FindUserByIDInHierarchy(ctx, actorTenantID, targetUserID)
+	var target *models.User
+	var err error
+	if actorRole == models.RoleProductOwner {
+		target, err = s.repo.FindUserByIDPlatform(ctx, targetUserID)
+	} else {
+		target, err = s.repo.FindUserByIDInHierarchy(ctx, actorTenantID, targetUserID)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -598,7 +615,13 @@ func (s *AuthService) UpdateUserRole(ctx context.Context, actorID uuid.UUID, act
 		return nil, ErrForbiddenRole
 	}
 
-	target, err := s.repo.FindUserByIDInHierarchy(ctx, actorTenantID, targetUserID)
+	var target *models.User
+	var err error
+	if actorRole == models.RoleProductOwner {
+		target, err = s.repo.FindUserByIDPlatform(ctx, targetUserID)
+	} else {
+		target, err = s.repo.FindUserByIDInHierarchy(ctx, actorTenantID, targetUserID)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -814,12 +837,14 @@ func (s *AuthService) TenantResetUserPassword(
 	if err != nil {
 		return err
 	}
-	allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, targetTenantID)
-	if err != nil {
-		return err
-	}
-	if !allowed {
-		return ErrForbiddenTenant
+	if actorRole != models.RoleProductOwner {
+		allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, targetTenantID)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return ErrForbiddenTenant
+		}
 	}
 	if !models.CanManageRole(actorRole, targetRole) {
 		return ErrForbiddenRole
@@ -858,16 +883,18 @@ func (s *AuthService) TenantReassignUserBranch(
 	if err != nil {
 		return err
 	}
-	inScopeCurrent, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, currentTenantID)
-	if err != nil {
-		return err
-	}
-	inScopeDest, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, destTenantID)
-	if err != nil {
-		return err
-	}
-	if !inScopeCurrent || !inScopeDest {
-		return ErrForbiddenTenant
+	if actorRole != models.RoleProductOwner {
+		inScopeCurrent, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, currentTenantID)
+		if err != nil {
+			return err
+		}
+		inScopeDest, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, destTenantID)
+		if err != nil {
+			return err
+		}
+		if !inScopeCurrent || !inScopeDest {
+			return ErrForbiddenTenant
+		}
 	}
 	if !models.CanManageRole(actorRole, targetRole) {
 		return ErrForbiddenRole
@@ -1171,15 +1198,17 @@ func (s *AuthService) Invite(ctx context.Context, actor, tenant, id uuid.UUID, e
 }
 
 func (s *AuthService) CheckApprovalBranch(ctx context.Context, root, branch uuid.UUID, role string) error {
-	if role != models.RoleFirmAdmin && role != models.RoleBusinessOwner {
+	if role != models.RoleProductOwner && role != models.RoleFirmAdmin && role != models.RoleBusinessOwner {
 		return ErrForbiddenRole
 	}
-	allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, root, branch)
-	if err != nil {
-		return err
-	}
-	if !allowed {
-		return ErrForbiddenTenant
+	if role != models.RoleProductOwner {
+		allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, root, branch)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return ErrForbiddenTenant
+		}
 	}
 	return s.validateAssignment(ctx, branch, models.RoleBranchAdmin)
 }

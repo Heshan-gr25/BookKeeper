@@ -32,7 +32,7 @@ func (h *AuditHandler) List(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 
-	logs, err := h.auditService.ListForActor(r.Context(), ac.TenantID, models.AuditFilter{
+	logs, err := h.auditService.ListForRole(r.Context(), ac.TenantID, ac.Role, models.AuditFilter{
 		EventType:    r.URL.Query().Get("event_type"),
 		ResourceType: r.URL.Query().Get("resource_type"),
 		Limit:        limit,

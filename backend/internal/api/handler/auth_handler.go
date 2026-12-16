@@ -209,7 +209,7 @@ func (h *AuthHandler) ListTenants(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tenants, err := h.authService.ListTenants(r.Context(), ac.TenantID)
+	tenants, err := h.authService.ListTenants(r.Context(), ac.Role, ac.TenantID)
 	if err != nil {
 		HandleServiceError(w, err)
 		return
@@ -261,7 +261,7 @@ func (h *AuthHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
 		targetTenantID = &parsed
 	}
 
-	users, err := h.authService.ListUsers(r.Context(), ac.TenantID, targetTenantID)
+	users, err := h.authService.ListUsers(r.Context(), ac.Role, ac.TenantID, targetTenantID)
 	if err != nil {
 		HandleServiceError(w, err)
 		return

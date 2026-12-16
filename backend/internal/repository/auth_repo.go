@@ -751,6 +751,62 @@ func (r *AuthRepository) UpdateTenantStatus(ctx context.Context, tenantID uuid.U
 	return tenant, nil
 }
 
+// ListAllTenants returns all tenants across the platform (owner, firms, businesses, branches) for Product Owner.
+func (r *AuthRepository) ListAllTenants(ctx context.Context) ([]*models.Tenant, error) {
+	rows, err := r.db.Pool.Query(ctx, `
+		SELECT id, type, name, parent_id, domain, status, metadata, created_at, updated_at
+		FROM tenants
+		ORDER BY created_at ASC
+		LIMIT 1000
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var tenants []*models.Tenant
+	for rows.Next() {
+		t := &models.Tenant{}
+		var metaBytes []byte
+		if err := rows.Scan(
+			&t.ID, &t.Type, &t.Name, &t.ParentID,
+			&t.Domain, &t.Status, &metaBytes, &t.CreatedAt, &t.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(metaBytes, &t.Metadata)
+		tenants = append(tenants, t)
+	}
+	return tenants, rows.Err()
+}
+
+// FindUserByIDPlatform looks up any user across all tenants (used by Product Owner).
+func (r *AuthRepository) FindUserByIDPlatform(ctx context.Context, userID uuid.UUID) (*models.User, error) {
+	tx, beginErr := r.db.BeginIdentityTx(ctx)
+	if beginErr != nil {
+		return nil, beginErr
+	}
+	defer tx.Rollback(ctx)
+	u := &models.User{}
+	err := tx.QueryRow(ctx, `
+		SELECT id, tenant_id, email, password_hash, role, status,
+		       failed_login_attempts, locked_until, must_change_password, created_at, last_login_at
+		FROM users
+		WHERE id = $1
+	`, userID).Scan(
+		&u.ID, &u.TenantID, &u.Email, &u.PasswordHash, &u.Role, &u.Status,
+		&u.FailedLoginAttempts, &u.LockedUntil, &u.MustChangePassword, &u.CreatedAt, &u.LastLoginAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	u.Permissions = models.PermissionsForRole(u.Role)
+	return u, nil
+}
+
 // ListAllFirms returns all Firm-level tenants across the platform (Product Owner backoffice).
 func (r *AuthRepository) ListAllFirms(ctx context.Context) ([]*models.Tenant, error) {
 	rows, err := r.db.Pool.Query(ctx, `
