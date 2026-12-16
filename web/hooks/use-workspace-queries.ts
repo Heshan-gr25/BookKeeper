@@ -28,7 +28,6 @@ import {
   listWorkspaceJournals,
   getWorkspaceSubscription,
   getCashFlowReport,
-  getProfitAndLossReport,
   listWorkspaceTenants,
   listWorkspaceTransactions,
   listWorkspaceUsers,
@@ -94,13 +93,6 @@ export function useWorkspaceTransactions(accessToken: string | null, params?: Pa
     queryKey: [...workspaceKeys.transactions(params), scope],
     queryFn: () => listWorkspaceTransactions(accessToken!, params),
     enabled: Boolean(accessToken),
-  });
-}
-
-export function useBranchIncome(token: string | null, scope: string, from: string, to: string) {
-  return useQuery({
-    queryKey: [...workspaceKeys.all, "posted-income", scope, from, to],
-    queryFn: token ? () => getProfitAndLossReport(token, from, to) : skipToken,
   });
 }
 

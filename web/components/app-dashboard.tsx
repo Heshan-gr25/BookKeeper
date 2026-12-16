@@ -85,7 +85,6 @@ import {
   getPageActions,
   getReportDateRange,
   getRouteForNavLabel,
-  initialActivity,
   initialsFromEmail,
   mapApiRoleToUserRole,
   moduleRows,
@@ -110,7 +109,14 @@ export default function AppDashboard() {
   const signedIn = authUser !== null;
   const role: UserRole = authUser ? mapApiRoleToUserRole(authUser.role) : "Viewer";
   const [activePage, setActivePage] = useState("Dashboard");
-  const [, setActivity] = useState(initialActivity);
+  const previewScope = authUser?.tenant_id + ":" + authUser?.id + ":" + role;
+  const [previews, setPreviews] = useState<{scope: string; records: ActivityItem[]}>({scope: "", records: []});
+  function recordPreview(item: ActivityItem) {
+    setPreviews(previous => ({
+      scope: previewScope,
+      records: [item, ...(previous.scope === previewScope ? previous.records : [])].slice(0, 5),
+    }));
+  }
   const [overview, setOverview] = useState<OverviewData>();
   const [previewModules, setPreviewModules] = useState(moduleRows);
   const [previewCashFlowExpenses, setPreviewCashFlowExpenses] = useState<CashFlowRecord[]>([]);
@@ -212,6 +218,9 @@ export default function AppDashboard() {
           scope: authUser?.tenant_id + ":" + authUser?.id,
           accounts: "unavailable" in accountsRes ? undefined : liveAccounts,
           invoiceCount: invoicesRes.pagination?.total,
+          issuedCount: invoicesRes.pagination?.offset === 0 && invoicesRes.pagination.total === liveInvoices.length
+            ? liveInvoices.filter(invoice => ["sent", "partial", "paid"].includes(invoice.status)).length
+            : undefined,
           transactionCount: txRes.pagination?.total,
           transactions: "unavailable" in txRes ? undefined : liveTx,
         });
@@ -572,7 +581,7 @@ export default function AppDashboard() {
         status: `${status} · preview`,
         kind: spec.activityKind,
       };
-      setActivity((current) => [activityItem, ...current]);
+      recordPreview(activityItem);
     }
   }
 
@@ -1179,7 +1188,7 @@ export default function AppDashboard() {
       status: isInvoice && invoiceType === "Cash" ? "Paid · preview only" : "Draft · preview only",
       kind: isInvoice ? "Invoice" : isSale ? "Payment" : "Expense",
     };
-    setActivity((current) => [newItem, ...current]);
+    recordPreview(newItem);
     if (isInvoice) {
       const invoiceStatus = invoiceType === "Cash" ? "Paid" : "Draft";
       const paidAmount = invoiceType === "Cash" ? numericAmount : 0;
@@ -1285,6 +1294,7 @@ export default function AppDashboard() {
               role={role}
               loading={liveLoading}
               data={overview}
+              previews={previews.scope === previewScope ? previews.records : []}
               writable={workspaceAccessState.canWrite}
               navigate={showPage}
               workflow={startWorkflow}

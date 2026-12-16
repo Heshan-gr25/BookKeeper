@@ -2,10 +2,11 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Activity, BookOpen, FileText, Wallet, type LucideIcon } from "lucide-react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
-import { useBranchIncome, usePendingJournalCount, usePostedBookFlow } from "@/hooks/use-workspace-queries";
+import { usePendingJournalCount, usePostedBookFlow } from "@/hooks/use-workspace-queries";
 import {
   formatDashboardDate,
   canUseAction,
+  type ActivityItem,
   type ActionKind,
   type WorkflowAction,
   type UserRole,
@@ -28,6 +29,7 @@ export interface OverviewData {
   accounts?: WorkspaceAccountItem[];
   transactions?: WorkspaceTransactionItem[];
   invoiceCount?: number;
+  issuedCount?: number;
   transactionCount?: number;
 }
 
@@ -58,17 +60,18 @@ function Metric({
   );
 }
 
-function PostedFlow({ report }: { report?: CashFlowReport }) {
+function PostedJournalChart({ report }: { report?: CashFlowReport }) {
   if (
     !report ||
     !Array.isArray(report.books) ||
+    !report.books.length ||
     report.books.some((line) => [line.inflows, line.outflows].some((value) => !/^\d+(\.\d+)?$/.test(value)))
   ) {
     return <p>Book totals unavailable.</p>;
   }
   // Only the drawing coordinates use numbers. Labels always use the API decimal strings.
   const max = Math.max(0, ...report.books.flatMap((line) => [Number(line.inflows), Number(line.outflows)]));
-  if (!max) return <p className="py-3">No posted movements in this period.</p>;
+  if (!max) return <p className="py-3">No posted journal amounts in this period.</p>;
   return (
     <div className="space-y-4 text-sm">
       <div className="chart-legend flex-wrap! mb-3!">
@@ -178,6 +181,7 @@ export function BranchOverview({
   role,
   loading,
   data,
+  previews,
   writable,
   navigate,
   workflow,
@@ -186,6 +190,7 @@ export function BranchOverview({
   role: UserRole;
   loading: boolean;
   data?: OverviewData;
+  previews: ActivityItem[];
   writable: boolean;
   navigate: (page: string) => void;
   workflow: (action: WorkflowAction | ActionKind) => void;
@@ -193,7 +198,7 @@ export function BranchOverview({
 }) {
   const { user, tenant, accessToken } = useWorkspaceSession();
   const router = useRouter();
-  const [period, setPeriod] = useState("This month");
+  const [period, setPeriod] = useState("Last 6 months");
   const { from, to } = reportRange(period);
   const scope = user?.tenant_id + ":" + user?.id;
   const can = (permission: string) => user?.permissions?.includes(permission);
@@ -202,7 +207,6 @@ export function BranchOverview({
   const sales = accounts || can("sales:write");
   const approvals = can("journal:approve") && ["Accountant", "Branch Admin"].includes(role);
   const pending = usePendingJournalCount(approvals ? accessToken : null, scope);
-  const income = useBranchIncome(reports ? accessToken : null, scope, from, to);
   const flow = usePostedBookFlow(reports ? accessToken : null, scope, from, to);
   const snapshot = data?.scope === scope ? data : undefined;
   const book = selectedBook(user?.role);
@@ -211,9 +215,38 @@ export function BranchOverview({
   const open = () => router.push(register);
   const count = (value?: number) =>
     loading ? "Loading…" : (value?.toLocaleString("en-LK") ?? "Unavailable");
-  const largeAmount = [income.data?.total_income, income.data?.total_expenses].some(
-    (value) => financialValue(value).length > 18,
-  );
+  const unavailable = "Unavailable";
+  const cash = { label: "Cash & bank", note: "Current balance", icon: Wallet, tone: "mint" };
+  const petty = { label: "Petty cash", note: "Current balance", icon: Activity, tone: "rose" };
+  const receivables = {
+    label: "Outstanding invoices",
+    note: "Open receivables",
+    icon: FileText,
+    tone: "lavender",
+  };
+  const billed = { label: "Sales total", note: "Billed sales", icon: BookOpen, tone: "peach" };
+  const metrics =
+    role === "Cashier"
+      ? [
+          { ...cash, label: "Cash on hand" },
+          { label: "Receipts", note: "Cash collected", icon: BookOpen, tone: "lavender" },
+          petty,
+          { label: "Cash closing", note: "Register status", icon: Activity, tone: "peach" },
+        ]
+      : role === "Salesperson"
+        ? [
+            billed,
+            receivables,
+            { label: "Payments received", note: "Invoice collections", icon: Wallet, tone: "mint" },
+            {
+              label: "Invoices",
+              note: "Issued · All dates",
+              icon: Activity,
+              tone: "rose",
+              value: count(snapshot?.issuedCount),
+            },
+          ]
+        : [cash, receivables, billed, petty];
   const assets = snapshot?.accounts?.filter((item) => item.type.toLowerCase() === "asset");
   const preview = (action: WorkflowAction | ActionKind, label: string, permission: string) =>
     writable &&
@@ -255,73 +288,23 @@ export function BranchOverview({
           </Button>
         )}
       </section>
-      {reports && (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-          <span>
-            Posted results · {from} – {to}
-          </span>
-          <CustomSelect
-            ariaLabel="Reporting period"
-            className="w-full! @lg/overview:w-48! [&_.bk-select-trigger]:min-h-11 [&_.bk-select-trigger]:w-full [&_.bk-select-menu]:min-w-full!"
-            align="right"
-            value={period}
-            options={["This month", "Last 6 months", "This year"]}
-            onChange={setPeriod}
-          />
-        </div>
-      )}
       <section
         aria-label="Branch summary"
-        className={
-          largeAmount
-            ? "grid grid-cols-1 gap-4 @2xl/overview:grid-cols-2"
-            : "grid grid-cols-1 gap-4 @lg/overview:grid-cols-2 @4xl/overview:grid-cols-4"
-        }
+        className="grid grid-cols-1 gap-4 @lg/overview:grid-cols-2 @4xl/overview:grid-cols-4"
       >
-        {reports && (
-          <>
-            <Metric
-              icon={Wallet}
-              tone="mint"
-              label="Posted income"
-              note={period}
-              value={
-                income.isPending
-                  ? "Loading…"
-                  : financialValue(income.isError ? null : income.data?.total_income)
-              }
-            />
-            <Metric
-              icon={Activity}
-              tone="peach"
-              label="Posted expenses"
-              note={period}
-              value={
-                income.isPending
-                  ? "Loading…"
-                  : financialValue(income.isError ? null : income.data?.total_expenses)
-              }
-            />
-          </>
-        )}
-        {sales && (
-          <Metric
-            icon={FileText}
-            tone="lavender"
-            label="Invoices"
-            value={count(snapshot?.invoiceCount)}
-            note="All dates · All statuses"
-          />
-        )}
-        <Metric
-          icon={BookOpen}
-          tone="rose"
-          label={book ? bookLabel(book) : "Transactions"}
-          value={count(snapshot?.transactionCount)}
-          note="All dates · All statuses"
-        />
+        {metrics.map((metric) => (
+          <Metric key={metric.label} {...metric} value={"value" in metric ? metric.value : unavailable} />
+        ))}
       </section>
-      {income.isError && <LoadError resource="posted results" retry={() => void income.refetch()} />}
+      <p className="text-sm">
+        Unavailable figures require branch totals or register status that the current reports do not provide.
+      </p>
+      <div className="flex flex-wrap gap-4 text-sm">
+        <span>
+          {book ? bookLabel(book) : "Transactions"} · {count(snapshot?.transactionCount)} across all dates
+        </span>
+        {sales && <span>Invoices · {count(snapshot?.invoiceCount)} across all dates and statuses</span>}
+      </div>
       {approvals &&
         (pending.isError ? (
           <LoadError resource="pending journal count" retry={() => void pending.refetch()} />
@@ -335,7 +318,10 @@ export function BranchOverview({
           </Card>
         ))}
       {role !== "Viewer" && (
-        <section aria-label="Quick actions" className="grid grid-cols-1 gap-2 @lg/overview:flex @lg/overview:flex-wrap">
+        <section
+          aria-label="Quick actions"
+          className="grid grid-cols-1 gap-2 @lg/overview:flex @lg/overview:flex-wrap"
+        >
           {preview("invoice", "New invoice", "sales:write")}
           {preview("cash-sale", "Record sale", "cashbook:write")}
           {preview("expense", "Add expense", "journal:write")}
@@ -369,16 +355,28 @@ export function BranchOverview({
         <section className="grid min-w-0 grid-cols-1 gap-4 @2xl/overview:grid-cols-2">
           {reports && (
             <Card className="min-w-0 space-y-4">
-              <h2 className="font-semibold">Cash flow by book</h2>
+              <h2 className="font-semibold">Cash flow</h2>
+              <p className="text-sm">
+                Cash receipts and payments are unavailable. The report includes both sides of each entry and
+                cannot establish cash movement.
+              </p>
+              <h3 className="font-semibold">Posted journal amounts by book</h3>
+              <CustomSelect
+                ariaLabel="Reporting period"
+                className="w-full! [&_.bk-select-trigger]:min-h-11 [&_.bk-select-trigger]:w-full [&_.bk-select-menu]:min-w-full!"
+                value={period}
+                options={["This month", "Last 6 months", "Last 12 months", "This year"]}
+                onChange={setPeriod}
+              />
               <p className="text-xs">
                 {from} – {to}
               </p>
               {flow.isPending ? (
-                <p role="status">Loading cash flow…</p>
+                <p role="status">Loading posted amounts…</p>
               ) : flow.isError ? (
-                <LoadError resource="cash flow" retry={() => void flow.refetch()} />
+                <LoadError resource="posted amounts" retry={() => void flow.refetch()} />
               ) : (
-                <PostedFlow report={flow.data} />
+                <PostedJournalChart report={flow.data} />
               )}
             </Card>
           )}
@@ -406,6 +404,23 @@ export function BranchOverview({
             {snapshot?.accounts?.length === 0 && preview("chart-account", "Add account", "accounts:manage")}
           </Card>
         </section>
+      )}
+      {previews.length > 0 && (
+        <Card className="min-w-0 space-y-3">
+          <h2 className="font-semibold">Preview activity</h2>
+          <p className="text-sm">Only in this browser view. These items have not been saved or posted.</p>
+          <ul className="space-y-3 text-sm">
+            {previews.map((item, index) => (
+              <li key={item.id + index} className="flex flex-wrap justify-between gap-2">
+                <div>
+                  <strong>{item.title}</strong>
+                  <p>{item.detail}</p>
+                </div>
+                <span className="tabular-nums">Preview · {financialValue(String(item.amount))}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
       )}
       {loading ? (
         <Card role="status">Loading recent activity…</Card>
