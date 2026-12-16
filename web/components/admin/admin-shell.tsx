@@ -84,15 +84,15 @@ export function AdminShell({ children }: { children: ReactNode }) {
     if (!mobileNavOpen) return;
     const desktop = window.matchMedia("(min-width: 64rem)");
     const close = () => setMobileNavOpen(false);
-    const escape = (e: KeyboardEvent) => {
+    const handleEscape = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
     };
     const trigger = menuButton.current;
     closeButton.current?.focus();
-    window.addEventListener("keydown", escape);
+    window.addEventListener("keydown", handleEscape);
     desktop.addEventListener("change", close);
     return () => {
-      window.removeEventListener("keydown", escape);
+      window.removeEventListener("keydown", handleEscape);
       desktop.removeEventListener("change", close);
       if (!desktop.matches) trigger?.focus();
     };
