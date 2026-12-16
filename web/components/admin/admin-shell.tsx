@@ -1,9 +1,9 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
-  BookOpen,
   Building2,
   CreditCard,
   LayoutDashboard,
@@ -216,14 +216,16 @@ export function AdminShell({ children }: { children: ReactNode }) {
           }`}
         >
           <div className="mb-6 flex items-center justify-between px-2">
-            <Link href="/admin" onClick={() => setMobileNavOpen(false)} className="flex items-center gap-2.5">
-              <div className="grid h-9 w-9 place-items-center rounded-[11px] bg-[#07865e] text-white shadow-[0_5px_12px_rgba(7,134,94,0.2)]">
-                <BookOpen className="h-4 w-4" />
-              </div>
-              <div>
-                <p className="text-[16px] font-bold tracking-[-0.03em] text-[#16261e]">Book-Keeper</p>
-                <p className="text-[11px] text-[#6b7d73]">Platform Backoffice</p>
-              </div>
+            <Link href="/admin" onClick={() => setMobileNavOpen(false)} className="flex flex-col items-start gap-0.5">
+              <Image
+                src="/brand/logo.png"
+                alt="Book-Keeper — Finance, in good order"
+                width={2172}
+                height={724}
+                className="h-auto w-[204px]"
+                unoptimized
+              />
+              <span className="pl-1 text-[11px] text-[#6b7d73]">Platform Backoffice</span>
             </Link>
             <button
               type="button"
