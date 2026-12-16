@@ -1,7 +1,5 @@
 "use client";
 
-import { BookOpen } from "lucide-react";
-
 interface WorkspaceLoadingScreenProps {
   label?: string;
   subtitle?: string;
@@ -23,10 +21,9 @@ export function WorkspaceLoadingScreen({
           50% { transform: translateX(65%); }
           100% { transform: translateX(220%); }
         }
-        @keyframes bk-loading-ring {
-          0% { transform: scale(0.95); opacity: 0.45; }
-          70% { transform: scale(1.22); opacity: 0; }
-          100% { transform: scale(1.22); opacity: 0; }
+        @keyframes bk-logo-breathe {
+          0%, 100% { opacity: 1; transform: scale(1); }
+          50% { opacity: 0.88; transform: scale(0.985); }
         }
       `}</style>
 
@@ -37,26 +34,17 @@ export function WorkspaceLoadingScreen({
       />
 
       <div className="relative z-10 flex w-full max-w-[340px] flex-col items-center rounded-2xl border border-[#e3ebe6] bg-white/95 px-8 py-9 text-center shadow-[0_12px_36px_rgba(22,38,30,0.06)] backdrop-blur-sm">
-        {/* Brand mark with smooth expanding pulse ring */}
-        <div className="relative mb-5 flex h-14 w-14 items-center justify-center">
-          <span
-            aria-hidden="true"
-            className="absolute inset-0 rounded-[16px] bg-[#07865e]/25"
-            style={{ animation: "bk-loading-ring 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite" }}
+        {/* Original BookKeeper brand logo */}
+        <div
+          className="mb-6 flex items-center justify-center"
+          style={{ animation: "bk-logo-breathe 2.2s ease-in-out infinite" }}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/brand/logo.png"
+            alt="BookKeeper"
+            className="h-11 w-auto object-contain"
           />
-          <div className="relative grid h-14 w-14 place-items-center rounded-[16px] bg-gradient-to-br from-[#0a9b6d] to-[#06714f] text-white shadow-[0_8px_20px_rgba(7,134,94,0.28)]">
-            <BookOpen size={24} strokeWidth={2.3} />
-          </div>
-        </div>
-
-        {/* Brand wordmark */}
-        <div className="mb-5">
-          <p className="text-[19px] font-bold tracking-[-0.03em] text-[#16261e]">
-            bookkeeper
-          </p>
-          <p className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#6b7d73]">
-            Finance, in good order
-          </p>
         </div>
 
         {/* Smooth sliding indeterminate progress bar */}
