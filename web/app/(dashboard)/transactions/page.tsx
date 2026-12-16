@@ -1,6 +1,6 @@
 "use client";
 
-import { Plus } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Plus, Search, Wallet } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -56,31 +56,63 @@ function BookSummary({ book }: { book: Book }) {
   const report = usePostedBookFlow(accessToken, user?.tenant_id + ":" + user?.id, from, to);
   const totals = report.data?.books?.find((item) => item.book_type === book);
   if (report.isError) return <LoadError resource="posted book totals" retry={() => void report.refetch()} variant="workspace" />;
+
+  const inflows = totals ? financialValue(totals.inflows) : "LKR 0.00";
+  const outflows = totals ? financialValue(totals.outflows) : "LKR 0.00";
+  const net = totals ? financialValue(totals.net_flow) : "LKR 0.00";
+
   return (
-    <Card className="flex flex-wrap items-center justify-between gap-3 text-sm">
-      <div>
-        <strong>{bookLabel(book)} · Posted journal lines</strong>
-        <p>
-          {from} – {to}
-        </p>
-      </div>
-      {report.isPending ? (
-        <span role="status">Loading totals…</span>
-      ) : !totals ? (
-        <span>Totals unavailable</span>
-      ) : (
-        <dl className="flex flex-wrap gap-4 tabular-nums">
-          <div>
-            <dt>Debits</dt>
-            <dd className="font-semibold">{financialValue(totals.inflows)}</dd>
-          </div>
-          <div>
-            <dt>Credits</dt>
-            <dd className="font-semibold">{financialValue(totals.outflows)}</dd>
-          </div>
-        </dl>
-      )}
-    </Card>
+    <section
+      aria-label={`${bookLabel(book)} posted summary`}
+      className="grid grid-cols-1 gap-4 sm:grid-cols-3"
+    >
+      <Card className="flex items-start justify-between gap-3 p-4">
+        <div className="space-y-1">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">
+            Debits / Inflows
+          </p>
+          <p className="font-mono text-lg font-bold tabular-nums text-[#16261e]">
+            {report.isPending ? "Loading…" : inflows}
+          </p>
+          <p className="text-[11px] text-[#7c8982]">{bookLabel(book)} · Posted</p>
+        </div>
+        <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#eaf6ef] text-[#07865e]">
+          <ArrowDownLeft className="h-4 w-4" />
+        </div>
+      </Card>
+
+      <Card className="flex items-start justify-between gap-3 p-4">
+        <div className="space-y-1">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">
+            Credits / Outflows
+          </p>
+          <p className="font-mono text-lg font-bold tabular-nums text-[#16261e]">
+            {report.isPending ? "Loading…" : outflows}
+          </p>
+          <p className="text-[11px] text-[#7c8982]">{bookLabel(book)} · Posted</p>
+        </div>
+        <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#fef3c7] text-[#d97706]">
+          <ArrowUpRight className="h-4 w-4" />
+        </div>
+      </Card>
+
+      <Card className="flex items-start justify-between gap-3 p-4">
+        <div className="space-y-1">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">
+            Net movement
+          </p>
+          <p className="font-mono text-lg font-bold tabular-nums text-[#056b4b]">
+            {report.isPending ? "Loading…" : net}
+          </p>
+          <p className="text-[11px] text-[#7c8982]">
+            {from} – {to}
+          </p>
+        </div>
+        <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#e9f0ec] text-[#16261e]">
+          <Wallet className="h-4 w-4" />
+        </div>
+      </Card>
+    </section>
   );
 }
 
@@ -221,17 +253,20 @@ function Register({
       {book && book !== "sales" && user?.permissions?.includes("reports:view") && <BookSummary book={book} />}
       <Card className="min-w-0 space-y-4">
         <div className="grid min-w-0 items-end gap-3 @2xl/register:grid-cols-[minmax(0,1fr)_12rem_auto]">
-          <label className="grid min-w-0 gap-1 text-sm">
+          <label className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#4a5c53]">
             Search transactions
-            <Input
-              type="search"
-              className="min-h-11 min-w-0"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Reference or description"
-            />
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#829089]" />
+              <Input
+                type="search"
+                className="min-h-11 min-w-0 pl-9"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Reference or description..."
+              />
+            </div>
           </label>
-          <div className="min-w-0 space-y-1 text-sm">
+          <div className="min-w-0 space-y-1.5 text-xs font-semibold text-[#4a5c53]">
             Status
             <CustomSelect
               variant="form"
@@ -242,9 +277,11 @@ function Register({
               onChange={(status) => setFilters((prev) => ({ ...prev, status, offset: 0 }))}
             />
           </div>
-          <Button variant="ghost" className="min-h-11" disabled={!filtered && !search} onClick={clear}>
-            Clear filters
-          </Button>
+          {(filtered || search) && (
+            <Button variant="ghost" className="min-h-11" onClick={clear}>
+              Clear filters
+            </Button>
+          )}
         </div>
         {query.isPending || updating || correcting ? (
           <p role="status" className="py-8">
