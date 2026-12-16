@@ -1020,3 +1020,34 @@ export function listWorkspaceSubscriptionPayments(
     },
   );
 }
+
+export interface ARAgingCustomerRow {
+  customer_id: string;
+  customer_code: string;
+  customer_name: string;
+  current: string;
+  days_1_30: string;
+  days_31_60: string;
+  days_61_90: string;
+  days_90_plus: string;
+  total_outstanding: string;
+}
+
+export interface ARAgingReportResponse {
+  as_of: string;
+  total_current: string;
+  total_overdue: string;
+  total_outstanding: string;
+  customers: ARAgingCustomerRow[];
+}
+
+export function getARAgingReport(
+  accessToken: string,
+  asOf?: string,
+): Promise<ARAgingReportResponse> {
+  const qs = asOf ? `?as_of=${encodeURIComponent(asOf)}` : "";
+  return apiFetch<ARAgingReportResponse>(`/api/v1/reports/ar-aging${qs}`, {
+    authScope: "workspace",
+    accessToken,
+  });
+}

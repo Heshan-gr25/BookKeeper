@@ -788,3 +788,10 @@ func (s *WorkspaceService) PeekNextDocumentNumber(ctx context.Context, tenantID 
 	}
 	return s.repo.PeekNextDocumentNumber(ctx, tenantID, docType)
 }
+
+func (s *WorkspaceService) GetARAgingReport(ctx context.Context, tenantID uuid.UUID, asOf string) (*models.ARAgingReport, error) {
+	if tenantID == uuid.Nil {
+		return nil, ErrInvalidInput
+	}
+	return s.repo.GetARAgingReport(ctx, tenantID, asOf)
+}

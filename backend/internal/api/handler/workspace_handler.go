@@ -783,3 +783,19 @@ func (h *WorkspaceHandler) PeekNextDocumentNumber(w http.ResponseWriter, r *http
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"next_number": nextNumber})
 }
+
+// GetARAgingReport handles GET /api/v1/reports/ar-aging?as_of=YYYY-MM-DD.
+func (h *WorkspaceHandler) GetARAgingReport(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	asOf := r.URL.Query().Get("as_of")
+	report, err := h.workspaceService.GetARAgingReport(r.Context(), ac.TenantID, asOf)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
+}

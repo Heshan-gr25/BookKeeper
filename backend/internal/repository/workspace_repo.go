@@ -1671,3 +1671,70 @@ func resolveTenantShortCode(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) 
 	}
 	return words[0]
 }
+
+// GetARAgingReport aggregates unpaid customer invoices into aging buckets as of a given date.
+func (r *WorkspaceRepository) GetARAgingReport(ctx context.Context, tenantID uuid.UUID, asOf string) (*models.ARAgingReport, error) {
+	if strings.TrimSpace(asOf) == "" {
+		asOf = time.Now().Format("2006-01-02")
+	}
+	report := &models.ARAgingReport{
+		AsOf:             asOf,
+		TotalCurrent:     "0.00",
+		TotalOverdue:     "0.00",
+		TotalOutstanding: "0.00",
+		Customers:        []models.ARAgingCustomerRow{},
+	}
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT
+				c.id,
+				c.code,
+				c.name,
+				COALESCE(SUM(CASE WHEN ($2::date - i.due_date) <= 0 THEN (i.total_amount - i.paid_amount) ELSE 0 END), 0)::numeric(15,2)::text AS current_amt,
+				COALESCE(SUM(CASE WHEN ($2::date - i.due_date) BETWEEN 1 AND 30 THEN (i.total_amount - i.paid_amount) ELSE 0 END), 0)::numeric(15,2)::text AS d1_30,
+				COALESCE(SUM(CASE WHEN ($2::date - i.due_date) BETWEEN 31 AND 60 THEN (i.total_amount - i.paid_amount) ELSE 0 END), 0)::numeric(15,2)::text AS d31_60,
+				COALESCE(SUM(CASE WHEN ($2::date - i.due_date) BETWEEN 61 AND 90 THEN (i.total_amount - i.paid_amount) ELSE 0 END), 0)::numeric(15,2)::text AS d61_90,
+				COALESCE(SUM(CASE WHEN ($2::date - i.due_date) > 90 THEN (i.total_amount - i.paid_amount) ELSE 0 END), 0)::numeric(15,2)::text AS d90_plus,
+				COALESCE(SUM(i.total_amount - i.paid_amount), 0)::numeric(15,2)::text AS total_out
+			FROM invoices i
+			JOIN customers c ON c.id = i.customer_id
+			WHERE i.tenant_id = $1
+			  AND i.status IN ('sent', 'partial', 'overdue')
+			  AND (i.total_amount - i.paid_amount) > 0
+			  AND i.invoice_date <= $2::date
+			GROUP BY c.id, c.code, c.name
+			ORDER BY SUM(i.total_amount - i.paid_amount) DESC, c.name ASC`,
+			tenantID, asOf,
+		)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+
+		var totalCur, totalAll float64
+		for rows.Next() {
+			var row models.ARAgingCustomerRow
+			if err := rows.Scan(
+				&row.CustomerID, &row.CustomerCode, &row.CustomerName,
+				&row.Current, &row.Days1To30, &row.Days31To60, &row.Days61To90, &row.Days90Plus,
+				&row.TotalOutstanding,
+			); err != nil {
+				return err
+			}
+			report.Customers = append(report.Customers, row)
+			var cVal, tVal float64
+			_, _ = fmt.Sscanf(row.Current, "%f", &cVal)
+			_, _ = fmt.Sscanf(row.TotalOutstanding, "%f", &tVal)
+			totalCur += cVal
+			totalAll += tVal
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		report.TotalCurrent = fmt.Sprintf("%.2f", totalCur)
+		report.TotalOverdue = fmt.Sprintf("%.2f", totalAll-totalCur)
+		report.TotalOutstanding = fmt.Sprintf("%.2f", totalAll)
+		return nil
+	})
+	return report, err
+}

@@ -350,3 +350,25 @@ type BankReconciliationSummary struct {
 	UnmatchedCount    int                    `json:"unmatched_count"`
 	MatchedCount      int                    `json:"matched_count"`
 }
+
+// ARAgingCustomerRow represents open invoice aging buckets for one customer.
+type ARAgingCustomerRow struct {
+	CustomerID       uuid.UUID `json:"customer_id"`
+	CustomerCode     string    `json:"customer_code"`
+	CustomerName     string    `json:"customer_name"`
+	Current          string    `json:"current"`
+	Days1To30        string    `json:"days_1_30"`
+	Days31To60       string    `json:"days_31_60"`
+	Days61To90       string    `json:"days_61_90"`
+	Days90Plus       string    `json:"days_90_plus"`
+	TotalOutstanding string    `json:"total_outstanding"`
+}
+
+// ARAgingReport is the response payload for GET /api/v1/reports/ar-aging.
+type ARAgingReport struct {
+	AsOf             string               `json:"as_of"`
+	TotalCurrent     string               `json:"total_current"`
+	TotalOverdue     string               `json:"total_overdue"`
+	TotalOutstanding string               `json:"total_outstanding"`
+	Customers        []ARAgingCustomerRow `json:"customers"`
+}
