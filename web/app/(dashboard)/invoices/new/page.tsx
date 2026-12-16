@@ -86,19 +86,12 @@ export default function NewInvoicePage() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-5 pb-24 md:pb-8">
-      <div>
-        <Link
-          href="/invoices"
-          className="mb-3 inline-flex items-center gap-1.5 text-xs font-semibold text-[#5c6f64] transition-colors hover:text-[#16261e]"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Back to Invoices
-        </Link>
-        <PageHeader
-          title="New invoice"
-          subtitle="Create a customer invoice with line items, tax calculations, and payment terms."
-        />
-      </div>
+      <PageHeader
+        title="New invoice"
+        subtitle="Create a customer invoice with line items, tax calculations, and payment terms."
+        backHref="/invoices"
+        backLabel="Back to Invoices"
+      />
 
       {error && (
         <Card className="border-[#f3c6cc] bg-[#fdf2f4] py-2.5 text-xs font-medium text-[#a32035]">

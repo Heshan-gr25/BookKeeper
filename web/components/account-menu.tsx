@@ -12,6 +12,17 @@ export interface AccountMenuProps {
   onSignOut: () => void | Promise<void>;
 }
 
+function displayNameFromEmail(email: string): string {
+  const local = email.split("@")[0]?.trim() ?? "";
+  if (!local) return email;
+  const parts = local
+    .split(/[._-]+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return email;
+  return parts.map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(" ");
+}
+
 /**
  * Single canonical account anchor shared across both `/` (Firm Workspace)
  * and `/admin` (Product Owner Backoffice).
@@ -24,6 +35,7 @@ export function AccountMenu({
   onOpenSecurity,
   onSignOut,
 }: AccountMenuProps) {
+  const displayName = displayNameFromEmail(email);
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -84,7 +96,7 @@ export function AccountMenu({
           {initials}
         </span>
         <span className="profile-copy top-profile-copy">
-          <strong>{email}</strong>
+          <strong>{displayName}</strong>
           <span>{roleLabel}</span>
         </span>
         <ChevronDown size={15} className="account-menu-chevron" aria-hidden="true" />

@@ -183,7 +183,20 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             <div className="breadcrumb">
               <span>Workspace</span>
               <span className="breadcrumb-divider">/</span>
-              <strong>{activeTitle}</strong>
+              {pathname.endsWith("/new") ? (
+                <>
+                  <Link
+                    href={pathname.replace(/\/new$/, "") || "/"}
+                    className="transition-colors hover:text-[#16261e]"
+                  >
+                    {activeTitle}
+                  </Link>
+                  <span className="breadcrumb-divider">/</span>
+                  <strong>New</strong>
+                </>
+              ) : (
+                <strong>{activeTitle}</strong>
+              )}
             </div>
           </div>
 
