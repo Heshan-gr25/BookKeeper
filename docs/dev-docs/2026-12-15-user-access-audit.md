@@ -74,4 +74,3 @@ Each value is the HTTP status. Parentheses show the number of items in the first
 ## Recommended acceptance checks
 
 Use a two-firm fixture with two businesses and two branches per business. For each role compare the visible actions, API decision, actual database change, and audit entry. Include suspended ancestors, expired subscriptions, duplicate email addresses, canceled or replaced invitations, and role changes while signed in. Re-run with the deployed non-owner database role before release.
-
