@@ -303,6 +303,8 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 							Get("/reports/ar-aging", deps.WorkspaceHandler.GetARAgingReport)
 						r.With(middleware.RequireAnyPermission(models.PermBankReconcile, models.PermReportsView)).
 							Get("/bank/reconciliation", deps.WorkspaceHandler.GetBankReconciliation)
+						r.With(middleware.RequireAnyPermission(models.PermCashBookWrite, models.PermReportsView, models.PermJournalWrite)).
+							Get("/daily-close", deps.WorkspaceHandler.GetDailyCloseSummary)
 						r.With(middleware.RequireAnyPermission(models.PermSalesWrite, models.PermJournalWrite, models.PermReportsView)).
 							Get("/sequences/next", deps.WorkspaceHandler.PeekNextDocumentNumber)
 						r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).
@@ -367,6 +369,10 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 								Post("/bank/reconciliation/lines/{id}/match", deps.WorkspaceHandler.MatchBankStatementLine(true))
 							r.With(middleware.RequirePermission(models.PermBankReconcile)).
 								Post("/bank/reconciliation/lines/{id}/unmatch", deps.WorkspaceHandler.MatchBankStatementLine(false))
+							r.With(middleware.RequireAnyPermission(models.PermCashBookWrite, models.PermJournalWrite, models.PermPeriodClose)).
+								Post("/daily-close", deps.WorkspaceHandler.SubmitDailyClose)
+							r.With(middleware.RequireAnyPermission(models.PermJournalApprove, models.PermPeriodClose)).
+								Post("/daily-close/{id}/approve", deps.WorkspaceHandler.ApproveDailyClose)
 						})
 					})
 				}

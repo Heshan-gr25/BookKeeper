@@ -799,3 +799,58 @@ func (h *WorkspaceHandler) GetARAgingReport(w http.ResponseWriter, r *http.Reque
 	}
 	writeJSON(w, http.StatusOK, report)
 }
+
+// GetDailyCloseSummary handles GET /api/v1/daily-close?date=YYYY-MM-DD.
+func (h *WorkspaceHandler) GetDailyCloseSummary(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	summary, err := h.workspaceService.GetDailyCloseSummary(r.Context(), ac.TenantID, r.URL.Query().Get("date"))
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, summary)
+}
+
+// SubmitDailyClose handles POST /api/v1/daily-close.
+func (h *WorkspaceHandler) SubmitDailyClose(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	var in models.SubmitDailyCloseInput
+	if err := DecodeJSON(w, r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
+		return
+	}
+	created, err := h.workspaceService.SubmitDailyClose(r.Context(), ac.TenantID, ac.UserID, in)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+// ApproveDailyClose handles POST /api/v1/daily-close/{id}/approve.
+func (h *WorkspaceHandler) ApproveDailyClose(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid daily close id"})
+		return
+	}
+	updated, err := h.workspaceService.ApproveDailyClose(r.Context(), ac.TenantID, id, ac.UserID)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}

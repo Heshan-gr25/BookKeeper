@@ -1051,3 +1051,71 @@ export function getARAgingReport(
     accessToken,
   });
 }
+
+export interface DailyCashCloseItem {
+  id: string;
+  tenant_id: string;
+  close_date: string;
+  opening_cash: string;
+  cash_inflows: string;
+  cash_outflows: string;
+  expected_cash: string;
+  counted_cash: string;
+  variance: string;
+  tolerance_lkr: string;
+  status: string;
+  notes: string;
+  closed_by: string;
+  closed_by_email?: string;
+  approved_by?: string;
+  created_at: string;
+}
+
+export interface DailyCloseSummaryResponse {
+  close_date: string;
+  opening_cash: string;
+  cash_inflows: string;
+  cash_outflows: string;
+  expected_cash: string;
+  tolerance_lkr: string;
+  unposted_count: number;
+  current_close?: DailyCashCloseItem;
+  history: DailyCashCloseItem[];
+}
+
+export function getDailyCloseSummary(
+  accessToken: string,
+  date?: string,
+): Promise<DailyCloseSummaryResponse> {
+  const qs = date ? `?date=${encodeURIComponent(date)}` : "";
+  return apiFetch<DailyCloseSummaryResponse>(`/api/v1/daily-close${qs}`, {
+    authScope: "workspace",
+    accessToken,
+  });
+}
+
+export function submitDailyClose(
+  accessToken: string,
+  payload: { close_date: string; counted_cash: string; notes: string },
+): Promise<DailyCashCloseItem> {
+  return apiFetch<DailyCashCloseItem>("/api/v1/daily-close", {
+    method: "POST",
+    authScope: "workspace",
+    accessToken,
+    body: JSON.stringify(payload),
+  });
+}
+
+export function approveDailyClose(
+  accessToken: string,
+  closeId: string,
+): Promise<DailyCashCloseItem> {
+  return apiFetch<DailyCashCloseItem>(
+    `/api/v1/daily-close/${encodeURIComponent(closeId)}/approve`,
+    {
+      method: "POST",
+      authScope: "workspace",
+      accessToken,
+    },
+  );
+}

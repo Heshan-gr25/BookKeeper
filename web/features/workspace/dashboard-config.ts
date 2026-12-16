@@ -1114,6 +1114,7 @@ export const DASHBOARD_ROUTE_MAP: Record<string, string> = {
   Suppliers: "/suppliers",
   "Bills & expenses": "/bills",
   Reports: "/reports",
+  "Daily summary": "/daily-close",
   Subscriptions: "/subscriptions",
   "Role capabilities": "/permissions",
 };
@@ -1130,6 +1131,7 @@ const ROUTE_TO_LABEL_MAP: Record<string, string> = {
   "/bills": "Bills & expenses",
   "/transactions": "Transactions",
   "/reports": "Reports",
+  "/daily-close": "Daily summary",
   "/subscriptions": "Subscriptions",
   "/permissions": "Role capabilities",
 };

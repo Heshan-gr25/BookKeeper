@@ -372,3 +372,43 @@ type ARAgingReport struct {
 	TotalOutstanding string               `json:"total_outstanding"`
 	Customers        []ARAgingCustomerRow `json:"customers"`
 }
+
+// DailyCashClose represents a persisted day-end cash count and variance record.
+type DailyCashClose struct {
+	ID           uuid.UUID  `json:"id"`
+	TenantID     uuid.UUID  `json:"tenant_id"`
+	CloseDate    string     `json:"close_date"`
+	OpeningCash  string     `json:"opening_cash"`
+	CashInflows  string     `json:"cash_inflows"`
+	CashOutflows string     `json:"cash_outflows"`
+	ExpectedCash string     `json:"expected_cash"`
+	CountedCash  string     `json:"counted_cash"`
+	Variance     string     `json:"variance"`
+	ToleranceLKR string     `json:"tolerance_lkr"`
+	Status       string     `json:"status"`
+	Notes        string     `json:"notes"`
+	ClosedBy     uuid.UUID  `json:"closed_by"`
+	ClosedByMail string     `json:"closed_by_email,omitempty"`
+	ApprovedBy   *uuid.UUID `json:"approved_by,omitempty"`
+	CreatedAt    string     `json:"created_at"`
+}
+
+// DailyCloseSummary is the payload for GET /api/v1/daily-close?date=YYYY-MM-DD.
+type DailyCloseSummary struct {
+	CloseDate     string           `json:"close_date"`
+	OpeningCash   string           `json:"opening_cash"`
+	CashInflows   string           `json:"cash_inflows"`
+	CashOutflows  string           `json:"cash_outflows"`
+	ExpectedCash  string           `json:"expected_cash"`
+	ToleranceLKR  string           `json:"tolerance_lkr"`
+	UnpostedCount int              `json:"unposted_count"`
+	CurrentClose  *DailyCashClose  `json:"current_close,omitempty"`
+	History       []DailyCashClose `json:"history"`
+}
+
+// SubmitDailyCloseInput is the payload for POST /api/v1/daily-close.
+type SubmitDailyCloseInput struct {
+	CloseDate   string `json:"close_date"`
+	CountedCash string `json:"counted_cash"`
+	Notes       string `json:"notes"`
+}

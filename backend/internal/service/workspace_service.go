@@ -795,3 +795,29 @@ func (s *WorkspaceService) GetARAgingReport(ctx context.Context, tenantID uuid.U
 	}
 	return s.repo.GetARAgingReport(ctx, tenantID, asOf)
 }
+
+func (s *WorkspaceService) GetDailyCloseSummary(ctx context.Context, tenantID uuid.UUID, closeDate string) (*models.DailyCloseSummary, error) {
+	if tenantID == uuid.Nil {
+		return nil, ErrInvalidInput
+	}
+	return s.repo.GetDailyCloseSummary(ctx, tenantID, closeDate)
+}
+
+func (s *WorkspaceService) SubmitDailyClose(ctx context.Context, tenantID, actorID uuid.UUID, in models.SubmitDailyCloseInput) (*models.DailyCashClose, error) {
+	if tenantID == uuid.Nil || actorID == uuid.Nil {
+		return nil, ErrInvalidInput
+	}
+	amt, err := decimal.NewFromString(strings.TrimSpace(in.CountedCash))
+	if err != nil || amt.IsNegative() {
+		return nil, ErrInvalidInput
+	}
+	in.CountedCash = amt.StringFixed(2)
+	return s.repo.SubmitDailyClose(ctx, tenantID, actorID, in)
+}
+
+func (s *WorkspaceService) ApproveDailyClose(ctx context.Context, tenantID, closeID, actorID uuid.UUID) (*models.DailyCashClose, error) {
+	if tenantID == uuid.Nil || closeID == uuid.Nil || actorID == uuid.Nil {
+		return nil, ErrInvalidInput
+	}
+	return s.repo.ApproveDailyClose(ctx, tenantID, closeID, actorID)
+}

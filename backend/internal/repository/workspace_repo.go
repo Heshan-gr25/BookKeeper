@@ -1776,3 +1776,190 @@ func (r *WorkspaceRepository) GetARAgingReport(ctx context.Context, tenantID uui
 	})
 	return report, err
 }
+
+func queryDailyCashMetrics(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, closeDate string) (opening, inflows, outflows, tolerance float64, unposted int, err error) {
+	tolerance = 500.00
+	_ = tx.QueryRow(ctx, `
+		WITH RECURSIVE chain AS (
+			SELECT id, parent_id, 0 AS depth FROM tenants WHERE id = $1
+			UNION ALL
+			SELECT t.id, t.parent_id, c.depth + 1 FROM tenants t INNER JOIN chain c ON t.id = c.parent_id
+		)
+		SELECT gp.cash_variance_tolerance_lkr::float8
+		FROM chain c JOIN governance_policies gp ON gp.tenant_id = c.id
+		ORDER BY c.depth ASC LIMIT 1`, tenantID).Scan(&tolerance)
+
+	_ = tx.QueryRow(ctx, `
+		SELECT COALESCE(SUM(CASE WHEN jli.debit_credit = 'debit' THEN jli.amount ELSE -jli.amount END), 0)::float8
+		FROM journal_entries je
+		JOIN accounting_books b ON b.id = je.book_id
+		JOIN journal_line_items jli ON jli.journal_entry_id = je.id
+		WHERE je.tenant_id = $1 AND b.book_type = 'cash' AND je.state = 'posted' AND je.entry_date < $2::date`,
+		tenantID, closeDate,
+	).Scan(&opening)
+
+	_ = tx.QueryRow(ctx, `
+		SELECT
+			COALESCE(SUM(CASE WHEN jli.debit_credit = 'debit' THEN jli.amount ELSE 0 END), 0)::float8,
+			COALESCE(SUM(CASE WHEN jli.debit_credit = 'credit' THEN jli.amount ELSE 0 END), 0)::float8
+		FROM journal_entries je
+		JOIN accounting_books b ON b.id = je.book_id
+		JOIN journal_line_items jli ON jli.journal_entry_id = je.id
+		WHERE je.tenant_id = $1 AND b.book_type = 'cash' AND je.state = 'posted' AND je.entry_date = $2::date`,
+		tenantID, closeDate,
+	).Scan(&inflows, &outflows)
+
+	_ = tx.QueryRow(ctx, `
+		SELECT COUNT(*)
+		FROM journal_entries je
+		JOIN accounting_books b ON b.id = je.book_id
+		WHERE je.tenant_id = $1 AND b.book_type = 'cash' AND je.state IN ('draft', 'pending_approval', 'approved') AND je.entry_date = $2::date`,
+		tenantID, closeDate,
+	).Scan(&unposted)
+
+	return opening, inflows, outflows, tolerance, unposted, nil
+}
+
+// GetDailyCloseSummary loads expected cash, tolerance, current close, and recent history for a date.
+func (r *WorkspaceRepository) GetDailyCloseSummary(ctx context.Context, tenantID uuid.UUID, closeDate string) (*models.DailyCloseSummary, error) {
+	if strings.TrimSpace(closeDate) == "" {
+		closeDate = time.Now().Format("2006-01-02")
+	}
+	summary := &models.DailyCloseSummary{
+		CloseDate: closeDate,
+		History:   []models.DailyCashClose{},
+	}
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		opening, inflows, outflows, tolerance, unposted, err := queryDailyCashMetrics(ctx, tx, tenantID, closeDate)
+		if err != nil {
+			return err
+		}
+		expected := opening + inflows - outflows
+		summary.OpeningCash = fmt.Sprintf("%.2f", opening)
+		summary.CashInflows = fmt.Sprintf("%.2f", inflows)
+		summary.CashOutflows = fmt.Sprintf("%.2f", outflows)
+		summary.ExpectedCash = fmt.Sprintf("%.2f", expected)
+		summary.ToleranceLKR = fmt.Sprintf("%.2f", tolerance)
+		summary.UnpostedCount = unposted
+
+		rows, err := tx.Query(ctx, `
+			SELECT d.id, d.tenant_id, to_char(d.close_date,'YYYY-MM-DD'),
+			       d.opening_cash::text, d.cash_inflows::text, d.cash_outflows::text,
+			       d.expected_cash::text, d.counted_cash::text, d.variance::text,
+			       d.tolerance_lkr::text, d.status, d.notes, d.closed_by,
+			       COALESCE(u.email, ''), d.approved_by, to_char(d.created_at,'YYYY-MM-DD HH24:MI')
+			FROM daily_cash_closes d
+			LEFT JOIN users u ON u.id = d.closed_by
+			WHERE d.tenant_id = $1
+			ORDER BY d.close_date DESC
+			LIMIT 14`, tenantID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var item models.DailyCashClose
+			if err := rows.Scan(
+				&item.ID, &item.TenantID, &item.CloseDate,
+				&item.OpeningCash, &item.CashInflows, &item.CashOutflows,
+				&item.ExpectedCash, &item.CountedCash, &item.Variance,
+				&item.ToleranceLKR, &item.Status, &item.Notes, &item.ClosedBy,
+				&item.ClosedByMail, &item.ApprovedBy, &item.CreatedAt,
+			); err != nil {
+				return err
+			}
+			summary.History = append(summary.History, item)
+			if item.CloseDate == closeDate {
+				copyItem := item
+				summary.CurrentClose = &copyItem
+			}
+		}
+		return rows.Err()
+	})
+	return summary, err
+}
+
+// SubmitDailyClose records a day-end physical cash count and enforces variance tolerance.
+func (r *WorkspaceRepository) SubmitDailyClose(
+	ctx context.Context,
+	tenantID, actorID uuid.UUID,
+	in models.SubmitDailyCloseInput,
+) (*models.DailyCashClose, error) {
+	if strings.TrimSpace(in.CloseDate) == "" {
+		in.CloseDate = time.Now().Format("2006-01-02")
+	}
+	var created models.DailyCashClose
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		opening, inflows, outflows, tolerance, _, err := queryDailyCashMetrics(ctx, tx, tenantID, in.CloseDate)
+		if err != nil {
+			return err
+		}
+		expected := opening + inflows - outflows
+		var counted float64
+		_, _ = fmt.Sscanf(in.CountedCash, "%f", &counted)
+		variance := counted - expected
+		absVar := variance
+		if absVar < 0 {
+			absVar = -absVar
+		}
+
+		status := "closed"
+		if absVar > tolerance {
+			if strings.TrimSpace(in.Notes) == "" {
+				return fmt.Errorf("variance of LKR %.2f exceeds tolerance of LKR %.2f; an explanation note is required", absVar, tolerance)
+			}
+			status = "pending_approval"
+		}
+
+		return tx.QueryRow(ctx, `
+			INSERT INTO daily_cash_closes (
+				tenant_id, close_date, opening_cash, cash_inflows, cash_outflows,
+				expected_cash, counted_cash, variance, tolerance_lkr, status, notes, closed_by
+			) VALUES ($1, $2::date, $3::numeric(15,2), $4::numeric(15,2), $5::numeric(15,2),
+			          $6::numeric(15,2), $7::numeric(15,2), $8::numeric(15,2), $9::numeric(15,2), $10, $11, $12)
+			RETURNING id, tenant_id, to_char(close_date,'YYYY-MM-DD'),
+			          opening_cash::text, cash_inflows::text, cash_outflows::text,
+			          expected_cash::text, counted_cash::text, variance::text,
+			          tolerance_lkr::text, status, notes, closed_by, approved_by, to_char(created_at,'YYYY-MM-DD HH24:MI')`,
+			tenantID, in.CloseDate,
+			fmt.Sprintf("%.2f", opening), fmt.Sprintf("%.2f", inflows), fmt.Sprintf("%.2f", outflows),
+			fmt.Sprintf("%.2f", expected), fmt.Sprintf("%.2f", counted), fmt.Sprintf("%.2f", variance),
+			fmt.Sprintf("%.2f", tolerance), status, strings.TrimSpace(in.Notes), actorID,
+		).Scan(
+			&created.ID, &created.TenantID, &created.CloseDate,
+			&created.OpeningCash, &created.CashInflows, &created.CashOutflows,
+			&created.ExpectedCash, &created.CountedCash, &created.Variance,
+			&created.ToleranceLKR, &created.Status, &created.Notes, &created.ClosedBy,
+			&created.ApprovedBy, &created.CreatedAt,
+		)
+	})
+	return &created, err
+}
+
+// ApproveDailyClose approves a pending_approval day-end cash close variance.
+func (r *WorkspaceRepository) ApproveDailyClose(ctx context.Context, tenantID, closeID, actorID uuid.UUID) (*models.DailyCashClose, error) {
+	var updated models.DailyCashClose
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `
+			UPDATE daily_cash_closes
+			SET status = 'closed', approved_by = $3, approved_at = NOW()
+			WHERE tenant_id = $1 AND id = $2 AND status = 'pending_approval'
+			RETURNING id, tenant_id, to_char(close_date,'YYYY-MM-DD'),
+			          opening_cash::text, cash_inflows::text, cash_outflows::text,
+			          expected_cash::text, counted_cash::text, variance::text,
+			          tolerance_lkr::text, status, notes, closed_by, approved_by, to_char(created_at,'YYYY-MM-DD HH24:MI')`,
+			tenantID, closeID, actorID,
+		).Scan(
+			&updated.ID, &updated.TenantID, &updated.CloseDate,
+			&updated.OpeningCash, &updated.CashInflows, &updated.CashOutflows,
+			&updated.ExpectedCash, &updated.CountedCash, &updated.Variance,
+			&updated.ToleranceLKR, &updated.Status, &updated.Notes, &updated.ClosedBy,
+			&updated.ApprovedBy, &updated.CreatedAt,
+		)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	})
+	return &updated, err
+}
