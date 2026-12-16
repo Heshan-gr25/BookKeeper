@@ -986,7 +986,6 @@ export const workflowRoles: Record<WorkflowAction, UserRole[]> = {
   "chart-account": ["Branch Admin"],
   "opening-import": ["Branch Admin"],
   "bank-transaction": ["Branch Admin", "Accountant"],
-  "bank-statement-import": ["Branch Admin", "Accountant"],
   "petty-allocation": ["Branch Admin", "Accountant"],
   "petty-expense": ["Branch Admin", "Accountant"],
   "petty-replenishment": ["Branch Admin", "Accountant"],
