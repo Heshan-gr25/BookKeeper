@@ -1,67 +1,67 @@
 "use client";
 
-import Link from "next/link";
+import { useForm } from "react-hook-form";
+import { useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AlertCircle, ArrowLeft, ArrowRightLeft, CheckCircle2, Info } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import {
   useCreateWorkspaceTransactionMutation,
   useWorkspaceAccounts,
+  useWorkspaceSubscription,
 } from "@/hooks/use-workspace-queries";
-import type { CreateTransactionPayload } from "@/lib/api/workspace";
-import { Button, Card, Input, PageHeader } from "@/components/ui/primitives";
+import { transactionDraftSchema } from "@/lib/validation/schemas";
+import { getWorkspaceAccessState, getWorkspaceAccessMessage } from "@/lib/subscription-access";
+import { Button, Card, Input, PageHeader, LoadError } from "@/components/ui/primitives";
 import { CustomSelect } from "@/components/ui/custom-select";
-import { formatLKR } from "@/components/admin/admin-types";
-
-const BOOK_OPTIONS: {
-  value: CreateTransactionPayload["book_type"];
-  label: string;
-  refPrefix: string;
-}[] = [
-  { value: "cash", label: "Cash Book", refPrefix: "CSH" },
-  { value: "sales", label: "Sales Book", refPrefix: "SLS" },
-  { value: "petty_cash", label: "Petty Cash Book", refPrefix: "PTC" },
-  { value: "bank", label: "Bank Book", refPrefix: "BNK" },
-];
+import { draftAmount, financialValue, selectedBook, writableBooks } from "@/features/workspace/branch-books";
 
 export default function NewTransactionPage() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const { accessToken, user } = useWorkspaceSession();
-
-  const defaultBook: CreateTransactionPayload["book_type"] =
-    user?.role === "cashier"
-      ? "cash"
-      : user?.role === "salesperson"
-        ? "sales"
-        : "cash";
-
-  const [bookType, setBookType] = useState<CreateTransactionPayload["book_type"]>(defaultBook);
-  const [txnDate, setTxnDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [reference, setReference] = useState("");
-  const [description, setDescription] = useState("");
-  const [debitAccountId, setDebitAccountId] = useState("");
-  const [creditAccountId, setCreditAccountId] = useState("");
-  const [amount, setAmount] = useState("");
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const paramBook = searchParams.get("book");
-    if (
-      paramBook === "cash" ||
-      paramBook === "sales" ||
-      paramBook === "petty_cash" ||
-      paramBook === "bank"
-    ) {
-      if (user?.role !== "cashier" && user?.role !== "salesperson") {
-        setBookType(paramBook);
-      }
-    }
-  }, [searchParams, user?.role]);
-
-  const accountsQuery = useWorkspaceAccounts(accessToken, { limit: 200, offset: 0 });
+  const { accessToken, user, tenant } = useWorkspaceSession();
+  const params = useSearchParams();
+  const requested = selectedBook(user?.role, params.get("book"));
+  const allowed = writableBooks(user);
+  const subscription = useWorkspaceSubscription(accessToken);
+  const access = getWorkspaceAccessState(subscription.data, subscription.error, subscription.isPending);
+  const canRead = user?.permissions?.some((p) => p === "reports:view" || p === "journal:write");
+  const accountsQuery = useWorkspaceAccounts(
+    canRead && access.canWrite && allowed.length ? accessToken : null,
+    { limit: 200, offset: 0 },
+  );
   const createMutation = useCreateWorkspaceTransactionMutation(accessToken);
+  const client = useQueryClient();
+  const router = useRouter();
+  const [choice, setBookType] = useState("");
+  const selected = allowed.find((b) => b.value === (choice || requested)) ?? allowed[0];
+  const bookType = selected?.value;
+  const [error, setError] = useState("");
+  const alertRef = useRef<HTMLDivElement>(null);
+  const {
+    register,
+    watch,
+    setValue,
+    handleSubmit: submitForm,
+  } = useForm({
+    defaultValues: {
+      transaction_date: new Date().toISOString().slice(0, 10),
+      reference: "",
+      description: "",
+      debit_account_id: "",
+      credit_account_id: "",
+      amount: "",
+    },
+  });
+  const {
+    transaction_date: txnDate,
+    reference,
+    description,
+    debit_account_id: debitAccountId,
+    credit_account_id: creditAccountId,
+    amount,
+  } = watch();
+  const setDebitAccountId = (id: string) => setValue("debit_account_id", id);
+  const setCreditAccountId = (id: string) => setValue("credit_account_id", id);
 
   const activeAccounts = (accountsQuery.data?.accounts ?? []).filter((a) => a.is_active);
   const accountOptions = activeAccounts.map((a) => ({
@@ -70,14 +70,17 @@ export default function NewTransactionPage() {
   }));
   const debitAccount = activeAccounts.find((a) => a.id === debitAccountId);
   const creditAccount = activeAccounts.find((a) => a.id === creditAccountId);
-  const parsedAmount = Number(amount) || 0;
+  const parsedAmount = draftAmount(amount);
   const hasDuplicateAccounts =
     Boolean(debitAccountId) && Boolean(creditAccountId) && debitAccountId === creditAccountId;
   const isEntryReady =
-    Boolean(debitAccount) && Boolean(creditAccount) && !hasDuplicateAccounts && parsedAmount > 0;
+    Boolean(txnDate && description.trim()) &&
+    Boolean(debitAccount) &&
+    Boolean(creditAccount) &&
+    !hasDuplicateAccounts &&
+    Boolean(parsedAmount);
 
-  const selectedBook = BOOK_OPTIONS.find((b) => b.value === bookType) ?? BOOK_OPTIONS[0];
-  const refPlaceholder = `e.g. ${selectedBook.refPrefix}-${txnDate.slice(0, 4) || "2026"}-001`;
+  const refPlaceholder = `e.g. ${selected?.refPrefix}-${txnDate.slice(0, 4) || "2026"}-001`;
   const formattedDate = (() => {
     if (!txnDate) return "—";
     const parsed = new Date(`${txnDate}T00:00:00`);
@@ -95,201 +98,212 @@ export default function NewTransactionPage() {
     setCreditAccountId(debitAccountId);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    if (!debitAccountId || !creditAccountId || debitAccountId === creditAccountId) {
-      setError("Choose two distinct accounts for debit and credit.");
-      return;
-    }
-    if (parsedAmount <= 0) {
-      setError("Enter a valid amount greater than 0.");
-      return;
-    }
+  const back = (
+    <PageHeader
+      title="Record transaction"
+      subtitle={tenant?.name}
+      backHref={backHref}
+      backLabel="Back to Transactions"
+    />
+  );
+  if (subscription.isPending) return <p role="status">Checking workspace access…</p>;
+  if (!access.canWrite || !selected || !canRead) {
+    return (
+      <>
+        {back}
+        <Card role="alert">
+          {getWorkspaceAccessMessage(access) ||
+            (!selected
+              ? "You cannot record transactions."
+              : "This form requires access to the account list. Contact your branch administrator.")}
+        </Card>
+      </>
+    );
+  }
+  if (createMutation.isSuccess)
+    return (
+      <>
+        {back}
+        <Card role="status">
+          Draft recorded in {selected.label}.
+          <Button className="ml-2" onClick={() => router.push(backHref)}>
+            View transactions
+          </Button>
+        </Card>
+      </>
+    );
+  function fail(message: string) {
+    setError(message);
+    requestAnimationFrame(() => alertRef.current?.focus());
+  }
+  const handleSubmit = submitForm(async (values) => {
+    if (createMutation.isPending || createMutation.isSuccess) return;
+    setError("");
+    const result = transactionDraftSchema.safeParse({ ...values, amount: parsedAmount ?? "" });
+    if (!result.success) return fail(result.error.issues[0].message);
+    if (!debitAccount || !creditAccount) return fail("Select two active accounts.");
     try {
-      await createMutation.mutateAsync({
-        book_type: bookType,
-        transaction_date: txnDate,
-        reference: reference.trim(),
-        description: description.trim(),
-        debit_account_id: debitAccountId,
-        credit_account_id: creditAccountId,
-        amount: parsedAmount.toFixed(2),
-      });
-      router.push(backHref);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not record transaction.");
+      await createMutation.mutateAsync({ book_type: bookType, ...result.data });
+      await client.invalidateQueries({ queryKey: ["workspace", "transactions"] });
+    } catch {
+      fail("Could not confirm the draft. Check the register before trying again.");
     }
-  };
+  });
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5 pb-24 md:pb-8">
-      <PageHeader
-        title="Record book transaction"
-        subtitle="Create a balanced double-entry draft transaction in your accounting books."
-        backHref={backHref}
-        backLabel="Back to Transactions"
-      />
-
+    <div className="mx-auto min-w-0 max-w-5xl space-y-5 pb-8 [overflow-wrap:anywhere] [&_input]:min-h-11 [&_.bk-select-trigger]:min-h-11 [&_.bk-select-menu]:max-w-full! [&_.bk-select-menu]:min-w-full! [&_.bk-select-menu]:max-h-[45dvh]! [&_.bk-select-option]:h-auto! [&_.bk-select-option]:min-h-11 [&_.bk-select-option-label]:whitespace-normal!">
+      {back}
       {error && (
-        <Card className="border-[#f3c6cc] bg-[#fdf2f4] py-2.5 text-xs font-medium text-[#a32035]">
-          {error}
-        </Card>
+        <div ref={alertRef} role="alert" tabIndex={-1}>
+          <Card>{error}</Card>
+        </div>
       )}
-
-      <form onSubmit={handleSubmit} className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <Card className="space-y-6">
-          <div className="space-y-4">
-            <div className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#7c8982]">
-              Transaction details
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
-                  Accounting book
-                </label>
-                <CustomSelect
-                  variant="form"
-                  ariaLabel="Accounting book"
-                  value={bookType}
-                  onChange={(val) => setBookType(val as CreateTransactionPayload["book_type"])}
-                  options={BOOK_OPTIONS}
-                />
+      {accountsQuery.isPending ? (
+        <p role="status">Loading accounts…</p>
+      ) : accountsQuery.isError ? (
+        <LoadError resource="accounts" retry={() => void accountsQuery.refetch()} />
+      ) : activeAccounts.length < 2 ? (
+        <Card role="status">Two active accounts are required to record a draft.</Card>
+      ) : null}
+      {accountsQuery.data?.pagination?.has_more && (
+        <p role="status">
+          Account choices are limited to active accounts in the first {accountsQuery.data.pagination.limit}{" "}
+          records.
+        </p>
+      )}
+      <form
+        onSubmit={handleSubmit}
+        className="grid min-w-0 grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_320px]"
+      >
+        <Card className="min-w-0 space-y-6">
+          <fieldset className="min-w-0 space-y-6" disabled={createMutation.isPending}>
+            <div className="space-y-4">
+              <div className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#7c8982]">
+                Transaction details
               </div>
+
+              <div className="grid gap-4 grid-cols-1 md:grid-cols-2">
+                <div>
+                  <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Accounting book</span>
+                  <CustomSelect
+                    variant="form"
+                    ariaLabel="Accounting book"
+                    value={bookType}
+                    onChange={setBookType}
+                    options={allowed}
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="transaction_date"
+                    className="mb-1.5 block text-xs font-semibold text-[#4a5c53]"
+                  >
+                    Date
+                  </label>
+                  <Input type="date" required id="transaction_date" {...register("transaction_date")} />
+                </div>
+              </div>
+
+              <div className="grid gap-4 grid-cols-1 md:grid-cols-2">
+                <div>
+                  <label htmlFor="reference" className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
+                    Reference
+                  </label>
+                  <Input id="reference" {...register("reference")} placeholder={refPlaceholder} />
+                </div>
+                <div>
+                  <label htmlFor="amount" className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
+                    Amount (LKR)
+                  </label>
+                  <div className="relative">
+                    <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 font-mono text-xs font-semibold text-[#7c8982]">
+                      LKR
+                    </span>
+                    <Input
+                      type="text"
+                      inputMode="decimal"
+                      required
+                      id="amount"
+                      {...register("amount")}
+                      placeholder="0.00"
+                      className="pl-11 font-mono tabular-nums"
+                    />
+                  </div>
+                </div>
+              </div>
+
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Date</label>
+                <label htmlFor="description" className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
+                  Description
+                </label>
                 <Input
-                  type="date"
                   required
-                  value={txnDate}
-                  onChange={(e) => setTxnDate(e.target.value)}
+                  id="description"
+                  {...register("description")}
+                  placeholder="e.g. Cash receipt from customer"
                 />
               </div>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Reference</label>
-                <Input
-                  value={reference}
-                  onChange={(e) => setReference(e.target.value)}
-                  placeholder={refPlaceholder}
-                />
+            <div className="space-y-4 border-t border-[#e8efeb] pt-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#7c8982]">
+                  Double-entry accounts
+                </span>
+                <button
+                  type="button"
+                  onClick={handleSwapAccounts}
+                  disabled={!debitAccountId && !creditAccountId}
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-[#dce5e0] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#4a5c53] transition-colors hover:border-[#c3d3ca] hover:bg-[#f5f8f6] hover:text-[#16261e] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <ArrowRightLeft className="h-3 w-3" />
+                  Swap Dr / Cr
+                </button>
               </div>
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
-                  Amount (LKR)
-                </label>
-                <div className="relative">
-                  <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 font-mono text-xs font-semibold text-[#7c8982]">
-                    LKR
-                  </span>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    required
-                    value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
-                    placeholder="0.00"
-                    className="pl-11 font-mono tabular-nums"
+
+              <div className="grid gap-4 grid-cols-1 md:grid-cols-2">
+                <div>
+                  <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Debit account</span>
+                  <CustomSelect
+                    variant="form"
+                    ariaLabel="Debit account"
+                    placeholder="Select debit account..."
+                    value={debitAccountId}
+                    onChange={setDebitAccountId}
+                    options={accountOptions}
+                  />
+                </div>
+                <div>
+                  <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Credit account</span>
+                  <CustomSelect
+                    variant="form"
+                    ariaLabel="Credit account"
+                    placeholder="Select credit account..."
+                    value={creditAccountId}
+                    onChange={setCreditAccountId}
+                    options={accountOptions}
                   />
                 </div>
               </div>
             </div>
-
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Description</label>
-              <Input
-                required
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="e.g. Cash receipt from customer"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-4 border-t border-[#e8efeb] pt-5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#7c8982]">
-                Double-entry accounts
-              </span>
-              <button
-                type="button"
-                onClick={handleSwapAccounts}
-                disabled={!debitAccountId && !creditAccountId}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[#dce5e0] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#4a5c53] transition-colors hover:border-[#c3d3ca] hover:bg-[#f5f8f6] hover:text-[#16261e] disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                <ArrowRightLeft className="h-3 w-3" />
-                Swap Dr / Cr
-              </button>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
-                  Debit account
-                </label>
-                <CustomSelect
-                  variant="form"
-                  ariaLabel="Debit account"
-                  placeholder="Select debit account..."
-                  value={debitAccountId}
-                  onChange={setDebitAccountId}
-                  options={accountOptions}
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
-                  Credit account
-                </label>
-                <CustomSelect
-                  variant="form"
-                  ariaLabel="Credit account"
-                  placeholder="Select credit account..."
-                  value={creditAccountId}
-                  onChange={setCreditAccountId}
-                  options={accountOptions}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Desktop actions */}
-          <div className="hidden items-center justify-end gap-2.5 border-t border-[#e8efeb] pt-4 md:flex">
-            <Link href={backHref}>
-              <Button type="button" variant="secondary">
-                Cancel
-              </Button>
-            </Link>
-            <Button type="submit" variant="primary" disabled={createMutation.isPending}>
-              {createMutation.isPending ? "Recording..." : "Record transaction"}
-            </Button>
-          </div>
+          </fieldset>
         </Card>
 
         {/* Live Double-Entry Summary */}
-        <Card className="h-fit space-y-4 bg-[#fafcfb]">
-          <div className="flex items-center justify-between">
+        <Card className="min-w-0 h-fit space-y-4 bg-[#fafcfb]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#5c6f64]">
               <ArrowRightLeft className="h-3.5 w-3.5 text-[#07865e]" />
               Entry summary
             </div>
             <span className="rounded-md bg-[#eaf6ef] px-2 py-0.5 text-[10px] font-semibold text-[#056b4b]">
-              {selectedBook.label}
+              {selected.label}
             </span>
           </div>
 
-          <div className="flex items-center justify-between rounded-lg border border-[#e8efeb] bg-white px-3 py-2 text-[11px] text-[#5c6f64]">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e8efeb] bg-white px-3 py-2 text-[11px] text-[#5c6f64]">
             <span>{formattedDate}</span>
-            <span
-              className={
-                reference.trim()
-                  ? "font-mono font-semibold text-[#16261e]"
-                  : "text-[#9aa59f]"
-              }
-            >
+            <span className={reference.trim() ? "font-mono font-semibold text-[#16261e]" : "text-[#9aa59f]"}>
               {reference.trim() || "No reference"}
             </span>
           </div>
@@ -299,34 +313,30 @@ export default function NewTransactionPage() {
               <div className="text-[11px] font-semibold uppercase tracking-wide text-[#7c8982]">
                 Debit (Dr)
               </div>
-              <div
-                className={`mt-1 font-semibold ${debitAccount ? "text-[#16261e]" : "text-[#829089]"}`}
-              >
+              <div className={`mt-1 font-semibold ${debitAccount ? "text-[#16261e]" : "text-[#829089]"}`}>
                 {debitAccount ? `${debitAccount.code} · ${debitAccount.name}` : "Not selected"}
               </div>
               <div className="mt-1 font-mono text-sm font-bold tabular-nums text-[#056b4b]">
-                {formatLKR(parsedAmount)}
+                {financialValue(parsedAmount)}
               </div>
             </div>
             <div className="rounded-lg border border-[#e4ebe7] border-l-[3px] border-l-[#4a5c53] bg-white p-3">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-[#7c8982]">
                 Credit (Cr)
               </div>
-              <div
-                className={`mt-1 font-semibold ${creditAccount ? "text-[#16261e]" : "text-[#829089]"}`}
-              >
+              <div className={`mt-1 font-semibold ${creditAccount ? "text-[#16261e]" : "text-[#829089]"}`}>
                 {creditAccount ? `${creditAccount.code} · ${creditAccount.name}` : "Not selected"}
               </div>
               <div className="mt-1 font-mono text-sm font-bold tabular-nums text-[#16261e]">
-                {formatLKR(parsedAmount)}
+                {financialValue(parsedAmount)}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center justify-between border-t border-[#e8efeb] pt-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e8efeb] pt-3 text-xs">
             <span className="font-semibold text-[#5c6f64]">Total Dr / Cr</span>
             <span className="font-mono font-bold tabular-nums text-[#16261e]">
-              {formatLKR(parsedAmount)}
+              {financialValue(parsedAmount)}
             </span>
           </div>
 
@@ -343,25 +353,26 @@ export default function NewTransactionPage() {
           ) : (
             <div className="flex items-center gap-2 rounded-lg border border-[#e4ebe7] bg-[#f4f7f5] px-3 py-2 text-xs font-medium text-[#5c6f64]">
               <Info className="h-4 w-4 shrink-0 text-[#7c8982]" />
-              Select debit &amp; credit accounts and an amount to preview.
+              Enter a description, date, two accounts and a positive amount.
             </div>
           )}
         </Card>
 
-        {/* Mobile Sticky Bottom Action Bar */}
-        <div className="fixed inset-x-0 bottom-0 z-30 flex items-center gap-2.5 border-t border-[#e4ebe7] bg-white/95 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-md md:hidden">
-          <Link href={backHref} className="flex-1">
-            <Button type="button" variant="secondary" className="h-11 w-full">
-              Cancel
-            </Button>
-          </Link>
+        <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end xl:col-span-2">
           <Button
+            className="min-h-11"
+            disabled={createMutation.isPending}
+            onClick={() => router.push(backHref)}
+          >
+            Cancel
+          </Button>
+          <Button
+            className="min-h-11"
             type="submit"
             variant="primary"
-            disabled={createMutation.isPending}
-            className="h-11 flex-1"
+            disabled={createMutation.isPending || accountsQuery.isError || activeAccounts.length < 2}
           >
-            {createMutation.isPending ? "Recording..." : "Record transaction"}
+            {createMutation.isPending ? "Recording…" : "Record transaction"}
           </Button>
         </div>
       </form>
