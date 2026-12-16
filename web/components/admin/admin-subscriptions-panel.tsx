@@ -1,16 +1,30 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { adminKeys } from "@/hooks/use-admin-queries";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowUpRight, CreditCard, RefreshCw, Search, SlidersHorizontal } from "lucide-react";
+import {
+  ArrowUpRight,
+  CreditCard,
+  Search,
+  SlidersHorizontal,
+} from "lucide-react";
 import {
   adminListSubscriptions,
   type AdminSubscriptionSummary,
   type AuthTenant,
 } from "@/lib/api/client";
 import { DataTable, type DataTableColumn } from "../ui/data-table";
-import { Button, Card, Input, PageHeader, StatusBadge } from "../ui/primitives";
+import {
+  Button,
+  Card,
+  Input,
+  LoadError,
+  PageHeader,
+  StatusBadge,
+} from "../ui/primitives";
 import { formatDateShort, formatLKR } from "./admin-types";
 import { PlanCatalogModal } from "./plan-catalog-modal";
 
@@ -38,32 +52,22 @@ export function AdminSubscriptionsPanel({
   const searchParams = useSearchParams();
   const initialTenant = searchParams.get("tenant");
 
-  const [rows, setRows] = useState<AdminSubscriptionSummary[]>([]);
-  const [loading, setLoading] = useState(true);
+  const subscriptions = useQuery({
+    queryKey: [...adminKeys.all, "subscriptions"],
+    queryFn: () => adminListSubscriptions(accessToken),
+    enabled: Boolean(accessToken),
+  });
+  const rows = subscriptions.data?.subscriptions ?? [];
 
   const [search, setSearch] = useState("");
   const [statusTab, setStatusTab] = useState<StatusTab>("all");
   const [showPlanModal, setShowPlanModal] = useState(false);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    try {
-      const subRes = await adminListSubscriptions(accessToken);
-      setRows(subRes.subscriptions ?? []);
-    } catch {
-      onNotify("Could not load subscriptions.", true);
-    } finally {
-      setLoading(false);
-    }
-  }, [accessToken, onNotify]);
-
-  useEffect(() => {
-    void loadData();
-  }, [loadData]);
-
   useEffect(() => {
     if (initialTenant) {
-      router.replace(`/admin/subscriptions/manage?tenant=${encodeURIComponent(initialTenant)}`);
+      router.replace(
+        `/admin/subscriptions/manage?tenant=${encodeURIComponent(initialTenant)}`,
+      );
     }
   }, [initialTenant, router]);
 
@@ -74,7 +78,8 @@ export function AdminSubscriptionsPanel({
     let pending = 0;
     for (const r of rows) {
       if (r.status === "active") active++;
-      if (r.status === "active" && isExpiringSoon(r.current_period_end)) expiring++;
+      if (r.status === "active" && isExpiringSoon(r.current_period_end))
+        expiring++;
       if (
         r.status === "past_due" ||
         r.status === "expired" ||
@@ -100,7 +105,8 @@ export function AdminSubscriptionsPanel({
         return false;
       }
       if (statusTab === "active") return r.status === "active";
-      if (statusTab === "expiring") return r.status === "active" && isExpiringSoon(r.current_period_end);
+      if (statusTab === "expiring")
+        return r.status === "active" && isExpiringSoon(r.current_period_end);
       if (statusTab === "attention") {
         return (
           r.status === "past_due" ||
@@ -128,7 +134,9 @@ export function AdminSubscriptionsPanel({
               <span>{row.original.firm_name}</span>
               <ArrowUpRight className="h-3.5 w-3.5 opacity-0 transition-opacity group-hover:opacity-100" />
             </div>
-            <code className="text-[11.5px] text-[#6b7d73]">{row.original.domain}</code>
+            <code className="text-[11.5px] text-[#6b7d73]">
+              {row.original.domain}
+            </code>
           </Link>
         ),
       },
@@ -196,7 +204,7 @@ export function AdminSubscriptionsPanel({
         ),
       },
     ],
-    []
+    [],
   );
 
   const tabs: Array<{ id: StatusTab; label: string; count: number }> = [
@@ -213,103 +221,115 @@ export function AdminSubscriptionsPanel({
         title="Subscriptions & Billing"
         subtitle="Manage firm plans, LKR 3,000/branch billing, and manual bank transfer verification at scale."
         actions={
-          <>
-            <Button variant="secondary" onClick={() => void loadData()}>
-              <RefreshCw className="h-3.5 w-3.5" />
-              Refresh
-            </Button>
-            <Button variant="primary" onClick={() => setShowPlanModal(true)}>
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              Manage Plans
-            </Button>
-          </>
+          <Button variant="primary" onClick={() => setShowPlanModal(true)}>
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            Manage Plans
+          </Button>
         }
       />
 
-      {/* Compact Summary Strip */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Card className="p-4">
-          <div className="text-xs font-medium text-[#6b7d73]">Active Firms</div>
-          <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#16261e]">
-            {counts.active}
-          </div>
-        </Card>
-        <Card className="p-4">
-          <div className="text-xs font-medium text-[#6b7d73]">Expiring (30d)</div>
-          <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#b45309]">
-            {counts.expiring}
-          </div>
-        </Card>
-        <Card className="p-4">
-          <div className="text-xs font-medium text-[#6b7d73]">Needs Attention</div>
-          <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#b91c1c]">
-            {counts.attention}
-          </div>
-        </Card>
-        <Card className="p-4">
-          <div className="text-xs font-medium text-[#6b7d73]">Pending Receipts</div>
-          <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#07865e]">
-            {counts.pending}
-          </div>
-        </Card>
-      </div>
-
-      {/* Search + Filter Tabs + Paginated Table */}
-      <Card>
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {tabs.map((tab) => {
-              const active = statusTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setStatusTab(tab.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] ${
-                    active
-                      ? "bg-[#eaf7f1] text-[#0b6e4f]"
-                      : "bg-transparent text-[#5c6f64] hover:bg-[#f5f8f6] hover:text-[#16261e]"
-                  }`}
-                >
-                  <span>{tab.label}</span>
-                  <span
-                    className={`rounded-md px-1.5 py-0.5 text-[10.5px] ${
-                      active ? "bg-[#d5efe2] text-[#0b6e4f]" : "bg-[#eff4f1] text-[#6b7d73]"
-                    }`}
-                  >
-                    {tab.count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="relative min-w-[240px] flex-1 sm:max-w-[300px]">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#829089]" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search firm, domain, or plan..."
-              className="pl-9"
-            />
-          </div>
-        </div>
-
-        <DataTable
-          columns={columns}
-          data={filteredRows}
-          loading={loading}
-          pageSize={15}
-          emptyTitle="No matching firm subscriptions"
-          emptyDescription="Try clearing your search or switching status filters."
+      {subscriptions.isError ? (
+        <LoadError
+          resource="subscriptions"
+          retry={() => void subscriptions.refetch()}
         />
-      </Card>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Card className="p-4">
+              <div className="text-xs font-medium text-[#6b7d73]">
+                Active Firms
+              </div>
+              <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#16261e]">
+                {subscriptions.isPending ? "…" : counts.active}
+              </div>
+            </Card>
+            <Card className="p-4">
+              <div className="text-xs font-medium text-[#6b7d73]">
+                Expiring (30d)
+              </div>
+              <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#b45309]">
+                {subscriptions.isPending ? "…" : counts.expiring}
+              </div>
+            </Card>
+            <Card className="p-4">
+              <div className="text-xs font-medium text-[#6b7d73]">
+                Needs Attention
+              </div>
+              <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#b91c1c]">
+                {subscriptions.isPending ? "…" : counts.attention}
+              </div>
+            </Card>
+            <Card className="p-4">
+              <div className="text-xs font-medium text-[#6b7d73]">
+                Pending Receipts
+              </div>
+              <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#07865e]">
+                {subscriptions.isPending ? "…" : counts.pending}
+              </div>
+            </Card>
+          </div>
 
+          {/* Search + Filter Tabs + Paginated Table */}
+          <Card>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {tabs.map((tab) => {
+                  const active = statusTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setStatusTab(tab.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] ${
+                        active
+                          ? "bg-[#eaf7f1] text-[#0b6e4f]"
+                          : "bg-transparent text-[#5c6f64] hover:bg-[#f5f8f6] hover:text-[#16261e]"
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 text-[10.5px] ${
+                          active
+                            ? "bg-[#d5efe2] text-[#0b6e4f]"
+                            : "bg-[#eff4f1] text-[#6b7d73]"
+                        }`}
+                      >
+                        {subscriptions.isPending ? "…" : tab.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="relative w-full min-w-0 sm:max-w-[300px]">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#829089]" />
+                <Input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search firm, domain, or plan..."
+                  className="pl-9"
+                />
+              </div>
+            </div>
+
+            <DataTable
+              columns={columns}
+              data={filteredRows}
+              filterKey={JSON.stringify([search, statusTab])}
+              loading={subscriptions.isLoading}
+              pageSize={15}
+              emptyTitle="No matching firm subscriptions"
+              emptyDescription="Try clearing your search or switching status filters."
+            />
+          </Card>
+        </>
+      )}
       <PlanCatalogModal
         open={showPlanModal}
         accessToken={accessToken}
         onClose={() => setShowPlanModal(false)}
-        onSaved={() => void loadData()}
+        onSaved={() => void subscriptions.refetch()}
         onNotify={onNotify}
       />
     </div>

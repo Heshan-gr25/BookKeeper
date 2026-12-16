@@ -63,10 +63,26 @@ func (s *stubSubChecker) IsWriteAllowed(_ context.Context, _ uuid.UUID) (bool, e
 	return s.active, nil
 }
 
+type invalidationRaceChecker struct {
+	calls       atomic.Int32
+	active      atomic.Bool
+	firstLookup chan struct{}
+	release     chan struct{}
+}
+
+func (s *invalidationRaceChecker) IsWriteAllowed(_ context.Context, _ uuid.UUID) (bool, error) {
+	if s.calls.Add(1) == 1 {
+		close(s.firstLookup)
+		<-s.release
+	}
+	return s.active.Load(), nil
+}
+
 func TestCachedSubscriptionCheckerCachesAndInvalidates(t *testing.T) {
 	stub := &stubSubChecker{active: true}
 	cached := middleware.NewCachedSubscriptionChecker(stub, time.Minute)
 	tenantID := uuid.New()
+	descendantTenantID := uuid.New()
 
 	for i := 0; i < 3; i++ {
 		ok, err := cached.IsWriteAllowed(context.Background(), tenantID)
@@ -77,6 +93,9 @@ func TestCachedSubscriptionCheckerCachesAndInvalidates(t *testing.T) {
 	if got := stub.calls.Load(); got != 1 {
 		t.Fatalf("expected 1 underlying DB call due to cache, got %d", got)
 	}
+	if ok, err := cached.IsWriteAllowed(context.Background(), descendantTenantID); err != nil || !ok {
+		t.Fatalf("expected inherited tenant access to be active, got %v, %v", ok, err)
+	}
 
 	cached.Invalidate(tenantID)
 	stub.active = false
@@ -84,7 +103,58 @@ func TestCachedSubscriptionCheckerCachesAndInvalidates(t *testing.T) {
 	if err != nil || ok {
 		t.Fatalf("expected active=false after invalidate, got %v, %v", ok, err)
 	}
+	if got := stub.calls.Load(); got != 3 {
+		t.Fatalf("expected 3 underlying DB calls after refreshing the changed tenant, got %d", got)
+	}
+	ok, err = cached.IsWriteAllowed(context.Background(), descendantTenantID)
+	if err != nil || ok {
+		t.Fatalf("expected inherited tenant access to refresh after invalidation, got %v, %v", ok, err)
+	}
+	if got := stub.calls.Load(); got != 4 {
+		t.Fatalf("expected 4 underlying DB calls after refreshing inherited access, got %d", got)
+	}
+}
+
+func TestCachedSubscriptionCheckerDoesNotReturnStaleDecisionAfterInvalidation(t *testing.T) {
+	stub := &invalidationRaceChecker{
+		firstLookup: make(chan struct{}),
+		release:     make(chan struct{}),
+	}
+	stub.active.Store(true)
+	cached := middleware.NewCachedSubscriptionChecker(stub, time.Minute)
+	tenantID := uuid.New()
+	result := make(chan bool, 1)
+	errs := make(chan error, 1)
+
+	go func() {
+		active, err := cached.IsWriteAllowed(context.Background(), tenantID)
+		result <- active
+		errs <- err
+	}()
+
+	select {
+	case <-stub.firstLookup:
+	case <-time.After(time.Second):
+		t.Fatal("subscription lookup did not start")
+	}
+
+	stub.active.Store(false)
+	cached.Invalidate(tenantID)
+	close(stub.release)
+
+	select {
+	case active := <-result:
+		if err := <-errs; err != nil {
+			t.Fatalf("check subscription: %v", err)
+		}
+		if active {
+			t.Fatal("returned stale write allowance after cache invalidation")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("subscription check did not finish")
+	}
+
 	if got := stub.calls.Load(); got != 2 {
-		t.Fatalf("expected 2 underlying DB calls after invalidate, got %d", got)
+		t.Fatalf("expected a fresh lookup after invalidation, got %d calls", got)
 	}
 }

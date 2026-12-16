@@ -1,7 +1,6 @@
-﻿"use client";
+"use client";
 
 import {
-  BookOpen,
   Building2,
   Eye,
   EyeOff,
@@ -9,11 +8,12 @@ import {
   Mail,
   ShieldCheck,
 } from "lucide-react";
+import Image from "next/image";
 import { type FormEvent, useState } from "react";
-import { loginWithPassword, requestPasswordReset } from "@/lib/api/auth";
+import { loginWithPassword, logoutSession, requestPasswordReset } from "@/lib/api/auth";
 import { saveStoredTokens } from "@/lib/api/tokens";
 import type { AuthTokensResponse } from "@/lib/api/types";
-import { roleProfiles, userRoles } from "@/features/workspace/dashboard-config";
+
 export function LoginScreen({
   onAuthenticated,
 }: {
@@ -47,10 +47,11 @@ export function LoginScreen({
     try {
       const resp = await loginWithPassword(tenantDomain.trim().toLowerCase(), email.trim(), password);
       if (resp.user.role === "product_owner") {
+        await logoutSession("workspace");
         setAuthError("Product Owner accounts must sign in at the /admin backoffice.");
         return;
       }
-      saveStoredTokens(resp.access_token, resp.refresh_token);
+      saveStoredTokens(resp.access_token);
       onAuthenticated(resp);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Sign in failed. Verify the Go API is running.");
@@ -70,11 +71,7 @@ export function LoginScreen({
     setSubmitting(true);
     try {
       const res = await requestPasswordReset(tenantDomain.trim().toLowerCase(), email.trim());
-      setResetMessage(
-        res.dev_reset_token
-          ? `${res.message} (Dev token: ${res.dev_reset_token})`
-          : res.message
-      );
+      setResetMessage(res.message);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Could not request password reset.");
     } finally {
@@ -83,35 +80,30 @@ export function LoginScreen({
   }
 
   return (
-    <div className="auth-page">
+    <div className="auth-page auth-login">
       <aside className="auth-story">
         <div className="auth-brand-lockup">
-          <span className="brand-mark"><BookOpen size={19} strokeWidth={2.5} /></span>
-          <span className="brand-name">
-            <strong>bookkeeper</strong>
-            <small>FINANCE, IN GOOD ORDER</small>
-          </span>
+          <Image
+            className="auth-logo"
+            src="/brand/logo.png"
+            alt="Book-Keeper — Finance, in good order"
+            width={2172}
+            height={724}
+            preload
+            unoptimized
+          />
         </div>
         <div className="auth-story-content">
-          <span className="auth-kicker"><span className="live-dot" /> ACCOUNTING, WITH CLARITY</span>
-          <h1>One clear view.<br />Every role in sync.</h1>
-          <p>Keep your firm’s day-to-day finances in order, from the first customer invoice to the month-end close.</p>
-          <div className="auth-story-card">
-            <div className="auth-story-card-top">
-              <span className="auth-story-icon"><ShieldCheck size={18} /></span>
-              <span><strong>Built around your team</strong><small>Every staff member sees only the books, approvals, and reports for their role.</small></span>
-            </div>
-            <div className="auth-role-stack" aria-hidden="true">
-              {userRoles.slice(0, 4).map((r) => {
-                const RoleIcon = roleProfiles[r].icon;
-                return (
-                  <span key={r} title={r}><RoleIcon size={14} /></span>
-                );
-              })}
-              <span>+3</span>
-              <small>Isolated per branch · Full audit trail</small>
-            </div>
-          </div>
+          <h1>
+            One clear view.
+            <br />
+            Every role in <span className="auth-highlight">sync.</span>
+          </h1>
+          <span className="auth-story-accent" aria-hidden="true" />
+          <p>
+            Keep your firm&apos;s day-to-day finances in order, from the first customer
+            invoice to the month-end close.
+          </p>
         </div>
         <div className="auth-story-footer">
           <span><ShieldCheck size={15} /> Tenant-scoped workspaces</span>
@@ -124,14 +116,16 @@ export function LoginScreen({
       <main className="auth-main">
         <section className="auth-card" aria-labelledby="login-title">
           <div className="auth-heading">
-            <span className="auth-kicker">WELCOME TO BOOK-KEEPER</span>
+            <span className="auth-kicker">
+              {mode === "reset" ? "ACCOUNT RECOVERY" : "FIRM WORKSPACE"}
+            </span>
             <h2 id="login-title">
-              {mode === "reset" ? "Reset your password" : "Sign in to your workspace"}
+              {mode === "reset" ? "Reset your password" : "Welcome back"}
             </h2>
             <p>
               {mode === "reset"
                 ? "Enter your firm domain and registered email to request a reset token."
-                : "Sign in with your firm account. Your role and permissions are loaded automatically."}
+                : "Sign in to your Book-Keeper account to continue."}
             </p>
           </div>
 
@@ -192,9 +186,9 @@ export function LoginScreen({
                   />
                   <button
                     type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
+                    className="auth-password-toggle"
+                    onClick={() => setShowPassword((previous) => !previous)}
                     aria-label={showPassword ? "Hide password" : "Show password"}
-                    style={{ background: "transparent", border: 0, padding: 4, cursor: "pointer", display: "inline-flex", color: "inherit", opacity: 0.7 }}
                   >
                     {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>

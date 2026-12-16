@@ -54,9 +54,35 @@ func (r *SubscriptionRepository) Upsert(
 	priceLKR decimal.Decimal,
 	periodStart, periodEnd time.Time,
 ) (*models.Subscription, error) {
+	return r.upsert(ctx, tenantID, plan, status, priceLKR, periodStart, periodEnd, nil)
+}
+
+// UpsertWithAudit updates a tenant subscription and its audit event in one tenant transaction.
+func (r *SubscriptionRepository) UpsertWithAudit(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	plan, status string,
+	priceLKR decimal.Decimal,
+	periodStart, periodEnd time.Time,
+	audit *models.AuditLog,
+) (*models.Subscription, error) {
+	if audit == nil {
+		return nil, errors.New("audit entry is required")
+	}
+	return r.upsert(ctx, tenantID, plan, status, priceLKR, periodStart, periodEnd, audit)
+}
+
+func (r *SubscriptionRepository) upsert(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	plan, status string,
+	priceLKR decimal.Decimal,
+	periodStart, periodEnd time.Time,
+	audit *models.AuditLog,
+) (*models.Subscription, error) {
 	sub := &models.Subscription{}
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `
+		if err := tx.QueryRow(ctx, `
 			INSERT INTO subscriptions (tenant_id, plan, status, monthly_price_lkr, current_period_start, current_period_end)
 			VALUES ($1, $2, $3, $4, $5, $6)
 			ON CONFLICT (tenant_id) DO UPDATE
@@ -71,7 +97,10 @@ func (r *SubscriptionRepository) Upsert(
 		`, tenantID, plan, status, priceLKR, periodStart, periodEnd).Scan(
 			&sub.ID, &sub.TenantID, &sub.Plan, &sub.Status, &sub.MonthlyPriceLKR,
 			&sub.CurrentPeriodStart, &sub.CurrentPeriodEnd, &sub.CreatedAt, &sub.UpdatedAt,
-		)
+		); err != nil {
+			return err
+		}
+		return appendSubscriptionAuditTx(ctx, tx, tenantID, sub.ID.String(), audit)
 	})
 	if err != nil {
 		return nil, err
@@ -87,6 +116,32 @@ func (r *SubscriptionRepository) RecordPaymentAndExtend(
 	amountLKR decimal.Decimal,
 	method, reference, receiptURL string,
 	months int,
+) (*models.Subscription, *models.SubscriptionPayment, error) {
+	return r.recordPaymentAndExtend(ctx, tenantID, recordedBy, amountLKR, method, reference, receiptURL, months, nil)
+}
+
+// RecordPaymentAndExtendWithAudit records a verified payment, renews the subscription, and audits atomically.
+func (r *SubscriptionRepository) RecordPaymentAndExtendWithAudit(
+	ctx context.Context,
+	tenantID, recordedBy uuid.UUID,
+	amountLKR decimal.Decimal,
+	method, reference, receiptURL string,
+	months int,
+	audit *models.AuditLog,
+) (*models.Subscription, *models.SubscriptionPayment, error) {
+	if audit == nil {
+		return nil, nil, errors.New("audit entry is required")
+	}
+	return r.recordPaymentAndExtend(ctx, tenantID, recordedBy, amountLKR, method, reference, receiptURL, months, audit)
+}
+
+func (r *SubscriptionRepository) recordPaymentAndExtend(
+	ctx context.Context,
+	tenantID, recordedBy uuid.UUID,
+	amountLKR decimal.Decimal,
+	method, reference, receiptURL string,
+	months int,
+	audit *models.AuditLog,
 ) (*models.Subscription, *models.SubscriptionPayment, error) {
 	sub := &models.Subscription{}
 	pay := &models.SubscriptionPayment{}
@@ -130,13 +185,23 @@ func (r *SubscriptionRepository) RecordPaymentAndExtend(
 		); err != nil {
 			return err
 		}
+		if audit != nil {
+			audit.Metadata = map[string]any{
+				"amount_lkr":    pay.AmountLKR.String(),
+				"period_months": pay.PeriodMonths,
+				"status":        pay.Status,
+			}
+		}
 
-		return tx.QueryRow(ctx, `
+		if err := tx.QueryRow(ctx, `
 			UPDATE subscriptions
 			SET status = 'active', current_period_end = $2, updated_at = NOW()
 			WHERE id = $1
 			RETURNING status, current_period_end, updated_at
-		`, sub.ID, newEnd).Scan(&sub.Status, &sub.CurrentPeriodEnd, &sub.UpdatedAt)
+		`, sub.ID, newEnd).Scan(&sub.Status, &sub.CurrentPeriodEnd, &sub.UpdatedAt); err != nil {
+			return err
+		}
+		return appendSubscriptionAuditTx(ctx, tx, tenantID, pay.ID.String(), audit)
 	})
 	if err != nil {
 		return nil, nil, err
@@ -152,6 +217,32 @@ func (r *SubscriptionRepository) SubmitPendingPayment(
 	amountLKR decimal.Decimal,
 	method, reference, receiptURL string,
 	months int,
+) (*models.Subscription, *models.SubscriptionPayment, error) {
+	return r.submitPendingPayment(ctx, tenantID, recordedBy, amountLKR, method, reference, receiptURL, months, nil)
+}
+
+// SubmitPendingPaymentWithAudit stores a pending payment and its audit event in one tenant transaction.
+func (r *SubscriptionRepository) SubmitPendingPaymentWithAudit(
+	ctx context.Context,
+	tenantID, recordedBy uuid.UUID,
+	amountLKR decimal.Decimal,
+	method, reference, receiptURL string,
+	months int,
+	audit *models.AuditLog,
+) (*models.Subscription, *models.SubscriptionPayment, error) {
+	if audit == nil {
+		return nil, nil, errors.New("audit entry is required")
+	}
+	return r.submitPendingPayment(ctx, tenantID, recordedBy, amountLKR, method, reference, receiptURL, months, audit)
+}
+
+func (r *SubscriptionRepository) submitPendingPayment(
+	ctx context.Context,
+	tenantID, recordedBy uuid.UUID,
+	amountLKR decimal.Decimal,
+	method, reference, receiptURL string,
+	months int,
+	audit *models.AuditLog,
 ) (*models.Subscription, *models.SubscriptionPayment, error) {
 	sub := &models.Subscription{}
 	pay := &models.SubscriptionPayment{}
@@ -171,8 +262,7 @@ func (r *SubscriptionRepository) SubmitPendingPayment(
 			}
 			return err
 		}
-
-		return tx.QueryRow(ctx, `
+		if err := tx.QueryRow(ctx, `
 			INSERT INTO subscription_payments (
 				subscription_id, tenant_id, amount_lkr, payment_method,
 				reference_number, receipt_url, period_months, status, recorded_by
@@ -183,7 +273,17 @@ func (r *SubscriptionRepository) SubmitPendingPayment(
 		`, sub.ID, tenantID, amountLKR, method, reference, receiptURL, months, recordedBy).Scan(
 			&pay.ID, &pay.SubscriptionID, &pay.TenantID, &pay.AmountLKR, &pay.PaymentMethod,
 			&pay.ReferenceNumber, &pay.ReceiptURL, &pay.PeriodMonths, &pay.Status, &pay.RecordedBy, &pay.VerifiedBy, &pay.VerifiedAt, &pay.RejectionReason, &pay.PaidAt, &pay.CreatedAt,
-		)
+		); err != nil {
+			return err
+		}
+		if audit != nil {
+			audit.Metadata = map[string]any{
+				"amount_lkr":    pay.AmountLKR.String(),
+				"period_months": pay.PeriodMonths,
+				"status":        pay.Status,
+			}
+		}
+		return appendSubscriptionAuditTx(ctx, tx, tenantID, pay.ID.String(), audit)
 	})
 	if err != nil {
 		return nil, nil, err
@@ -194,6 +294,18 @@ func (r *SubscriptionRepository) SubmitPendingPayment(
 
 // VerifyPayment marks a pending payment as verified and atomically extends the subscription period.
 func (r *SubscriptionRepository) VerifyPayment(ctx context.Context, tenantID, paymentID, verifierID uuid.UUID) (*models.Subscription, *models.SubscriptionPayment, error) {
+	return r.verifyPayment(ctx, tenantID, paymentID, verifierID, nil)
+}
+
+// VerifyPaymentWithAudit verifies a payment, renews the subscription, and audits atomically.
+func (r *SubscriptionRepository) VerifyPaymentWithAudit(ctx context.Context, tenantID, paymentID, verifierID uuid.UUID, audit *models.AuditLog) (*models.Subscription, *models.SubscriptionPayment, error) {
+	if audit == nil {
+		return nil, nil, errors.New("audit entry is required")
+	}
+	return r.verifyPayment(ctx, tenantID, paymentID, verifierID, audit)
+}
+
+func (r *SubscriptionRepository) verifyPayment(ctx context.Context, tenantID, paymentID, verifierID uuid.UUID, audit *models.AuditLog) (*models.Subscription, *models.SubscriptionPayment, error) {
 	sub := &models.Subscription{}
 	pay := &models.SubscriptionPayment{}
 
@@ -212,6 +324,12 @@ func (r *SubscriptionRepository) VerifyPayment(ctx context.Context, tenantID, pa
 				return ErrNotFound
 			}
 			return err
+		}
+		if audit != nil {
+			audit.Metadata = map[string]any{
+				"amount_lkr":    pay.AmountLKR.String(),
+				"period_months": pay.PeriodMonths,
+			}
 		}
 
 		if err := tx.QueryRow(ctx, `
@@ -233,12 +351,15 @@ func (r *SubscriptionRepository) VerifyPayment(ctx context.Context, tenantID, pa
 		}
 		newEnd := base.AddDate(0, pay.PeriodMonths, 0)
 
-		return tx.QueryRow(ctx, `
+		if err := tx.QueryRow(ctx, `
 			UPDATE subscriptions
 			SET status = 'active', current_period_end = $2, updated_at = NOW()
 			WHERE id = $1
 			RETURNING status, current_period_end, updated_at
-		`, sub.ID, newEnd).Scan(&sub.Status, &sub.CurrentPeriodEnd, &sub.UpdatedAt)
+		`, sub.ID, newEnd).Scan(&sub.Status, &sub.CurrentPeriodEnd, &sub.UpdatedAt); err != nil {
+			return err
+		}
+		return appendSubscriptionAuditTx(ctx, tx, tenantID, pay.ID.String(), audit)
 	})
 	if err != nil {
 		return nil, nil, err
@@ -249,9 +370,21 @@ func (r *SubscriptionRepository) VerifyPayment(ctx context.Context, tenantID, pa
 
 // RejectPayment marks a pending payment as rejected with a reason without modifying the subscription.
 func (r *SubscriptionRepository) RejectPayment(ctx context.Context, tenantID, paymentID, verifierID uuid.UUID, reason string) (*models.SubscriptionPayment, error) {
+	return r.rejectPayment(ctx, tenantID, paymentID, verifierID, reason, nil)
+}
+
+// RejectPaymentWithAudit rejects a payment and writes its audit event in one tenant transaction.
+func (r *SubscriptionRepository) RejectPaymentWithAudit(ctx context.Context, tenantID, paymentID, verifierID uuid.UUID, reason string, audit *models.AuditLog) (*models.SubscriptionPayment, error) {
+	if audit == nil {
+		return nil, errors.New("audit entry is required")
+	}
+	return r.rejectPayment(ctx, tenantID, paymentID, verifierID, reason, audit)
+}
+
+func (r *SubscriptionRepository) rejectPayment(ctx context.Context, tenantID, paymentID, verifierID uuid.UUID, reason string, audit *models.AuditLog) (*models.SubscriptionPayment, error) {
 	pay := &models.SubscriptionPayment{}
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `
+		if err := tx.QueryRow(ctx, `
 			UPDATE subscription_payments
 			SET status = 'rejected', verified_by = $3, verified_at = NOW(), rejection_reason = $4
 			WHERE id = $1 AND tenant_id = $2 AND status = 'pending'
@@ -260,7 +393,10 @@ func (r *SubscriptionRepository) RejectPayment(ctx context.Context, tenantID, pa
 		`, paymentID, tenantID, verifierID, reason).Scan(
 			&pay.ID, &pay.SubscriptionID, &pay.TenantID, &pay.AmountLKR, &pay.PaymentMethod,
 			&pay.ReferenceNumber, &pay.ReceiptURL, &pay.PeriodMonths, &pay.Status, &pay.RecordedBy, &pay.VerifiedBy, &pay.VerifiedAt, &pay.RejectionReason, &pay.PaidAt, &pay.CreatedAt,
-		)
+		); err != nil {
+			return err
+		}
+		return appendSubscriptionAuditTx(ctx, tx, tenantID, pay.ID.String(), audit)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -273,9 +409,21 @@ func (r *SubscriptionRepository) RejectPayment(ctx context.Context, tenantID, pa
 
 // UpdateStatus manually overrides a subscription's lifecycle state (e.g., suspended or cancelled).
 func (r *SubscriptionRepository) UpdateStatus(ctx context.Context, tenantID uuid.UUID, status string) (*models.Subscription, error) {
+	return r.updateStatus(ctx, tenantID, status, nil)
+}
+
+// UpdateStatusWithAudit changes subscription status and audits it in one tenant transaction.
+func (r *SubscriptionRepository) UpdateStatusWithAudit(ctx context.Context, tenantID uuid.UUID, status string, audit *models.AuditLog) (*models.Subscription, error) {
+	if audit == nil {
+		return nil, errors.New("audit entry is required")
+	}
+	return r.updateStatus(ctx, tenantID, status, audit)
+}
+
+func (r *SubscriptionRepository) updateStatus(ctx context.Context, tenantID uuid.UUID, status string, audit *models.AuditLog) (*models.Subscription, error) {
 	sub := &models.Subscription{}
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `
+		if err := tx.QueryRow(ctx, `
 			UPDATE subscriptions
 			SET status = $2, updated_at = NOW()
 			WHERE tenant_id = $1
@@ -284,7 +432,10 @@ func (r *SubscriptionRepository) UpdateStatus(ctx context.Context, tenantID uuid
 		`, tenantID, status).Scan(
 			&sub.ID, &sub.TenantID, &sub.Plan, &sub.Status, &sub.MonthlyPriceLKR,
 			&sub.CurrentPeriodStart, &sub.CurrentPeriodEnd, &sub.CreatedAt, &sub.UpdatedAt,
-		)
+		); err != nil {
+			return err
+		}
+		return appendSubscriptionAuditTx(ctx, tx, tenantID, sub.ID.String(), audit)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -365,7 +516,7 @@ func (r *SubscriptionRepository) ListExpiringSoon(ctx context.Context, withinDay
 // ListPlans returns subscription plans from PostgreSQL ordered by sort_order.
 func (r *SubscriptionRepository) ListPlans(ctx context.Context, includeInactive bool) ([]*models.SubscriptionPlan, error) {
 	query := `
-		SELECT id, label, price_lkr, billing_model, summary, is_active, sort_order, created_at, updated_at
+		SELECT id, label, price_lkr, billing_model, summary, is_active, features, sort_order, created_at, updated_at
 		FROM subscription_plans
 	`
 	if !includeInactive {
@@ -384,7 +535,7 @@ func (r *SubscriptionRepository) ListPlans(ctx context.Context, includeInactive 
 		p := &models.SubscriptionPlan{}
 		if err := rows.Scan(
 			&p.ID, &p.Label, &p.PriceLKR, &p.BillingModel, &p.Summary,
-			&p.IsActive, &p.SortOrder, &p.CreatedAt, &p.UpdatedAt,
+			&p.IsActive, &p.Features, &p.SortOrder, &p.CreatedAt, &p.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -397,12 +548,12 @@ func (r *SubscriptionRepository) ListPlans(ctx context.Context, includeInactive 
 func (r *SubscriptionRepository) GetPlan(ctx context.Context, id string) (*models.SubscriptionPlan, error) {
 	p := &models.SubscriptionPlan{}
 	err := r.db.Pool.QueryRow(ctx, `
-		SELECT id, label, price_lkr, billing_model, summary, is_active, sort_order, created_at, updated_at
+		SELECT id, label, price_lkr, billing_model, summary, is_active, features, sort_order, created_at, updated_at
 		FROM subscription_plans
 		WHERE id = $1
 	`, id).Scan(
 		&p.ID, &p.Label, &p.PriceLKR, &p.BillingModel, &p.Summary,
-		&p.IsActive, &p.SortOrder, &p.CreatedAt, &p.UpdatedAt,
+		&p.IsActive, &p.Features, &p.SortOrder, &p.CreatedAt, &p.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -415,8 +566,20 @@ func (r *SubscriptionRepository) GetPlan(ctx context.Context, id string) (*model
 
 // UpsertPlanDefinition creates or updates a plan in subscription_plans.
 func (r *SubscriptionRepository) UpsertPlanDefinition(ctx context.Context, p *models.SubscriptionPlan) (*models.SubscriptionPlan, error) {
+	return r.upsertPlanDefinition(ctx, p, nil)
+}
+
+// UpsertPlanDefinitionWithAudit writes a plan definition and its audit event atomically.
+func (r *SubscriptionRepository) UpsertPlanDefinitionWithAudit(ctx context.Context, p *models.SubscriptionPlan, audit *models.AuditLog) (*models.SubscriptionPlan, error) {
+	if audit == nil {
+		return nil, errors.New("audit entry is required")
+	}
+	return r.upsertPlanDefinition(ctx, p, audit)
+}
+
+func (r *SubscriptionRepository) upsertPlanDefinition(ctx context.Context, p *models.SubscriptionPlan, audit *models.AuditLog) (*models.SubscriptionPlan, error) {
 	out := &models.SubscriptionPlan{}
-	err := r.db.Pool.QueryRow(ctx, `
+	query := `
 		INSERT INTO subscription_plans (id, label, price_lkr, billing_model, summary, is_active, sort_order)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (id) DO UPDATE SET
@@ -427,15 +590,45 @@ func (r *SubscriptionRepository) UpsertPlanDefinition(ctx context.Context, p *mo
 			is_active = EXCLUDED.is_active,
 			sort_order = EXCLUDED.sort_order,
 			updated_at = NOW()
-		RETURNING id, label, price_lkr, billing_model, summary, is_active, sort_order, created_at, updated_at
-	`, p.ID, p.Label, p.PriceLKR, p.BillingModel, p.Summary, p.IsActive, p.SortOrder).Scan(
-		&out.ID, &out.Label, &out.PriceLKR, &out.BillingModel, &out.Summary,
-		&out.IsActive, &out.SortOrder, &out.CreatedAt, &out.UpdatedAt,
-	)
+		RETURNING id, label, price_lkr, billing_model, summary, is_active, features, sort_order, created_at, updated_at
+	`
+	args := []any{p.ID, p.Label, p.PriceLKR, p.BillingModel, p.Summary, p.IsActive, p.SortOrder}
+	scanPlan := func(row pgx.Row) error {
+		return row.Scan(
+			&out.ID, &out.Label, &out.PriceLKR, &out.BillingModel, &out.Summary,
+			&out.IsActive, &out.Features, &out.SortOrder, &out.CreatedAt, &out.UpdatedAt,
+		)
+	}
+	var err error
+	if audit == nil {
+		err = scanPlan(r.db.Pool.QueryRow(ctx, query, args...))
+	} else {
+		err = r.db.WithTenantTx(ctx, audit.TenantID, func(tx pgx.Tx) error {
+			if err := scanPlan(tx.QueryRow(ctx, query, args...)); err != nil {
+				return err
+			}
+			audit.Metadata = map[string]any{
+				"label":         out.Label,
+				"price_lkr":     out.PriceLKR.String(),
+				"billing_model": out.BillingModel,
+				"is_active":     out.IsActive,
+			}
+			return appendSubscriptionAuditTx(ctx, tx, audit.TenantID, out.ID, audit)
+		})
+	}
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+func appendSubscriptionAuditTx(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, resourceID string, audit *models.AuditLog) error {
+	if audit == nil {
+		return nil
+	}
+	audit.TenantID = tenantID
+	audit.ResourceID = resourceID
+	return appendAuditTx(ctx, tx, audit)
 }
 
 // ListAllFirmSubscriptions returns all firm tenants left-joined with their subscription and pending receipt counts.

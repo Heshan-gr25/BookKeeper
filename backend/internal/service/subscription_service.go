@@ -15,13 +15,29 @@ import (
 
 // SubscriptionService manages branch billing plans, manual payments, and read-only expiry checks.
 type SubscriptionService struct {
-	repo     *repository.SubscriptionRepository
-	authRepo *repository.AuthRepository
-	audit    *AuditService
+	repo             *repository.SubscriptionRepository
+	authRepo         *repository.AuthRepository
+	audit            AuditLogger
+	cacheInvalidator SubscriptionCacheInvalidator
 }
 
-func NewSubscriptionService(repo *repository.SubscriptionRepository, authRepo *repository.AuthRepository, audit *AuditService) *SubscriptionService {
+// SubscriptionCacheInvalidator evicts cached write decisions after billing changes.
+type SubscriptionCacheInvalidator interface {
+	Invalidate(tenantID uuid.UUID)
+}
+
+func NewSubscriptionService(repo *repository.SubscriptionRepository, authRepo *repository.AuthRepository, audit AuditLogger) *SubscriptionService {
 	return &SubscriptionService{repo: repo, authRepo: authRepo, audit: audit}
+}
+
+func (s *SubscriptionService) SetSubscriptionCacheInvalidator(invalidator SubscriptionCacheInvalidator) {
+	s.cacheInvalidator = invalidator
+}
+
+func (s *SubscriptionService) invalidateSubscriptionCache(tenantID uuid.UUID) {
+	if s.cacheInvalidator != nil {
+		s.cacheInvalidator.Invalidate(tenantID)
+	}
 }
 
 type UpsertSubscriptionInput struct {
@@ -47,12 +63,36 @@ func (s *SubscriptionService) GetCurrent(ctx context.Context, actorTenantID uuid
 	if err != nil {
 		return nil, err
 	}
-	return s.repo.GetByTenant(ctx, effectiveTenant)
+	sub, err := s.repo.GetEffectiveByTenant(ctx, effectiveTenant)
+	if err == nil {
+		sub.ReadOnly = !sub.IsWriteAllowed(time.Now())
+	}
+	return sub, err
 }
 
 // ListPlans returns active (or all) subscription plans from PostgreSQL.
 func (s *SubscriptionService) ListPlans(ctx context.Context, includeInactive bool) ([]*models.SubscriptionPlan, error) {
 	return s.repo.ListPlans(ctx, includeInactive)
+}
+
+// HasFeature reports whether the effective subscription plan explicitly enables a feature.
+func (s *SubscriptionService) HasFeature(ctx context.Context, tenantID uuid.UUID, feature string) (bool, error) {
+	sub, err := s.repo.GetEffectiveByTenant(ctx, tenantID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+
+	plan, err := s.repo.GetPlan(ctx, sub.Plan)
+	if errors.Is(err, repository.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return plan.HasFeature(feature), nil
 }
 
 // ListAllFirmSubscriptions returns all firms joined with their subscription state and pending payment counts.
@@ -88,7 +128,7 @@ func (s *SubscriptionService) UpsertPlanDefinition(ctx context.Context, actorID,
 	if in.IsActive != nil {
 		isActive = *in.IsActive
 	}
-	plan, err := s.repo.UpsertPlanDefinition(ctx, &models.SubscriptionPlan{
+	plan, err := s.repo.UpsertPlanDefinitionWithAudit(ctx, &models.SubscriptionPlan{
 		ID:           id,
 		Label:        label,
 		PriceLKR:     in.PriceLKR,
@@ -96,16 +136,17 @@ func (s *SubscriptionService) UpsertPlanDefinition(ctx context.Context, actorID,
 		Summary:      strings.TrimSpace(in.Summary),
 		IsActive:     isActive,
 		SortOrder:    in.SortOrder,
+	}, &models.AuditLog{
+		TenantID: actorTenantID, EventType: "SUB.PLAN_UPSERT", ActorID: &actorID, ActorEmail: actorEmail,
+		ActorRole: actorRole, ResourceType: "subscription_plans", Action: "UPDATE", Status: "success",
+		Metadata: map[string]any{
+			"label": strings.TrimSpace(label), "price_lkr": in.PriceLKR.String(),
+			"billing_model": billingModel, "is_active": isActive,
+		},
 	})
 	if err != nil {
 		return nil, err
 	}
-	s.logAudit(ctx, actorTenantID, actorID, actorEmail, actorRole, "SUB.PLAN_UPSERT", "subscription_plans", plan.ID, "UPDATE", map[string]any{
-		"label":         plan.Label,
-		"price_lkr":     plan.PriceLKR.String(),
-		"billing_model": plan.BillingModel,
-		"is_active":     plan.IsActive,
-	})
 	return plan, nil
 }
 
@@ -145,15 +186,15 @@ func (s *SubscriptionService) UpsertPlan(ctx context.Context, actorID, actorTena
 	}
 
 	now := time.Now().UTC()
-	sub, err := s.repo.Upsert(ctx, effectiveTenant, plan, status, price, now, now.AddDate(0, 0, days))
+	sub, err := s.repo.UpsertWithAudit(ctx, effectiveTenant, plan, status, price, now, now.AddDate(0, 0, days), &models.AuditLog{
+		TenantID: effectiveTenant, EventType: "SUB.UPSERT", ActorID: &actorID, ActorEmail: actorEmail,
+		ActorRole: actorRole, ResourceType: "subscriptions", Action: "UPDATE", Status: "success",
+		Metadata: map[string]any{"plan": plan, "status": status},
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.UPSERT", "subscriptions", sub.ID.String(), "UPDATE", map[string]any{
-		"plan":   sub.Plan,
-		"status": sub.Status,
-	})
+	s.invalidateSubscriptionCache(effectiveTenant)
 	return sub, nil
 }
 
@@ -180,20 +221,30 @@ func (s *SubscriptionService) RecordManualPayment(ctx context.Context, actorID, 
 		sub *models.Subscription
 		pay *models.SubscriptionPayment
 	)
+	paymentStatus := models.PaymentStatusPending
 	if actorRole == models.RoleProductOwner {
-		sub, pay, err = s.repo.RecordPaymentAndExtend(ctx, effectiveTenant, actorID, in.AmountLKR, method, strings.TrimSpace(in.ReferenceNumber), strings.TrimSpace(in.ReceiptURL), months)
+		paymentStatus = models.PaymentStatusVerified
+	}
+	audit := &models.AuditLog{
+		TenantID: effectiveTenant, EventType: "SUB.PAYMENT_RECORDED", ActorID: &actorID,
+		ActorEmail: actorEmail, ActorRole: actorRole, ResourceType: "subscription_payments",
+		Action: "CREATE", Status: "success",
+		Metadata: map[string]any{
+			"amount_lkr": in.AmountLKR.String(), "period_months": months, "status": paymentStatus,
+		},
+	}
+	if actorRole == models.RoleProductOwner {
+		sub, pay, err = s.repo.RecordPaymentAndExtendWithAudit(ctx, effectiveTenant, actorID, in.AmountLKR, method, strings.TrimSpace(in.ReferenceNumber), strings.TrimSpace(in.ReceiptURL), months, audit)
 	} else {
-		sub, pay, err = s.repo.SubmitPendingPayment(ctx, effectiveTenant, actorID, in.AmountLKR, method, strings.TrimSpace(in.ReferenceNumber), strings.TrimSpace(in.ReceiptURL), months)
+		sub, pay, err = s.repo.SubmitPendingPaymentWithAudit(ctx, effectiveTenant, actorID, in.AmountLKR, method, strings.TrimSpace(in.ReferenceNumber), strings.TrimSpace(in.ReceiptURL), months, audit)
 	}
 	if err != nil {
 		return nil, nil, err
 	}
+	if actorRole == models.RoleProductOwner {
+		s.invalidateSubscriptionCache(effectiveTenant)
+	}
 
-	s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.PAYMENT_RECORDED", "subscription_payments", pay.ID.String(), "CREATE", map[string]any{
-		"amount_lkr":    pay.AmountLKR.String(),
-		"period_months": pay.PeriodMonths,
-		"status":        pay.Status,
-	})
 	return sub, pay, nil
 }
 
@@ -203,14 +254,15 @@ func (s *SubscriptionService) VerifyPayment(ctx context.Context, actorID, actorT
 	if err != nil {
 		return nil, nil, err
 	}
-	sub, pay, err := s.repo.VerifyPayment(ctx, effectiveTenant, paymentID, actorID)
+	sub, pay, err := s.repo.VerifyPaymentWithAudit(ctx, effectiveTenant, paymentID, actorID, &models.AuditLog{
+		TenantID: effectiveTenant, EventType: "SUB.PAYMENT_VERIFIED", ActorID: &actorID,
+		ActorEmail: actorEmail, ActorRole: actorRole, ResourceType: "subscription_payments",
+		Action: "APPROVE", Status: "success",
+	})
 	if err != nil {
 		return nil, nil, err
 	}
-	s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.PAYMENT_VERIFIED", "subscription_payments", pay.ID.String(), "APPROVE", map[string]any{
-		"amount_lkr":    pay.AmountLKR.String(),
-		"period_months": pay.PeriodMonths,
-	})
+	s.invalidateSubscriptionCache(effectiveTenant)
 	return sub, pay, nil
 }
 
@@ -220,13 +272,15 @@ func (s *SubscriptionService) RejectPayment(ctx context.Context, actorID, actorT
 	if err != nil {
 		return nil, err
 	}
-	pay, err := s.repo.RejectPayment(ctx, effectiveTenant, paymentID, actorID, strings.TrimSpace(reason))
+	reason = strings.TrimSpace(reason)
+	pay, err := s.repo.RejectPaymentWithAudit(ctx, effectiveTenant, paymentID, actorID, reason, &models.AuditLog{
+		TenantID: effectiveTenant, EventType: "SUB.PAYMENT_REJECTED", ActorID: &actorID,
+		ActorEmail: actorEmail, ActorRole: actorRole, ResourceType: "subscription_payments",
+		Action: "REJECT", Status: "success", Metadata: map[string]any{"reason": reason},
+	})
 	if err != nil {
 		return nil, err
 	}
-	s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.PAYMENT_REJECTED", "subscription_payments", pay.ID.String(), "REJECT", map[string]any{
-		"reason": pay.RejectionReason,
-	})
 	return pay, nil
 }
 
@@ -240,13 +294,15 @@ func (s *SubscriptionService) SetStatus(ctx context.Context, actorID, actorTenan
 	if err != nil {
 		return nil, err
 	}
-	sub, err := s.repo.UpdateStatus(ctx, effectiveTenant, status)
+	sub, err := s.repo.UpdateStatusWithAudit(ctx, effectiveTenant, status, &models.AuditLog{
+		TenantID: effectiveTenant, EventType: "SUB.STATUS_CHANGED", ActorID: &actorID,
+		ActorEmail: actorEmail, ActorRole: actorRole, ResourceType: "subscriptions",
+		Action: "UPDATE", Status: "success", Metadata: map[string]any{"status": status},
+	})
 	if err != nil {
 		return nil, err
 	}
-	s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.STATUS_CHANGED", "subscriptions", sub.ID.String(), "UPDATE", map[string]any{
-		"status": status,
-	})
+	s.invalidateSubscriptionCache(effectiveTenant)
 	return sub, nil
 }
 
@@ -299,11 +355,11 @@ func (s *SubscriptionService) resolveTenant(ctx context.Context, actorTenantID u
 	return *targetTenantID, nil
 }
 
-func (s *SubscriptionService) logAudit(ctx context.Context, tenantID, actorID uuid.UUID, email, role, eventType, resourceType, resourceID, action string, meta map[string]any) {
+func (s *SubscriptionService) logAudit(ctx context.Context, tenantID, actorID uuid.UUID, email, role, eventType, resourceType, resourceID, action string, meta map[string]any) error {
 	if s.audit == nil {
-		return
+		return nil
 	}
-	_ = s.audit.Log(ctx, &models.AuditLog{
+	return s.audit.Log(ctx, &models.AuditLog{
 		TenantID:     tenantID,
 		EventType:    eventType,
 		ActorID:      &actorID,

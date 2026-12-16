@@ -9,6 +9,7 @@ import {
   Landmark,
   LayoutDashboard,
   Menu,
+  ShieldCheck,
   UsersRound,
   Wallet,
   X,
@@ -22,6 +23,7 @@ const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
   { href: "/accounts", label: "Chart of accounts", icon: Landmark },
   { href: "/journals", label: "Journal entries", icon: BookOpen },
+  { href: "/approvals", label: "Approval queue", icon: ShieldCheck },
   { href: "/invoices", label: "Invoices", icon: FileText },
   { href: "/customers", label: "Customers", icon: UsersRound },
   { href: "/transactions", label: "Transactions", icon: ArrowLeftRight },
@@ -32,6 +34,8 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const { checking, accessToken, user, tenant, signOut } = useWorkspaceSession();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [signOutError, setSignOutError] = useState("");
+  const canReviewApprovals = user?.permissions?.includes("journal:approve") ?? false;
 
   useEffect(() => {
     if (!checking && !accessToken) {
@@ -82,7 +86,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         </div>
 
         <nav className="flex-1 space-y-1">
-          {NAV_ITEMS.map((item) => {
+          {NAV_ITEMS.filter((item) => item.href !== "/approvals" || canReviewApprovals).map((item) => {
             const Icon = item.icon;
             const isActive = item.href === "/" ? pathname === "/" : pathname?.startsWith(item.href);
             return (
@@ -131,16 +135,30 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             </span>
           </div>
 
-          <AccountMenu
-            email={user.email}
-            roleLabel={formatRoleLabel(user.role)}
-            scopeLabel={tenant.name}
-            initials={user.email.slice(0, 2).toUpperCase()}
-            onSignOut={async () => {
-              await signOut();
-              router.replace("/login");
-            }}
-          />
+          <div className="flex items-center gap-3">
+            {signOutError && (
+              <p role="alert" className="max-w-[260px] text-right text-xs text-[#b91c1c]">
+                {signOutError}
+              </p>
+            )}
+            <AccountMenu
+              email={user.email}
+              roleLabel={formatRoleLabel(user.role)}
+              scopeLabel={tenant.name}
+              initials={user.email.slice(0, 2).toUpperCase()}
+              onSignOut={async () => {
+                setSignOutError("");
+                try {
+                  await signOut();
+                  router.replace("/login");
+                } catch (error) {
+                  setSignOutError(
+                    error instanceof Error ? `Sign out failed: ${error.message}` : "Sign out failed."
+                  );
+                }
+              }}
+            />
+          </div>
         </header>
 
         <main className="mx-auto max-w-[1280px] p-4 lg:p-7">{children}</main>

@@ -40,19 +40,31 @@ func main() {
 	slog.SetDefault(logger)
 
 	// 2. Connect to PostgreSQL and apply embedded SQL migrations in lexical order.
-	db, err := database.Connect(ctx, cfg.DatabaseURL)
-	if err != nil {
-		logger.Error("database connection failed", slog.Any("error", err))
+	if err := cfg.ValidateServer(); err != nil {
+		logger.Error("database configuration rejected", slog.Any("error", err))
 		os.Exit(1)
 	}
-	defer db.Close()
 
 	if cfg.AutoMigrate {
-		if err := db.RunMigrations(ctx); err != nil {
+		migrationDB, err := database.Connect(ctx, cfg.MigrationDatabaseURL)
+		if err != nil {
+			logger.Error("migration database connection failed", slog.Any("error", err))
+			os.Exit(1)
+		}
+		if err := migrationDB.RunMigrations(ctx); err != nil {
+			migrationDB.Close()
 			logger.Error("database migrations failed", slog.Any("error", err))
 			os.Exit(1)
 		}
+		migrationDB.Close()
 	}
+
+	db, err := database.Connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		logger.Error("runtime database connection failed", slog.Any("error", err))
+		os.Exit(1)
+	}
+	defer db.Close()
 
 	// 3. Initialize RS256 JWT manager (loads PEM keys from env or generates a dev keypair).
 	jwtMgr, err := utils.NewJWTManager(
@@ -71,13 +83,15 @@ func main() {
 	subRepo := repository.NewSubscriptionRepository(db)
 	approvalRepo := repository.NewApprovalRepository(db)
 	journalRepo := repository.NewJournalRepository(db)
+	invoiceRepo := repository.NewInvoiceRepository(db)
 	workspaceRepo := repository.NewWorkspaceRepository(db)
 
-	auditSvc := service.NewAuditService(auditRepo)
+	auditSvc := service.NewAuditService(auditRepo, authRepo)
 	authSvc := service.NewAuthService(authRepo, jwtMgr, auditSvc, cfg.JWTRefreshTTLDays, cfg.AppEnv)
 	subSvc := service.NewSubscriptionService(subRepo, authRepo, auditSvc)
 	approvalSvc := service.NewApprovalService(approvalRepo, auditSvc)
-	journalSvc := service.NewJournalService(journalRepo, auditSvc)
+	journalSvc := service.NewJournalService(journalRepo, approvalSvc)
+	invoiceSvc := service.NewInvoiceService(invoiceRepo, auditSvc)
 	workspaceSvc := service.NewWorkspaceService(workspaceRepo)
 
 	if err := authSvc.BootstrapProductOwner(ctx, cfg.ProductOwnerDomain, cfg.ProductOwnerEmail, cfg.ProductOwnerPassword); err != nil {
@@ -87,28 +101,33 @@ func main() {
 
 	receiptStore := storage.NewLocalReceiptStore(cfg.ReceiptStorageDir, "/api/v1/subscriptions/receipts/")
 	cachedSubChecker := middleware.NewCachedSubscriptionChecker(subSvc, 30*time.Second)
+	subSvc.SetSubscriptionCacheInvalidator(cachedSubChecker)
 
 	authHandler := handler.NewAuthHandler(authSvc)
 	auditHandler := handler.NewAuditHandler(auditSvc)
 	subHandler := handler.NewSubscriptionHandler(subSvc, receiptStore)
 	approvalHandler := handler.NewApprovalHandler(approvalSvc)
 	journalHandler := handler.NewJournalHandler(journalSvc)
+	invoiceHandler := handler.NewInvoiceHandler(invoiceSvc)
 	workspaceHandler := handler.NewWorkspaceHandler(workspaceSvc)
 	systemAdminHandler := handler.NewSystemAdminHandler(db, auditSvc)
 	tenantInspectHandler := handler.NewTenantInspectHandler(db, auditSvc)
 
 	router := api.NewRouter(cfg, &api.Dependencies{
-		JWTManager:          jwtMgr,
-		SubscriptionChecker: cachedSubChecker,
-		RateLimitStore:      middleware.NewMemoryRateLimitStore(),
-		AuthHandler:         authHandler,
-		AuditHandler:        auditHandler,
-		SubscriptionHandler: subHandler,
-		ApprovalHandler:     approvalHandler,
-		JournalHandler:      journalHandler,
-		WorkspaceHandler:    workspaceHandler,
-		SystemAdminHandler:   systemAdminHandler,
-		TenantInspectHandler: tenantInspectHandler,
+		JWTManager:                 jwtMgr,
+		AccessIdentityVerifier:     authRepo,
+		SubscriptionChecker:        cachedSubChecker,
+		SubscriptionFeatureChecker: subSvc,
+		RateLimitStore:             middleware.NewMemoryRateLimitStore(),
+		AuthHandler:                authHandler,
+		AuditHandler:               auditHandler,
+		SubscriptionHandler:        subHandler,
+		ApprovalHandler:            approvalHandler,
+		JournalHandler:             journalHandler,
+		InvoiceHandler:             invoiceHandler,
+		WorkspaceHandler:           workspaceHandler,
+		SystemAdminHandler:         systemAdminHandler,
+		TenantInspectHandler:       tenantInspectHandler,
 	})
 
 	srv := &http.Server{

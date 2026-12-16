@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import {
   adminInspectTenant,
+  adminSaveTenant,
   adminUpdateTenantNodeStatus,
   type TenantInspectResponse,
 } from "@/lib/api/client";
@@ -31,7 +32,11 @@ interface TenantInspectorPanelProps {
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
-export function TenantInspectorPanel({
+export function TenantInspectorPanel(props: TenantInspectorPanelProps) {
+  return <TenantInspector key={props.tenantId} {...props} />;
+}
+
+function TenantInspector({
   tenantId,
   accessToken,
   onNotify,
@@ -41,6 +46,9 @@ export function TenantInspectorPanel({
   const [notFound, setNotFound] = useState(false);
   const [activeTab, setActiveTab] = useState<InspectTab>("children");
   const [toggling, setToggling] = useState(false);
+  const [editor, setEditor] = useState<"business" | "branch" | "rename" | null>(null);
+  const [name, setName] = useState("");
+  const [saving, setSaving] = useState(false);
   const [selectedAudit, setSelectedAudit] = useState<
     TenantInspectResponse["audit_logs"][number] | null
   >(null);
@@ -183,6 +191,41 @@ export function TenantInspectorPanel({
             <Users className="h-3.5 w-3.5 text-[#07865e]" />
             Manage Users
           </Link>
+          <Button disabled={saving} onClick={() => {
+            setEditor("rename");
+            setName(node.name);
+          }}>Rename</Button>
+          {(node.type === "firm" || node.type === "business") && (
+            <Button disabled={saving || node.status !== "active"} onClick={() => {
+              setEditor(node.type === "firm" ? "business" : "branch");
+              setName("");
+            }}>Add {node.type === "firm" ? "business" : "branch"}</Button>
+          )}
+          {editor && (
+            <form className="flex w-full flex-wrap items-end gap-2" onSubmit={async (event) => {
+              event.preventDefault();
+              if (saving || !name.trim()) return;
+              setSaving(true);
+              try {
+                await adminSaveTenant(accessToken, node.id, name.trim(), editor === "rename" ? undefined : editor);
+                setEditor(null);
+                onNotify(editor === "rename" ? "Name updated." : "Created successfully.");
+                await loadInspector();
+              } catch (error) {
+                onNotify(error instanceof Error ? error.message : "Could not save changes.", true);
+              } finally {
+                setSaving(false);
+              }
+            }}>
+              <label className="grid gap-1 text-sm">
+                {editor === "rename" ? "New name" : `New ${editor} name`}
+                <input className="rounded-lg border bg-white p-2" required maxLength={150}
+                  disabled={saving} value={name} onChange={(event) => setName(event.target.value)} />
+              </label>
+              <Button type="submit" disabled={saving || !name.trim()}>{saving ? "Saving…" : "Save"}</Button>
+              <Button type="button" disabled={saving} onClick={() => setEditor(null)}>Cancel</Button>
+            </form>
+          )}
           <Link
             href={`/admin/subscriptions/manage?tenant=${node.id}`}
             className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-[#dce5e0] bg-white px-3 text-xs font-medium text-[#1b2b25] hover:bg-[#f5f8f6]"

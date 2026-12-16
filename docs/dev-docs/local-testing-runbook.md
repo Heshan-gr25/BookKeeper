@@ -26,18 +26,94 @@ pnpm type-check
 ## 2. Boot Full Local Stack (Requires Docker Desktop)
 
 ```powershell
-# 1. Start local PostgreSQL 15 & Redis 7
+# 1. If no repository-root .env exists, copy .env.example to .env.
+#    Never overwrite an existing .env. Use development-only values.
+#    Compose requires POSTGRES_USER, POSTGRES_PASSWORD, and POSTGRES_DB explicitly.
+# 2. Start local PostgreSQL 15 & Redis 7
 docker compose --profile local-db up -d
 docker compose ps
 
-# 2. Start Go API (auto-applies Goose migrations 001–006 on startup)
+# 3. Set these in this PowerShell session using local development values.
+$env:MIGRATION_DATABASE_URL = "<local PostgreSQL owner DSN>"
+$env:RUNTIME_DB_PASSWORD = "<local development runtime password>"
+# Provision the runtime role using the privileged owner DSN.
+psql $env:MIGRATION_DATABASE_URL -v ON_ERROR_STOP=1 -f backend\database\local\provision-runtime-role.sql
+
+$env:DATABASE_URL = "<local bookkeeper_app runtime DSN>"
+# 4. Start Goose migrations separately (recommended for production)
 cd backend
+$env:AUTO_MIGRATE = "false"
+go run ./cmd/migrate
+$env:TEST_DATABASE_URL = $env:MIGRATION_DATABASE_URL
+$env:TEST_RUNTIME_DATABASE_URL = $env:DATABASE_URL
+go test ./tests/repository -run TestRuntimeRolePrivileges -count=1 -v
+
+# 5. Start Go API with the runtime database URL
 go run ./cmd/server
 
-# 3. In a second terminal, start Next.js frontend
-cd web
+# 6. In a second terminal, start Next.js frontend
+cd ..\web
 pnpm dev
 ```
+
+### Run the backend through Docker Compose
+
+Compose does not supply database URLs by default. For local-only Compose, use
+the ignored repository-root `.env` file with explicit development values that
+match your local PostgreSQL configuration:
+
+```dotenv
+APP_ENV=development
+DATABASE_URL=<local-development-runtime-url>
+MIGRATION_DATABASE_URL=<local-development-migration-url>
+```
+
+Use `bookkeeper_app` in the runtime URL and the local PostgreSQL owner in the
+migration URL. Both URLs must point to the same local database. Keep `.env`
+local, use development-only credentials, and do not overwrite an existing
+`.env` or commit credentials. Provision the runtime password from
+`RUNTIME_DB_PASSWORD`; this environment variable is required and is not read
+from SQL or Compose.
+
+Then start the backend and its local dependencies:
+
+```powershell
+docker compose --profile local-db --profile full up -d backend
+```
+
+Production must explicitly provide `APP_ENV=production`, `DATABASE_URL`, and
+`MIGRATION_DATABASE_URL`. `NEON_DATABASE_URL` may be used as an externally
+provided runtime URL fallback, but it never supplies the migration URL.
+
+Database connection split:
+
+- `DATABASE_URL` is used only by API runtime queries.
+- `MIGRATION_DATABASE_URL` is used by Goose, automatic migrations, and local seed
+  data.
+- Direct local development may omit `MIGRATION_DATABASE_URL`; config falls back
+  to `DATABASE_URL` only when `APP_ENV=development`. The Compose backend requires
+  both URLs to be supplied explicitly, including for development.
+- Production must set both URLs and keep `AUTO_MIGRATE=true` on only when they
+  differ. The supported production deployment uses `AUTO_MIGRATE=false`, runs
+  `go run ./cmd/migrate` first, and then starts the API.
+- The runtime role must be provisioned before migration 017. That migration
+  grants schema usage, CRUD on existing public tables, and sequence access; its
+  default privileges cover later public tables and sequences created by the
+  migration owner. The runtime role must not own tables, create schema objects,
+  or create roles.
+- Run the role integration test with separate owner and runtime connections:
+
+  ```powershell
+  cd backend
+  $env:TEST_DATABASE_URL = $env:MIGRATION_DATABASE_URL
+  $env:TEST_RUNTIME_DATABASE_URL = $env:DATABASE_URL
+  go test ./tests/repository -run TestRuntimeRolePrivileges -count=1 -v
+  ```
+
+  This test verifies the connected role attributes, table ownership, existing
+  CRUD/sequence grants, and default grants for future objects. When either test
+  DSN is absent, Go reports the integration test as skipped; a skipped test is
+  not validation of the runtime role.
 
 - Backend health: `http://localhost:8080/api/v1/health`
 - Frontend app: `http://localhost:3000`

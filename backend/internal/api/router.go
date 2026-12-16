@@ -27,17 +27,20 @@ type healthResponse struct {
 // Dependencies groups all HTTP handlers and shared auth utilities mounted by NewRouter.
 // Add new module handlers here (e.g., AccountHandler, JournalHandler) as Phase 2+ is built.
 type Dependencies struct {
-	JWTManager          *utils.JWTManager
-	SubscriptionChecker middleware.SubscriptionChecker
-	RateLimitStore      middleware.RateLimitStore
-	AuthHandler         *handler.AuthHandler
-	AuditHandler        *handler.AuditHandler
-	SubscriptionHandler *handler.SubscriptionHandler
-	ApprovalHandler     *handler.ApprovalHandler
-	JournalHandler      *handler.JournalHandler
-	WorkspaceHandler     *handler.WorkspaceHandler
-	SystemAdminHandler   *handler.SystemAdminHandler
-	TenantInspectHandler *handler.TenantInspectHandler
+	JWTManager                 *utils.JWTManager
+	AccessIdentityVerifier     middleware.AccessIdentityVerifier
+	SubscriptionChecker        middleware.SubscriptionChecker
+	SubscriptionFeatureChecker middleware.SubscriptionFeatureChecker
+	RateLimitStore             middleware.RateLimitStore
+	AuthHandler                *handler.AuthHandler
+	AuditHandler               *handler.AuditHandler
+	SubscriptionHandler        *handler.SubscriptionHandler
+	ApprovalHandler            *handler.ApprovalHandler
+	JournalHandler             *handler.JournalHandler
+	InvoiceHandler             *handler.InvoiceHandler
+	WorkspaceHandler           *handler.WorkspaceHandler
+	SystemAdminHandler         *handler.SystemAdminHandler
+	TenantInspectHandler       *handler.TenantInspectHandler
 }
 
 // NewRouter builds the Chi HTTP router with logging, recovery, CORS, health, and /api/v1 routes.
@@ -49,6 +52,7 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 	// 2. Logger & Recoverer (prevents panics from crashing the server)
 	// 3. 30-second hard request timeout + CORS for the Next.js frontend
 	r.Use(chimw.RequestID)
+	r.Use(middleware.AuditRequest)
 	r.Use(chimw.RealIP)
 	r.Use(middleware.RequestLogger(slog.Default()))
 	r.Use(chimw.Recoverer)
@@ -56,7 +60,7 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   cfg.CORSAllowedOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Tenant-ID"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Tenant-ID", "X-Auth-Scope"},
 		ExposedHeaders:   []string{"Link"},
 		AllowCredentials: true,
 		MaxAge:           300,
@@ -88,7 +92,8 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 				r.With(authRateLimit).Post("/reset-password", deps.AuthHandler.ResetPassword)
 
 				r.Group(func(r chi.Router) {
-					r.Use(middleware.Authenticate(deps.JWTManager))
+					r.Use(middleware.Authenticate(deps.JWTManager, deps.AccessIdentityVerifier))
+					r.Use(middleware.RequirePasswordChangeComplete)
 					r.Get("/me", deps.AuthHandler.Me)
 					r.Post("/change-password", deps.AuthHandler.ChangePassword)
 					r.Get("/sessions", deps.AuthHandler.ListSessions)
@@ -105,7 +110,8 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 			// Backend Dev 2: mount Accounting, Invoicing, and Report routes inside this group
 			// using middleware.RequirePermission(models.Perm...) for RBAC enforcement.
 			r.Group(func(r chi.Router) {
-				r.Use(middleware.Authenticate(deps.JWTManager))
+				r.Use(middleware.Authenticate(deps.JWTManager, deps.AccessIdentityVerifier))
+				r.Use(middleware.RequirePasswordChangeComplete)
 
 				r.Get("/tenants", deps.AuthHandler.ListTenants)
 				r.Group(func(r chi.Router) {
@@ -123,6 +129,7 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 						Get("/users", deps.AuthHandler.ListUsers)
 					r.With(middleware.RequirePermission(models.PermUsersManage)).
 						Post("/users", deps.AuthHandler.CreateUser)
+					r.With(middleware.RequirePermission(models.PermUsersManage)).Post("/users/{id}/invite", deps.AuthHandler.Invite)
 					r.With(middleware.RequirePermission(models.PermUsersManage)).
 						Patch("/users/{id}/status", deps.AuthHandler.UpdateUserStatus)
 					r.With(middleware.RequirePermission(models.PermUsersManage)).
@@ -166,6 +173,7 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 
 				// Audit Logs (read-only compliance trail; supports ?format=csv)
 				if deps.AuditHandler != nil {
+					r.With(middleware.RequirePermission(models.PermPlatformAudit)).Get("/admin/audit-logs", deps.AuditHandler.Platform)
 					r.With(middleware.RequirePermission(models.PermAuditView)).
 						Get("/audit-logs", deps.AuditHandler.List)
 				}
@@ -174,10 +182,10 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 				if deps.SubscriptionHandler != nil {
 					r.Get("/subscriptions/plans", deps.SubscriptionHandler.ListPlans)
 					r.Get("/subscriptions/current", deps.SubscriptionHandler.GetCurrent)
-					r.Get("/subscriptions/payments", deps.SubscriptionHandler.ListPayments)
+					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).Get("/subscriptions/payments", deps.SubscriptionHandler.ListPayments)
 					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
 						Post("/subscriptions/receipts", deps.SubscriptionHandler.UploadReceipt)
-					r.Get("/subscriptions/receipts/{filename}", deps.SubscriptionHandler.ServeReceipt)
+					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).Get("/subscriptions/receipts/{filename}", deps.SubscriptionHandler.ServeReceipt)
 					r.With(middleware.RequirePermission(models.PermSubscriptionAdmin)).
 						Post("/subscriptions/payments", deps.SubscriptionHandler.RecordPayment)
 
@@ -201,22 +209,33 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 				// Approval Workflow (mutating actions are blocked with 402 if the branch subscription is expired)
 				if deps.ApprovalHandler != nil {
 					r.Group(func(r chi.Router) {
+						r.Use(deps.AuthHandler.ApprovalBranch)
 						if deps.SubscriptionChecker != nil {
 							r.Use(middleware.RequireActiveSubscription(deps.SubscriptionChecker))
 						}
-						r.Get("/approvals", deps.ApprovalHandler.List)
-						r.Get("/approvals/{id}", deps.ApprovalHandler.GetByID)
+						r.With(middleware.RequirePermission(models.PermJournalApprove)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
+							Get("/approvals", deps.ApprovalHandler.List)
+						r.With(middleware.RequirePermission(models.PermJournalApprove)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
+							Get("/approvals/{id}", deps.ApprovalHandler.GetByID)
 						r.With(middleware.RequirePermission(models.PermJournalWrite)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Post("/approvals", deps.ApprovalHandler.Submit)
 						r.With(middleware.RequirePermission(models.PermJournalApprove)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Post("/approvals/{id}/approve", deps.ApprovalHandler.Approve)
 						r.With(middleware.RequirePermission(models.PermJournalApprove)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Post("/approvals/{id}/reject", deps.ApprovalHandler.Reject)
 						r.With(middleware.RequirePermission(models.PermJournalPost)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Post("/approvals/{id}/post", deps.ApprovalHandler.Post)
 						r.With(middleware.RequirePermission(models.PermJournalWrite)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Post("/approvals/{id}/cancel", deps.ApprovalHandler.Cancel)
 						r.With(middleware.RequirePermission(models.PermJournalWrite)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Post("/approvals/{id}/resubmit", deps.ApprovalHandler.Resubmit)
 					})
 				}
@@ -227,23 +246,27 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 						if deps.SubscriptionChecker != nil {
 							r.Use(middleware.RequireActiveSubscription(deps.SubscriptionChecker))
 						}
-						r.Get("/journals/{id}", deps.JournalHandler.GetByID)
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite, models.PermJournalApprove)).Get("/journals/{id}", deps.JournalHandler.GetByID)
 						r.With(middleware.RequirePermission(models.PermJournalWrite)).
 							Post("/journals", deps.JournalHandler.Create)
 						r.With(middleware.RequirePermission(models.PermJournalWrite)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Post("/journals/{id}/submit", deps.JournalHandler.Submit)
 						r.With(middleware.RequirePermission(models.PermJournalApprove)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Post("/journals/{id}/approve", deps.JournalHandler.Approve)
 						r.With(middleware.RequirePermission(models.PermJournalPost)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Post("/journals/{id}/post", deps.JournalHandler.Post)
 						r.With(middleware.RequirePermission(models.PermJournalWrite)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Post("/journals/{id}/cancel", deps.JournalHandler.Cancel)
 					})
 				}
 
 				// Workspace Read Endpoints (tenant-scoped & role-permission-gated live PostgreSQL datasets)
 				if deps.WorkspaceHandler != nil {
-					r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite, models.PermCashBookWrite, models.PermSalesWrite)).
+					r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite)).
 						Get("/accounts", deps.WorkspaceHandler.ListAccounts)
 					r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite, models.PermJournalApprove)).
 						Get("/journals", deps.WorkspaceHandler.ListJournals)
@@ -253,6 +276,21 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 						Get("/invoices", deps.WorkspaceHandler.ListInvoices)
 					r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermCashBookWrite, models.PermJournalWrite, models.PermSalesWrite)).
 						Get("/transactions", deps.WorkspaceHandler.ListTransactions)
+				}
+
+				if deps.InvoiceHandler != nil {
+					r.Group(func(r chi.Router) {
+						if deps.SubscriptionChecker != nil {
+							r.Use(middleware.RequireActiveSubscription(deps.SubscriptionChecker))
+						}
+						r.With(middleware.RequirePermission(models.PermSalesWrite)).
+							Post("/invoices", deps.InvoiceHandler.CreateDraft)
+						r.With(middleware.RequirePermission(models.PermSalesWrite)).
+							Post("/invoices/{id}/send", deps.InvoiceHandler.Send)
+						r.With(middleware.RequireAnyPermission(models.PermCashBookWrite, models.PermSalesWrite)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
+							Post("/invoices/{id}/record-payment", deps.InvoiceHandler.RecordPayment)
+					})
 				}
 			})
 		}

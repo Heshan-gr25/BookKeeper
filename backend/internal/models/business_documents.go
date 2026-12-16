@@ -86,6 +86,29 @@ func (s InvoiceStatus) Valid() bool {
 	}
 }
 
+type InvoiceType string
+
+const (
+	InvoiceTypeCredit InvoiceType = "credit"
+	InvoiceTypeCash   InvoiceType = "cash"
+)
+
+func (t InvoiceType) Valid() bool {
+	return t == InvoiceTypeCredit || t == InvoiceTypeCash
+}
+
+// InvoiceCreditLimitError reports the values needed to explain a rejected credit invoice.
+type InvoiceCreditLimitError struct {
+	CreditLimit        decimal.Decimal
+	CurrentOutstanding decimal.Decimal
+	ProposedTotal      decimal.Decimal
+	AvailableCredit    decimal.Decimal
+}
+
+func (e *InvoiceCreditLimitError) Error() string {
+	return "customer has exceeded credit limit"
+}
+
 type InvoiceLineItem struct {
 	ID              uuid.UUID       `json:"id"`
 	TenantID        uuid.UUID       `json:"tenant_id,omitempty"`
@@ -97,6 +120,7 @@ type InvoiceLineItem struct {
 	LineTotal       decimal.Decimal `json:"line_total"`
 	TaxRate         decimal.Decimal `json:"tax_rate"`
 	TaxAmount       decimal.Decimal `json:"tax_amount"`
+	TaxInclusive    bool            `json:"tax_inclusive"`
 	SortOrder       int             `json:"sort_order"`
 	CreatedAt       time.Time       `json:"created_at,omitempty"`
 }
@@ -116,6 +140,23 @@ type InvoicePayment struct {
 	Reversals      []InvoicePaymentReversal `json:"reversals,omitempty"`
 }
 
+// InvoicePaymentRequest reserves an invoice balance while its receipt journal
+// follows the accounting approval and posting workflow.
+type InvoicePaymentRequest struct {
+	ID             uuid.UUID       `json:"id"`
+	TenantID       uuid.UUID       `json:"tenant_id"`
+	InvoiceID      uuid.UUID       `json:"invoice_id"`
+	JournalEntryID uuid.UUID       `json:"journal_entry_id"`
+	PaymentDate    time.Time       `json:"payment_date"`
+	Amount         decimal.Decimal `json:"amount"`
+	PaymentMethod  string          `json:"payment_method"`
+	Reference      string          `json:"reference,omitempty"`
+	Notes          string          `json:"notes,omitempty"`
+	CreatedBy      uuid.UUID       `json:"created_by"`
+	JournalState   JournalState    `json:"journal_state"`
+	CreatedAt      time.Time       `json:"created_at"`
+}
+
 type InvoicePaymentReversal struct {
 	ID               uuid.UUID       `json:"id"`
 	TenantID         uuid.UUID       `json:"tenant_id"`
@@ -132,6 +173,7 @@ type Invoice struct {
 	ID            uuid.UUID         `json:"id"`
 	TenantID      uuid.UUID         `json:"tenant_id"`
 	InvoiceNumber string            `json:"invoice_number"`
+	InvoiceType   InvoiceType       `json:"invoice_type"`
 	CustomerID    uuid.UUID         `json:"customer_id"`
 	Date          time.Time         `json:"date"`
 	DueDate       time.Time         `json:"due_date"`
@@ -157,7 +199,13 @@ func (i *Invoice) CalculateTotals() (subtotal, tax, total decimal.Decimal) {
 
 func (i *Invoice) ValidateDraft() error {
 	if i == nil || i.TenantID == uuid.Nil || i.CustomerID == uuid.Nil || i.CreatedBy == uuid.Nil ||
-		strings.TrimSpace(i.InvoiceNumber) == "" || len(i.InvoiceNumber) > 50 || i.Date.IsZero() || i.DueDate.Before(i.Date) {
+		len(strings.TrimSpace(i.InvoiceNumber)) > 50 || i.Date.IsZero() || i.DueDate.Before(i.Date) {
+		return ErrInvalidInvoice
+	}
+	if i.InvoiceType == "" {
+		i.InvoiceType = InvoiceTypeCredit
+	}
+	if !i.InvoiceType.Valid() {
 		return ErrInvalidInvoice
 	}
 	if i.Status == "" {
@@ -168,12 +216,28 @@ func (i *Invoice) ValidateDraft() error {
 	}
 	for _, line := range i.Lines {
 		gross := line.Quantity.Mul(line.UnitPrice).Round(2)
-		if strings.TrimSpace(line.ItemDescription) == "" || !line.Quantity.IsPositive() ||
-			!line.Quantity.Round(3).Equal(line.Quantity) || line.UnitPrice.IsNegative() ||
+		net := gross.Sub(line.DiscountAmount)
+		if strings.TrimSpace(line.ItemDescription) == "" || len(strings.TrimSpace(line.ItemDescription)) > 500 ||
+			!line.Quantity.IsPositive() || !line.Quantity.Round(3).Equal(line.Quantity) || line.UnitPrice.IsNegative() ||
 			!line.UnitPrice.Round(2).Equal(line.UnitPrice) || line.DiscountAmount.IsNegative() ||
 			!line.DiscountAmount.Round(2).Equal(line.DiscountAmount) || line.DiscountAmount.GreaterThan(gross) ||
-			!line.LineTotal.Equal(gross.Sub(line.DiscountAmount)) || !line.TaxRate.Round(2).Equal(line.TaxRate) ||
-			line.TaxRate.IsNegative() || line.TaxAmount.IsNegative() || !line.TaxAmount.Round(2).Equal(line.TaxAmount) {
+			line.LineTotal.IsNegative() || !line.LineTotal.Round(2).Equal(line.LineTotal) ||
+			!line.TaxRate.Round(2).Equal(line.TaxRate) || line.TaxRate.IsNegative() ||
+			line.TaxRate.GreaterThan(decimal.NewFromInt(100)) || line.TaxAmount.IsNegative() ||
+			!line.TaxAmount.Round(2).Equal(line.TaxAmount) {
+			return ErrInvalidInvoice
+		}
+		expectedTax := net.Mul(line.TaxRate).Div(decimal.NewFromInt(100)).Round(2)
+		if line.TaxInclusive {
+			expectedTax = net.Mul(line.TaxRate).Div(decimal.NewFromInt(100).Add(line.TaxRate)).Round(2)
+		}
+		validTax := line.TaxAmount.Equal(expectedTax)
+		if line.TaxInclusive {
+			validTax = validTax && line.LineTotal.Add(line.TaxAmount).Equal(net)
+		} else {
+			validTax = validTax && line.LineTotal.Equal(net)
+		}
+		if !validTax {
 			return ErrInvalidInvoice
 		}
 	}

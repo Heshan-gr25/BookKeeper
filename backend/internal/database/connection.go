@@ -94,10 +94,40 @@ func (db *DB) RunMigrations(ctx context.Context) error {
 	return nil
 }
 
+// An administration change and its audit event share a short outer transaction.
+// Existing tenant/identity transactions use savepoints inside that operation.
+type operationKey struct{ db *DB }
+
+func (db *DB) begin(ctx context.Context) (pgx.Tx, error) {
+	if tx, ok := ctx.Value(operationKey{db}).(pgx.Tx); ok {
+		return tx.Begin(ctx)
+	}
+	return db.Pool.Begin(ctx)
+}
+
+func (db *DB) Atomic(ctx context.Context, fn func(context.Context) error) error {
+	tx, err := db.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if err = fn(context.WithValue(ctx, operationKey{db}, tx)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (db *DB) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
+	if tx, ok := ctx.Value(operationKey{db}).(pgx.Tx); ok {
+		return tx.QueryRow(ctx, query, args...)
+	}
+	return db.Pool.QueryRow(ctx, query, args...)
+}
+
 // WithTenantTx starts a transaction with PostgreSQL RLS app.tenant_id set locally.
 func (db *DB) WithTenantTx(ctx context.Context, tenantID uuid.UUID, fn func(pgx.Tx) error) error {
 	// Begin a PostgreSQL transaction; defer Rollback so any error or panic cleans up safely.
-	tx, err := db.Pool.Begin(ctx)
+	tx, err := db.begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -114,4 +144,18 @@ func (db *DB) WithTenantTx(ctx context.Context, tenantID uuid.UUID, fn func(pgx.
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// BeginIdentityTx allows explicit cross-tenant identity operations such as
+// hierarchy login and platform administration. Never use it for tenant CRUD.
+func (db *DB) BeginIdentityTx(ctx context.Context) (pgx.Tx, error) {
+	tx, err := db.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = tx.Exec(ctx, "SET LOCAL app.identity_access = 'on'"); err != nil {
+		_ = tx.Rollback(ctx)
+		return nil, err
+	}
+	return tx, nil
 }

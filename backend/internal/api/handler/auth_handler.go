@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -55,6 +56,11 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
 		return
 	}
+	scope, err := authScopeFromRequest(r, true)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid authentication scope"})
+		return
+	}
 
 	resp, err := h.authService.Login(r.Context(), in)
 	if err != nil {
@@ -68,20 +74,18 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		HandleServiceError(w, err)
 		return
 	}
-	setRefreshCookie(w, r, resp.RefreshToken)
+	setRefreshCookie(w, r, scope, resp.RefreshToken)
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// Refresh handles POST /api/v1/auth/refresh, rotating the one-time refresh token (body or HttpOnly cookie).
+// Refresh handles POST /api/v1/auth/refresh, rotating the scope-specific HttpOnly refresh cookie.
 func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		RefreshToken string `json:"refresh_token"`
+	scope, err := authScopeFromRequest(r, false)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid authentication scope"})
+		return
 	}
-	_ = DecodeJSON(w, r, &body)
-	rawToken := body.RefreshToken
-	if rawToken == "" {
-		rawToken = readRefreshCookie(r)
-	}
+	rawToken := readRefreshCookie(r, scope)
 	if rawToken == "" {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing refresh token"})
 		return
@@ -89,30 +93,28 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := h.authService.Refresh(r.Context(), rawToken)
 	if err != nil {
-		clearRefreshCookie(w, r)
+		// A stale concurrent refresh must not clear a cookie rotated by another request.
 		HandleServiceError(w, err)
 		return
 	}
-	setRefreshCookie(w, r, resp.RefreshToken)
+	setRefreshCookie(w, r, scope, resp.RefreshToken)
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// Logout handles POST /api/v1/auth/logout and revokes the provided refresh token (body or HttpOnly cookie).
+// Logout handles POST /api/v1/auth/logout and revokes the scope-specific refresh cookie.
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		RefreshToken string `json:"refresh_token"`
-	}
-	_ = DecodeJSON(w, r, &body)
-	rawToken := body.RefreshToken
-	if rawToken == "" {
-		rawToken = readRefreshCookie(r)
+	scope, err := authScopeFromRequest(r, false)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid authentication scope"})
+		return
 	}
 
-	clearRefreshCookie(w, r)
+	rawToken := readRefreshCookie(r, scope)
 	if err := h.authService.Logout(r.Context(), rawToken); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to logout"})
 		return
 	}
+	clearRefreshCookie(w, r, scope)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "logged_out"})
 }
 
@@ -151,16 +153,14 @@ func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	devToken, err := h.authService.RequestPasswordReset(r.Context(), body.TenantDomain, body.Email)
+	err := h.authService.RequestPasswordReset(r.Context(), body.TenantDomain, body.Email)
 	if err != nil {
 		HandleServiceError(w, err)
 		return
 	}
 
 	resp := map[string]string{"message": "if the account exists, a password reset link has been sent"}
-	if devToken != "" {
-		resp["dev_reset_token"] = devToken
-	}
+
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -235,7 +235,7 @@ func (h *AuthHandler) CreateTenant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tenant, err := h.authService.CreateChildTenant(r.Context(), ac.Role, ac.TenantID, body.ParentID, body.Type, body.Name)
+	tenant, err := h.authService.CreateChildTenant(r.Context(), ac.UserID, ac.Email, ac.Role, ac.TenantID, body.ParentID, body.Type, body.Name)
 	if err != nil {
 		HandleServiceError(w, err)
 		return
@@ -288,6 +288,7 @@ func (h *AuthHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		HandleServiceError(w, err)
 		return
 	}
+	deliverCreatedInvitation(w, user)
 	writeJSON(w, http.StatusCreated, user)
 }
 
@@ -462,21 +463,58 @@ func (h *AuthHandler) AdminCreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		TenantID uuid.UUID `json:"tenant_id"`
-		Email    string    `json:"email"`
-		Password string    `json:"password"`
-		Role     string    `json:"role"`
+		SendInvitation bool      `json:"send_invitation"`
+		TenantID       uuid.UUID `json:"tenant_id"`
+		Email          string    `json:"email"`
+		Password       string    `json:"password"`
+		Role           string    `json:"role"`
 	}
 	if err := DecodeJSON(w, r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
-	user, err := h.authService.AdminCreateUser(r.Context(), claims.UserID, claims.Email, claims.Role, req.TenantID, req.Email, req.Password, req.Role)
+	user, err := h.authService.AdminCreateUser(r.Context(), claims.UserID, claims.Email, claims.Role, req.TenantID, req.Email, req.Password, req.Role, req.SendInvitation)
 	if err != nil {
 		HandleServiceError(w, err)
 		return
 	}
+	deliverCreatedInvitation(w, user)
 	writeJSON(w, http.StatusCreated, map[string]any{"user": user})
+}
+
+// ApprovalBranch resolves scope before subscription checks and only for approval routes.
+func (h *AuthHandler) ApprovalBranch(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("branch_id") {
+			ac, ok := middleware.FromContext(r.Context())
+			id, err := uuid.Parse(r.URL.Query().Get("branch_id"))
+			if !ok || err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid branch"})
+				return
+			}
+			if err = h.authService.CheckApprovalBranch(r.Context(), ac.TenantID, id, ac.Role); err != nil {
+				HandleServiceError(w, err)
+				return
+			}
+			scoped := *ac
+			scoped.TenantID = id
+			r = r.WithContext(middleware.WithAuthContext(r.Context(), &scoped))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func deliverCreatedInvitation(w http.ResponseWriter, user *models.User) {
+	if user.CreationToken == "" {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if service.SendInvitation(user.Email, user.CreationToken) {
+		user.Invitation = map[string]string{"delivery": "sent"}
+	} else {
+		user.Invitation = map[string]string{"delivery": "manual", "token": user.CreationToken}
+	}
+	user.CreationToken = ""
 }
 
 // AdminResetUserPassword handles POST /api/v1/admin/users/{id}/reset-password.
@@ -544,51 +582,74 @@ func (h *AuthHandler) ReassignUserTenant(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var req struct {
+		Role     string    `json:"role"`
 		TenantID uuid.UUID `json:"tenant_id"`
 	}
 	if err := DecodeJSON(w, r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
-	if err := h.authService.TenantReassignUserBranch(r.Context(), claims.UserID, claims.TenantID, claims.Email, claims.Role, targetID, req.TenantID); err != nil {
+	if err := h.authService.TenantReassignUserBranch(r.Context(), claims.UserID, claims.TenantID, claims.Email, claims.Role, targetID, req.TenantID, req.Role); err != nil {
 		HandleServiceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "tenant_reassigned"})
 }
 
-const refreshCookieName = "bk_refresh_token"
+const (
+	authScopeHeader            = "X-Auth-Scope"
+	workspaceRefreshCookieName = "bk_workspace_refresh_token"
+	adminRefreshCookieName     = "bk_admin_refresh_token"
+)
 
-func setRefreshCookie(w http.ResponseWriter, r *http.Request, token string) {
+func authScopeFromRequest(r *http.Request, defaultWorkspace bool) (string, error) {
+	scope := strings.TrimSpace(r.Header.Get(authScopeHeader))
+	if scope == "" && defaultWorkspace {
+		scope = "workspace"
+	}
+	if scope != "workspace" && scope != "admin" {
+		return "", errors.New("invalid authentication scope")
+	}
+	return scope, nil
+}
+
+func cookieNameForScope(scope string) string {
+	if scope == "admin" {
+		return adminRefreshCookieName
+	}
+	return workspaceRefreshCookieName
+}
+
+func setRefreshCookie(w http.ResponseWriter, r *http.Request, scope, token string) {
 	if token == "" {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     refreshCookieName,
+		Name:     cookieNameForScope(scope),
 		Value:    token,
 		Path:     "/api/v1/auth",
 		HttpOnly: true,
-		Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
+		Secure:   r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https"),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   30 * 24 * 3600,
 	})
 }
 
-func readRefreshCookie(r *http.Request) string {
-	c, err := r.Cookie(refreshCookieName)
+func readRefreshCookie(r *http.Request, scope string) string {
+	c, err := r.Cookie(cookieNameForScope(scope))
 	if err != nil {
 		return ""
 	}
 	return c.Value
 }
 
-func clearRefreshCookie(w http.ResponseWriter, r *http.Request) {
+func clearRefreshCookie(w http.ResponseWriter, r *http.Request, scope string) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     refreshCookieName,
+		Name:     cookieNameForScope(scope),
 		Value:    "",
 		Path:     "/api/v1/auth",
 		HttpOnly: true,
-		Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
+		Secure:   r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https"),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})
@@ -638,11 +699,16 @@ func (h *AuthHandler) LogoutAll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
+	scope, err := authScopeFromRequest(r, false)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid authentication scope"})
+		return
+	}
 	if err := h.authService.LogoutAllDevices(r.Context(), claims.TenantID, claims.UserID, claims.Email, claims.Role); err != nil {
 		HandleServiceError(w, err)
 		return
 	}
-	clearRefreshCookie(w, r)
+	clearRefreshCookie(w, r, scope)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "logged_out_all"})
 }
 
@@ -722,7 +788,23 @@ func (h *AuthHandler) ListMemberships(w http.ResponseWriter, r *http.Request) {
 }
 
 func HandleServiceError(w http.ResponseWriter, err error) {
+	var creditLimitErr *models.InvoiceCreditLimitError
+	if errors.As(err, &creditLimitErr) {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error":   "VALIDATION_ERROR",
+			"message": creditLimitErr.Error(),
+			"details": map[string]any{
+				"credit_limit":        creditLimitErr.CreditLimit,
+				"current_outstanding": creditLimitErr.CurrentOutstanding,
+				"proposed_total":      creditLimitErr.ProposedTotal,
+				"available_credit":    creditLimitErr.AvailableCredit,
+			},
+		})
+		return
+	}
 	switch {
+	case errors.Is(err, service.ErrUnsupportedApprovalEntity):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 	case errors.Is(err, service.ErrInvalidInput),
 		errors.Is(err, service.ErrPasswordUnchanged),
 		errors.Is(err, utils.ErrWeakPassword),
@@ -743,6 +825,10 @@ func HandleServiceError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 	case errors.Is(err, repository.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+	case errors.Is(err, repository.ErrInvoiceNotDraft),
+		errors.Is(err, repository.ErrInvoiceNotOpen),
+		errors.Is(err, repository.ErrPaymentExceedsBalance):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case errors.Is(err, repository.ErrConflict):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "resource already exists"})
 	case errors.Is(err, service.ErrInvalidTransition),
@@ -759,4 +845,28 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func (h *AuthHandler) Invite(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, 401, map[string]string{"error": "unauthorized"})
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		HandleServiceError(w, service.ErrInvalidInput)
+		return
+	}
+	token, email, err := h.authService.Invite(r.Context(), ac.UserID, ac.TenantID, id, ac.Email, ac.Role)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if service.SendInvitation(email, token) {
+		writeJSON(w, 200, map[string]string{"delivery": "sent"})
+		return
+	}
+	writeJSON(w, 200, map[string]string{"delivery": "manual", "token": token})
 }

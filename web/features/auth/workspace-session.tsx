@@ -7,6 +7,7 @@ import {
   loginWithPassword,
   logoutSession,
   refreshAuthTokens,
+  signOutAfterRevocation,
 } from "@/lib/api/auth";
 import { clearStoredTokens, getStoredTokens, saveStoredTokens } from "@/lib/api/tokens";
 import type { AuthTenant, AuthUser } from "@/lib/api/types";
@@ -33,12 +34,20 @@ export function WorkspaceSessionProvider({ children }: { children: ReactNode }) 
   useEffect(() => {
     let active = true;
     async function restore() {
-      const { accessToken: storedAccess, refreshToken: storedRefresh } = getStoredTokens();
-      if (!storedAccess && !storedRefresh) return;
+      const { accessToken: storedAccess } = getStoredTokens();
 
       if (storedAccess) {
         try {
           const me = await fetchCurrentUser(storedAccess);
+          if (me.user.role === "product_owner") {
+            clearStoredTokens();
+            try {
+              await logoutSession("workspace");
+            } catch {
+              // Keep the rejected role out of the workspace even if logout is unavailable.
+            }
+            return;
+          }
           if (active) {
             setAccessToken(storedAccess);
             setUser(me.user);
@@ -50,19 +59,26 @@ export function WorkspaceSessionProvider({ children }: { children: ReactNode }) 
         }
       }
 
-      if (storedRefresh) {
-        try {
-          const refreshed = await refreshAuthTokens(storedRefresh);
-          saveStoredTokens(refreshed.access_token, refreshed.refresh_token);
-          if (active) {
-            setAccessToken(refreshed.access_token);
-            setUser(refreshed.user);
-            setTenant(refreshed.tenant);
+      try {
+        const refreshed = await refreshAuthTokens("workspace");
+        if (refreshed.user.role === "product_owner") {
+          clearStoredTokens();
+          try {
+            await logoutSession("workspace");
+          } catch {
+            // Keep the rejected role out of the workspace even if logout is unavailable.
           }
           return;
-        } catch {
-          clearStoredTokens();
         }
+        saveStoredTokens(refreshed.access_token);
+        if (active) {
+          setAccessToken(refreshed.access_token);
+          setUser(refreshed.user);
+          setTenant(refreshed.tenant);
+        }
+        return;
+      } catch {
+        clearStoredTokens();
       }
       clearStoredTokens();
     }
@@ -77,26 +93,24 @@ export function WorkspaceSessionProvider({ children }: { children: ReactNode }) 
 
   const signIn = useCallback(async (tenantDomain: string, email: string, password: string) => {
     const resp = await loginWithPassword(tenantDomain, email, password);
-    saveStoredTokens(resp.access_token, resp.refresh_token);
+    if (resp.user.role === "product_owner") {
+      await logoutSession("workspace");
+      throw new Error("Product Owner accounts must sign in at the /admin backoffice.");
+    }
+    saveStoredTokens(resp.access_token);
     setAccessToken(resp.access_token);
     setUser(resp.user);
     setTenant(resp.tenant);
   }, []);
 
   const signOut = useCallback(async () => {
-    const { refreshToken } = getStoredTokens();
-    clearStoredTokens();
-    if (refreshToken) {
-      try {
-        await logoutSession(refreshToken);
-      } catch {
-        // Already cleared locally.
-      }
-    }
-    setAccessToken(null);
-    setUser(null);
-    setTenant(null);
-    queryClient.removeQueries({ queryKey: workspaceKeys.all });
+    await signOutAfterRevocation("workspace", () => {
+      clearStoredTokens();
+      setAccessToken(null);
+      setUser(null);
+      setTenant(null);
+      queryClient.removeQueries({ queryKey: workspaceKeys.all });
+    });
   }, [queryClient]);
 
   return (

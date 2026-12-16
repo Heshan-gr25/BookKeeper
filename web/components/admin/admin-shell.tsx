@@ -15,13 +15,14 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   fetchCurrentUser,
   loginWithPassword,
   logoutSession,
   refreshAuthTokens,
+  signOutAfterRevocation,
 } from "@/lib/api/auth";
 import {
   clearStoredAdminTokens,
@@ -76,6 +77,26 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const [tenant, setTenant] = useState<AuthTenant | null>(null);
   const [authError, setAuthError] = useState("");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const desktop = window.matchMedia("(min-width: 64rem)");
+    const close = () => setMobileNavOpen(false);
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    const trigger = menuButton.current;
+    closeButton.current?.focus();
+    window.addEventListener("keydown", handleEscape);
+    desktop.addEventListener("change", close);
+    return () => {
+      window.removeEventListener("keydown", handleEscape);
+      desktop.removeEventListener("change", close);
+      if (!desktop.matches) trigger?.focus();
+    };
+  }, [mobileNavOpen]);
   const [toast, setToast] = useState<{ message: string; isError: boolean } | null>(null);
 
   const notify = useCallback((message: string, isError = false) => {
@@ -91,12 +112,11 @@ export function AdminShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
     async function restore() {
-      const { accessToken: storedAccess, refreshToken: storedRefresh } = getStoredAdminTokens();
-      if (!storedAccess && !storedRefresh) return;
+      const { accessToken: storedAccess } = getStoredAdminTokens();
 
       if (storedAccess) {
         try {
-          const me = await fetchCurrentUser(storedAccess);
+          const me = await fetchCurrentUser(storedAccess, "admin");
           if (me.user.role === "product_owner") {
             if (active) {
               setAccessToken(storedAccess);
@@ -110,21 +130,20 @@ export function AdminShell({ children }: { children: ReactNode }) {
         }
       }
 
-      if (storedRefresh) {
-        try {
-          const refreshed = await refreshAuthTokens(storedRefresh);
-          if (refreshed.user.role === "product_owner") {
-            saveStoredAdminTokens(refreshed.access_token, refreshed.refresh_token);
-            if (active) {
-              setAccessToken(refreshed.access_token);
-              setUser(refreshed.user);
-              setTenant(refreshed.tenant);
-            }
-            return;
+      try {
+        const refreshed = await refreshAuthTokens("admin");
+        if (refreshed.user.role === "product_owner") {
+          saveStoredAdminTokens(refreshed.access_token);
+          if (active) {
+            setAccessToken(refreshed.access_token);
+            setUser(refreshed.user);
+            setTenant(refreshed.tenant);
           }
-        } catch {
-          clearStoredAdminTokens();
+          return;
         }
+        await logoutSession("admin");
+      } catch {
+        clearStoredAdminTokens();
       }
       clearStoredAdminTokens();
     }
@@ -140,12 +159,13 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const handleLogin = useCallback(async (email: string, password: string, totpCode?: string) => {
     setAuthError("");
     try {
-      const resp = await loginWithPassword(PLATFORM_DOMAIN, email, password, totpCode);
+      const resp = await loginWithPassword(PLATFORM_DOMAIN, email, password, totpCode, "admin");
       if (resp.user.role !== "product_owner") {
+        await logoutSession("admin");
         setAuthError("Access denied. Only Product Owner accounts can sign in to the backoffice.");
         return;
       }
-      saveStoredAdminTokens(resp.access_token, resp.refresh_token);
+      saveStoredAdminTokens(resp.access_token);
       setAccessToken(resp.access_token);
       setUser(resp.user);
       setTenant(resp.tenant);
@@ -155,19 +175,13 @@ export function AdminShell({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
-    const { refreshToken } = getStoredAdminTokens();
-    clearStoredAdminTokens();
-    if (refreshToken) {
-      try {
-        await logoutSession(refreshToken);
-      } catch {
-        // Local admin tokens already cleared.
-      }
-    }
-    setAccessToken(null);
-    setUser(null);
-    setTenant(null);
-    queryClient.removeQueries({ queryKey: adminKeys.all });
+    await signOutAfterRevocation("admin", () => {
+      clearStoredAdminTokens();
+      setAccessToken(null);
+      setUser(null);
+      setTenant(null);
+      queryClient.removeQueries({ queryKey: adminKeys.all });
+    });
   }, [queryClient]);
 
   if (checking) {
@@ -184,7 +198,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
 
   return (
     <AdminSessionContext.Provider value={{ accessToken, user, tenant, notify, signOut }}>
-      <div className="min-h-screen bg-[#f5f8f6] text-[#1b2b25]">
+      <div className="admin-shell min-h-screen bg-[#f5f8f6] text-[#1b2b25]">
         {mobileNavOpen && (
           <div
             className="fixed inset-0 z-30 bg-black/30 lg:hidden"
@@ -193,12 +207,14 @@ export function AdminShell({ children }: { children: ReactNode }) {
         )}
 
         <aside
-          className={`fixed inset-y-0 left-0 z-40 flex w-[252px] flex-col border-r border-[#e8eeea] bg-white px-3.5 py-6 transition-transform lg:translate-x-0 ${
-            mobileNavOpen ? "translate-x-0" : "-translate-x-full"
+          id="admin-navigation"
+          aria-label="Admin navigation"
+          className={`fixed inset-y-0 left-0 z-40 flex w-[252px] flex-col overflow-y-auto border-r border-[#e8eeea] bg-white px-3.5 py-6 transition-transform lg:translate-x-0 ${
+            mobileNavOpen ? "translate-x-0" : "-translate-x-full max-lg:invisible"
           }`}
         >
           <div className="mb-6 flex items-center justify-between px-2">
-            <Link href="/admin" className="flex items-center gap-2.5">
+            <Link href="/admin" onClick={() => setMobileNavOpen(false)} className="flex items-center gap-2.5">
               <div className="grid h-9 w-9 place-items-center rounded-[11px] bg-[#07865e] text-white shadow-[0_5px_12px_rgba(7,134,94,0.2)]">
                 <BookOpen className="h-4 w-4" />
               </div>
@@ -211,6 +227,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
               type="button"
               onClick={() => setMobileNavOpen(false)}
               className="rounded-lg p-1 text-[#6b7d73] lg:hidden"
+              ref={closeButton}
               aria-label="Close navigation"
             >
               <X className="h-4 w-4" />
@@ -249,30 +266,34 @@ export function AdminShell({ children }: { children: ReactNode }) {
           </div>
         </aside>
 
-        <div className="lg:pl-[252px]">
-          <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-[#e8eeea] bg-white/90 px-4 backdrop-blur lg:px-7">
-            <div className="flex items-center gap-3">
+        <div inert={mobileNavOpen} className="lg:pl-[252px]">
+          <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-2 border-b border-[#e8eeea] bg-white/90 px-4 backdrop-blur lg:px-7">
+            <div className="flex min-w-0 items-center gap-3">
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(true)}
                 className="rounded-lg border border-[#e4ebe7] p-2 text-[#16261e] lg:hidden"
+                ref={menuButton}
+                aria-controls="admin-navigation"
+                aria-expanded={mobileNavOpen}
                 aria-label="Open navigation"
               >
                 <Menu className="h-4 w-4" />
               </button>
-              <span className="text-xs font-medium text-[#6b7d73]">
-                {tenant.name} · Product Owner
+              <span className="truncate text-xs font-medium text-[#6b7d73]" title={tenant.name}>
+                {tenant.name}
               </span>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex shrink-0 items-center gap-2 [&_.top-profile-copy]:max-w-[14rem] [&_.top-profile-copy_strong]:truncate max-md:[&_.top-profile-copy]:hidden!">
               <Button
+                aria-label="Refresh"
                 size="sm"
                 variant="secondary"
                 onClick={() => void queryClient.invalidateQueries({ queryKey: adminKeys.all })}
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                Refresh
+                <span className="hidden sm:inline">Refresh</span>
               </Button>
               <AccountMenu
                 email={user.email}
@@ -280,7 +301,16 @@ export function AdminShell({ children }: { children: ReactNode }) {
                 scopeLabel={tenant.name}
                 initials={user.email.slice(0, 2).toUpperCase()}
                 onOpenSecurity={() => router.push("/admin/security")}
-                onSignOut={() => void signOut()}
+                onSignOut={async () => {
+                  try {
+                    await signOut();
+                  } catch (error) {
+                    notify(
+                      error instanceof Error ? `Sign out failed: ${error.message}` : "Sign out failed.",
+                      true
+                    );
+                  }
+                }}
               />
             </div>
           </header>
@@ -301,7 +331,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
 
         {toast && (
           <div
-            role="status"
+            role={toast.isError ? "alert" : "status"}
             className={`fixed right-5 bottom-5 z-50 rounded-xl border px-4 py-3 text-xs font-semibold backdrop-blur-md shadow-[var(--popover-shadow)] animate-[toast-enter_240ms_var(--ease-out)] ${
               toast.isError
                 ? "border-[#fecaca] bg-[#fef2f2]/95 text-[#b91c1c]"

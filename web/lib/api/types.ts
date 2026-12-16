@@ -16,6 +16,8 @@ export type ApiRole =
   | "viewer";
 
 export interface AuthUser {
+  invitation_state?: "valid" | "expired" | "replacement_required";
+  invitation?: { delivery: "sent" | "manual"; token?: string };
   id: string;
   tenant_id: string;
   tenant_name?: string;
@@ -32,6 +34,7 @@ export interface AuthUser {
 }
 
 export interface AuthTenant {
+  parent_id?: string;
   id: string;
   type: string;
   name: string;
@@ -42,7 +45,6 @@ export interface AuthTenant {
 
 export interface AuthTokensResponse {
   access_token: string;
-  refresh_token: string;
   token_type: string;
   expires_in: number;
   user: AuthUser;
@@ -68,7 +70,19 @@ export interface PageMeta {
   has_more: boolean;
 }
 
+export interface ApiErrorDetails {
+  code?: string;
+  error?: string;
+  message?: string;
+  [key: string]: unknown;
+}
+
 export interface AuditLogItem {
+  country?: string;
+  previous_country?: string;
+  tenant_name?: string;
+  firm_name?: string;
+  user_agent?: string;
   id: string;
   tenant_id: string;
   event_type: string;
@@ -290,8 +304,22 @@ export interface ApprovalRequestItem {
   id: string;
   entity_type: string;
   entity_id: string;
+  submitted_by?: string;
   state: string;
   summary: string;
   amount_lkr: string;
   submitted_at: string;
+  rejection_reason?: string;
+}
+
+export interface SubmitWorkspaceApprovalInput {
+  entity_type: "journal_entry";
+  entity_id: string;
+  summary?: string;
+  amount_lkr: string;
+}
+
+export interface JournalWorkflowResult {
+  id: string;
+  state: string;
 }

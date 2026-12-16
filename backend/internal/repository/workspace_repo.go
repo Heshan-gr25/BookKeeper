@@ -215,7 +215,12 @@ func (r *WorkspaceRepository) ListTransactions(
 	tenantID uuid.UUID,
 	params models.PageParams,
 ) ([]models.WorkspaceTransaction, models.PageMeta, error) {
-	filter, args := buildListFilter("t.tenant_id = $1", []any{tenantID}, []string{"t.description", "t.reference", "t.batch_number"}, "j.state", "", params)
+	base, values := "t.tenant_id = $1", []any{tenantID}
+	if params.BookScope != "" {
+		base += " AND EXISTS (SELECT 1 FROM accounting_books scoped WHERE scoped.tenant_id=j.tenant_id AND scoped.id=j.book_id AND scoped.book_type=$2)"
+		values = append(values, params.BookScope)
+	}
+	filter, args := buildListFilter(base, values, []string{"t.description", "t.reference", "t.batch_number"}, "j.state", "", params)
 	items := make([]models.WorkspaceTransaction, 0, params.Limit)
 	var total int
 

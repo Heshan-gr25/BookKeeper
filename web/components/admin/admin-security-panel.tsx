@@ -164,7 +164,7 @@ export function AdminSecurityPanel({
     }
     setSavingPassword(true);
     try {
-      await changePassword(accessToken, parsed.data.currentPassword, parsed.data.newPassword);
+      await changePassword(accessToken, parsed.data.currentPassword, parsed.data.newPassword, "admin");
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
@@ -281,7 +281,7 @@ export function AdminSecurityPanel({
     try {
       const res = await fetch(`${appConfig.apiUrl}/api/v1/auth/logout-all`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${accessToken}` },
+        headers: { Authorization: `Bearer ${accessToken}`, "X-Auth-Scope": "admin" },
         credentials: "include",
       });
       if (!res.ok) throw new Error("Failed to sign out all devices.");

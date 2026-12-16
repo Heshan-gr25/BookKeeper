@@ -95,6 +95,7 @@ export type WorkflowSpec = {
 export const userRoles = [
   "Product Owner",
   "Firm Administrator",
+  "Business Owner",
   "Branch Admin",
   "Accountant",
   "Cashier",
@@ -180,6 +181,15 @@ export const roleProfiles: Record<UserRole, {
     icon: Building2,
     initials: "FA",
     workspace: "Firm workspace",
+  },
+  "Business Owner": {
+    name: "Business Owner",
+    title: "Business owner",
+    scope: "Your business and its branches",
+    description: "Manage branches, users and journal approvals.",
+    icon: Building2,
+    initials: "BO",
+    workspace: "Business workspace",
   },
   "Branch Admin": {
     name: "Branch Admin",
@@ -270,11 +280,23 @@ export const branchAdminNavigation: NavigationSection[] = [
 export const roleNavigation: Record<UserRole, NavigationSection[]> = {
   "Product Owner": [
     { title: "Platform", items: [{ label: "Dashboard", icon: LayoutDashboard }, { label: "Firms", icon: Building2 }, { label: "Businesses", icon: Building2 }, { label: "Branches", icon: Wallet }, { label: "System users", icon: UsersRound }] },
-    { title: "Operations", items: [{ label: "Subscriptions", icon: CreditCard }, { label: "Subscription plans", icon: Settings2 }, { label: "Reports", icon: FileBarChart }, { label: "Audit log", icon: ShieldCheck }] },
+    { title: "Operations", items: [{ label: "Approval queue", icon: ShieldCheck }, { label: "Subscriptions", icon: CreditCard }, { label: "Subscription plans", icon: Settings2 }, { label: "Reports", icon: FileBarChart }, { label: "Audit log", icon: ShieldCheck }] },
   ],
   "Firm Administrator": [
     { title: "Firm", items: [{ label: "Dashboard", icon: LayoutDashboard }, { label: "Businesses", icon: Building2 }, { label: "Branches", icon: Wallet }, { label: "Users", icon: UsersRound }] },
     { title: "Operations", items: [{ label: "Subscriptions", icon: CreditCard }, { label: "Reports", icon: FileBarChart }, { label: "Audit log", icon: ShieldCheck }, { label: "Firm settings", icon: Settings2 }] },
+  ],
+  "Business Owner": [
+    { title: "Business", items: [
+      { label: "Dashboard", icon: LayoutDashboard },
+      { label: "Branches", icon: Wallet },
+      { label: "Users", icon: UsersRound },
+    ] },
+    { title: "Operations", items: [
+      { label: "Approval queue", icon: ShieldCheck },
+      { label: "Reports", icon: FileBarChart },
+      { label: "Audit log", icon: ShieldCheck },
+    ] },
   ],
   "Branch Admin": branchAdminNavigation,
   Accountant: [
@@ -285,7 +307,7 @@ export const roleNavigation: Record<UserRole, NavigationSection[]> = {
   ],
   Cashier: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
-    { title: "Cash operations", items: [{ label: "Cash book", icon: Wallet }, { label: "Invoices", icon: FileText }, { label: "Daily summary", icon: FileBarChart }] },
+    { title: "Cash operations", items: [{ label: "Cash book", icon: Wallet }, { label: "Daily summary", icon: FileBarChart }] },
   ],
   Salesperson: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
@@ -302,11 +324,151 @@ export const initialActivity: ActivityItem[] = [];
 
 export const defaultAccounts: Array<{ name: string; number: string; balance: number; tone: string; icon: LucideIcon }> = [];
 
-export const monthBars: Array<{ label: string; income: number; expenses: number }> = [];
+export interface CashFlowRecord {
+  date: string;
+  amount: string;
+}
 
-export const yearBars: Array<{ label: string; income: number; expenses: number }> = [];
+export interface CashFlowChartPoint {
+  label: string;
+  incomeCents: number;
+  expensesCents: number;
+}
 
-export const weekBars: Array<{ label: string; income: number; expenses: number }> = [];
+export interface CashFlowChartData {
+  points: CashFlowChartPoint[];
+  incomeTotalCents: number | null;
+  expensesTotalCents: number | null;
+  scaleMaximumCents: number;
+}
+
+const pettyCashExpenseCategories = new Set([
+  "Transport",
+  "Staff welfare",
+  "Office supplies",
+  "Refreshments",
+  "Other",
+]);
+
+export function getCashFlowExpenseRecords(
+  billRows: readonly string[][],
+  pettyCashRows: readonly string[][],
+  previewExpenses: readonly CashFlowRecord[],
+): CashFlowRecord[] {
+  return [
+    ...billRows.map((row) => ({ date: row[2] ?? "", amount: row[4] ?? "" })),
+    ...pettyCashRows
+      .filter((row) => pettyCashExpenseCategories.has(row[2]?.trim() ?? ""))
+      .map((row) => ({ date: row[0] ?? "", amount: row[4] ?? "" })),
+    ...previewExpenses,
+  ];
+}
+
+export function buildCashFlowChartData(
+  period: string,
+  incomeRecords: readonly CashFlowRecord[],
+  expenseRecords: readonly CashFlowRecord[],
+  today = new Date(),
+): CashFlowChartData {
+  const year = today.getFullYear();
+  const month = today.getMonth();
+  const buckets: Array<{ key: string; label: string }> = [];
+  const monthLabels = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+  if (period === "This month") {
+    const weekCount = Math.ceil(new Date(year, month + 1, 0).getDate() / 7);
+    for (let week = 0; week < weekCount; week += 1) {
+      const startDay = week * 7 + 1;
+      const endDay = Math.min(startDay + 6, new Date(year, month + 1, 0).getDate());
+      buckets.push({ key: `week:${year}-${month}:${week}`, label: `${startDay}-${endDay}` });
+    }
+  } else {
+    const firstMonth = period === "This year" ? 0 : month - 5;
+    const monthCount = period === "This year" ? 12 : 6;
+    for (let offset = 0; offset < monthCount; offset += 1) {
+      const date = new Date(year, firstMonth + offset, 1);
+      buckets.push({
+        key: `month:${date.getFullYear()}-${date.getMonth()}`,
+        label: monthLabels[date.getMonth()],
+      });
+    }
+  }
+
+  const pointsByKey = new Map(buckets.map(({ key, label }) => [
+    key,
+    { label, incomeCents: 0, expensesCents: 0 },
+  ]));
+
+  function addRecords(records: readonly CashFlowRecord[], series: "incomeCents" | "expensesCents") {
+    let hasData = false;
+    for (const record of records) {
+      const date = parseCashFlowDate(record.date);
+      const amountCents = parseCashFlowAmount(record.amount);
+      if (!date || amountCents === null) continue;
+
+      const key = period === "This month"
+        ? `week:${date.getFullYear()}-${date.getMonth()}:${Math.floor((date.getDate() - 1) / 7)}`
+        : `month:${date.getFullYear()}-${date.getMonth()}`;
+      const point = pointsByKey.get(key);
+      if (point) {
+        point[series] += amountCents;
+        hasData = true;
+      }
+    }
+    return hasData;
+  }
+
+  const incomeHasData = addRecords(incomeRecords, "incomeCents");
+  const expensesHaveData = addRecords(expenseRecords, "expensesCents");
+
+  const points = Array.from(pointsByKey.values());
+  const incomeTotalCents = incomeHasData
+    ? points.reduce((total, point) => total + point.incomeCents, 0)
+    : null;
+  const expensesTotalCents = expensesHaveData
+    ? points.reduce((total, point) => total + point.expensesCents, 0)
+    : null;
+  const maximumPointCents = Math.max(
+    0,
+    ...points.map((point) => Math.max(point.incomeCents, point.expensesCents)),
+  );
+  const scaleStepCents = 50_000_000;
+
+  return {
+    points,
+    incomeTotalCents,
+    expensesTotalCents,
+    scaleMaximumCents: Math.max(
+      200_000_000,
+      Math.ceil(maximumPointCents / scaleStepCents) * scaleStepCents,
+    ),
+  };
+}
+
+function parseCashFlowDate(value: string): Date | null {
+  const isoDate = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (isoDate) {
+    const year = Number(isoDate[1]);
+    const month = Number(isoDate[2]);
+    const day = Number(isoDate[3]);
+    const date = new Date(year, month - 1, day);
+    return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
+      ? date
+      : null;
+  }
+
+  const date = parseReportDate(value);
+  return date && Number.isFinite(date.getTime()) ? date : null;
+}
+
+function parseCashFlowAmount(value: string): number | null {
+  const normalizedAmount = value.replace(/[^\d.-]/g, "");
+  if (!normalizedAmount) return null;
+  const amount = Number(normalizedAmount);
+  if (!Number.isFinite(amount) || amount < 0) return null;
+  const cents = Math.round(amount * 100);
+  return Number.isSafeInteger(cents) && cents >= 0 ? cents : null;
+}
 
 export const pageDescriptions: Record<string, string> = {
   "Journal entries": "Review drafts, approvals and posted entries for this branch.",
@@ -695,28 +857,22 @@ export const workflowSpecs: Record<WorkflowAction, WorkflowSpec> = {
   },
   "business-create": {
     title: "Create business", targetPage: "Businesses", status: "Active",
-    fields: [
-      { key: "business", label: "Business name", required: true },
-      { key: "code", label: "Business code", required: true },
-      { key: "firm", label: "Parent firm", type: "select", required: true, options: ["Serendib Holdings", "Lakeside Group"] },
-    ],
+    fields: [{ key: "business", label: "Business name", required: true }],
   },
   "branch-create": {
     title: "Create branch", targetPage: "Branches", status: "Active",
     fields: [
       { key: "branch", label: "Branch name", required: true },
-      { key: "code", label: "Branch code", required: true },
-      { key: "business", label: "Parent business", type: "select", required: true, options: ["Serendib Traders", "Serendib Wholesale", "Serendib Services"] },
-      { key: "plan", label: "Subscription plan", type: "select", required: true, options: ["Monthly", "Annual"] },
+      { key: "business", label: "Parent business", type: "select", required: true },
     ],
   },
   "subscription-payment": {
     title: "Record branch subscription payment", targetPage: "Subscriptions", status: "Awaiting verification",
     fields: [
-      { key: "branch", label: "Branch", type: "select", required: true, options: ["Colombo · Main", "Kandy · City", "Galle · Fort"] },
-      { key: "plan", label: "Billing plan", type: "select", required: true, options: ["Monthly", "Annual"] },
+      { key: "branch", label: "Branch", type: "select", required: true },
+      { key: "reference", label: "Bank transfer reference", required: true },
       { key: "amount", label: "Amount paid (LKR)", type: "number", required: true, step: "0.01" },
-      { key: "paymentDate", label: "Payment date", type: "date", required: true },
+      { key: "months", label: "Months", type: "number", required: true, step: "1" },
       { key: "receipt", label: "Payment receipt", type: "file", required: true, accept: "image/*,.pdf" },
     ],
   },
@@ -810,7 +966,7 @@ export const pageActionDefinitions: Record<string, { label: string; action: Work
   Firms: [{ label: "Create firm", action: "firm-create" }],
   Businesses: [{ label: "Create business", action: "business-create" }],
   Branches: [{ label: "Create branch", action: "branch-create" }],
-  Users: [{ label: "Invite user", action: "user-invite" }],
+  Users: [],
   "System users": [{ label: "Invite user", action: "user-invite" }],
   Subscriptions: [
     { label: "Record payment", action: "subscription-payment" },
@@ -855,7 +1011,7 @@ export const workflowRoles: Record<WorkflowAction, UserRole[]> = {
   "user-invite": ["Product Owner", "Firm Administrator", "Branch Admin"],
   "firm-create": ["Product Owner"],
   "business-create": ["Firm Administrator"],
-  "branch-create": ["Firm Administrator"],
+  "branch-create": ["Firm Administrator", "Business Owner"],
   "subscription-payment": ["Firm Administrator"],
   "subscription-verify": ["Product Owner"],
   "subscription-plan": ["Product Owner"],
@@ -864,7 +1020,7 @@ export const workflowRoles: Record<WorkflowAction, UserRole[]> = {
 };
 
 export function canUseAction(role: UserRole, action: WorkflowAction | ActionKind) {
-  if (action === "invoice") return role === "Branch Admin" || role === "Salesperson" || role === "Cashier";
+  if (action === "invoice") return role === "Branch Admin" || role === "Salesperson";
   if (action === "sale") return role === "Branch Admin" || role === "Salesperson";
   if (action === "expense") return role === "Branch Admin";
   return workflowRoles[action].includes(role);
@@ -900,9 +1056,8 @@ export function rowActionText(page: string, row: string[], roleTitle: string) {
   if (page === "Suppliers" && roleTitle === "Branch administrator") return "Edit supplier";
   if (page === "Subscriptions" && roleTitle === "Product owner" && ["Review", "Awaiting verification", "Payment due"].includes(row[3])) return "Verify payment";
   if (page === "Subscriptions" && roleTitle === "Product owner" && row[3]?.toLowerCase().includes("expired")) return "Restore access";
-  const canManageStatus = (page === "Firms" || page === "System users") && roleTitle === "Product owner"
-    || (page === "Businesses" || page === "Branches") && ["Product owner", "Firm administrator"].includes(roleTitle)
-    || page === "Users" && roleTitle === "Firm administrator";
+  const canManageStatus = (page === "Businesses" || page === "Branches") && roleTitle === "Firm administrator"
+    || page === "Branches" && roleTitle === "Business owner";
   if (canManageStatus && row[3]) return row[3].toLowerCase() === "active" ? "Deactivate" : "Activate";
   if (page === "Cash book" && roleTitle === "Cashier") {
     if (row[2]?.toLowerCase() === "receipt") return "Print receipt";
@@ -925,8 +1080,9 @@ export function mapApiRoleToUserRole(apiRole: ApiRole): UserRole {
     case "product_owner":
       return "Product Owner";
     case "firm_admin":
-    case "business_owner":
       return "Firm Administrator";
+    case "business_owner":
+      return "Business Owner";
     case "branch_admin":
       return "Branch Admin";
     case "accountant":

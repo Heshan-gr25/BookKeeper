@@ -2,9 +2,11 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  type AuditParams,
   adminCreateFirm,
   adminListAuditLogs,
   adminListExpiringSubscriptions,
+  adminAssignmentTenants,
   adminListFirms,
   adminListUsers,
   adminUpdateTenantStatus,
@@ -16,7 +18,7 @@ export const adminKeys = {
   all: ["admin"] as const,
   firms: () => [...adminKeys.all, "firms"] as const,
   users: () => [...adminKeys.all, "users"] as const,
-  auditLogs: (filters?: { event_type?: string; resource_type?: string; limit?: number; offset?: number }) =>
+  auditLogs: (filters?: AuditParams) =>
     [...adminKeys.all, "auditLogs", filters ?? {}] as const,
   expiringSubscriptions: (days: number) => [...adminKeys.all, "expiringSubscriptions", days] as const,
   health: () => [...adminKeys.all, "health"] as const,
@@ -40,7 +42,7 @@ export function useAdminUsers(accessToken: string | null) {
 
 export function useAdminAuditLogs(
   accessToken: string | null,
-  params?: { event_type?: string; resource_type?: string; limit?: number; offset?: number }
+  params?: AuditParams
 ) {
   return useQuery({
     queryKey: adminKeys.auditLogs(params),
@@ -97,5 +99,13 @@ export function useUpdateUserStatusMutation(accessToken: string | null) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: adminKeys.users() });
     },
+  });
+}
+
+export function useAssignmentTenants(accessToken: string) {
+  return useQuery({
+    queryKey: [...adminKeys.all, "assignment-tenants"],
+    queryFn: () => adminAssignmentTenants(accessToken),
+    enabled: Boolean(accessToken),
   });
 }
