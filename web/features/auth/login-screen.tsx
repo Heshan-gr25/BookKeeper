@@ -71,11 +71,7 @@ export function LoginScreen({
     setSubmitting(true);
     try {
       const res = await requestPasswordReset(tenantDomain.trim().toLowerCase(), email.trim());
-      setResetMessage(
-        res.dev_reset_token
-          ? `${res.message} (Dev token: ${res.dev_reset_token})`
-          : res.message
-      );
+      setResetMessage(res.message);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Could not request password reset.");
     } finally {

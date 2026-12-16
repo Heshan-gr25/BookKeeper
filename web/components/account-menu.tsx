@@ -74,6 +74,7 @@ export function AccountMenu({
         ref={triggerRef}
         type="button"
         className={`account-menu-trigger${open ? " open" : ""}`}
+        aria-label={`Account menu for ${email}, ${roleLabel}`}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={menuId}

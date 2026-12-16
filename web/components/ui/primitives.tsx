@@ -153,3 +153,12 @@ export function EmptyState({
     </div>
   );
 }
+
+export function LoadError({ resource, retry }: { resource: string; retry: () => void }) {
+  return (
+    <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900">
+      Could not load {resource}.
+      <Button variant="secondary" size="sm" onClick={retry}>Retry</Button>
+    </div>
+  );
+}

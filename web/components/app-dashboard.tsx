@@ -44,6 +44,7 @@ import {
 } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { createWorkspaceTenant, submitBranchPayment, setWorkspaceTenantStatus } from "@/lib/api/workspace";
 import { signOutAfterRevocation } from "@/lib/api/auth";
 import {
   type ApiRole,
@@ -187,6 +188,7 @@ export default function AppDashboard() {
   const [salesTotal, setSalesTotal] = useState(0);
   const [outstandingTotal, setOutstandingTotal] = useState(0);
   const [invoiceCount, setInvoiceCount] = useState(0);
+  const [refreshVersion, refreshWorkspace] = useState(0);
   const [liveTenants, setLiveTenants] = useState<AuthTenant[]>([]);
   const [liveUsers, setLiveUsers] = useState<AuthUser[]>([]);
   const [liveSubscription, setLiveSubscription] = useState<SubscriptionItem | null>(null);
@@ -219,15 +221,22 @@ export default function AppDashboard() {
         const auditRequest = authUser?.permissions?.includes("audit:view")
           ? listWorkspaceAuditLogs(requestToken, { limit: 50 })
           : Promise.resolve({ audit_logs: [] });
+        const can = (permission: string) => authUser?.permissions?.includes(permission);
+        const ledger = can("reports:view") || can("journal:write");
+        const sales = ledger || can("sales:write");
+        let partial = false;
+        function optional<T, F>(request: Promise<T>, fallback: F) {
+          return request.catch(() => { partial = true; return fallback; });
+        }
         const workspaceRequest = Promise.all([
-          listWorkspaceAccounts(requestToken),
-          listWorkspaceJournals(requestToken),
-          listWorkspaceCustomers(requestToken),
-          listWorkspaceInvoices(requestToken),
-          listWorkspaceTransactions(requestToken),
-          listWorkspaceTenants(requestToken),
-          usersRequest,
-          auditRequest,
+          ledger ? optional(listWorkspaceAccounts(requestToken), { accounts: [] }) : { accounts: [] },
+          ledger || can("journal:approve") ? optional(listWorkspaceJournals(requestToken), { journals: [] }) : { journals: [] },
+          sales ? optional(listWorkspaceCustomers(requestToken), { customers: [] }) : { customers: [] },
+          sales ? optional(listWorkspaceInvoices(requestToken), { invoices: [] }) : { invoices: [] },
+          optional(listWorkspaceTransactions(requestToken), { transactions: [] }),
+          optional(listWorkspaceTenants(requestToken), { tenants: [] }),
+          optional(usersRequest, { users: [] }),
+          optional(auditRequest, { audit_logs: [] }),
         ]);
         const [workspaceResult, subscriptionResult] = await Promise.allSettled([
           workspaceRequest,
@@ -252,7 +261,7 @@ export default function AppDashboard() {
           return;
         }
 
-        setLiveDataError("");
+        setLiveDataError(partial ? "Some workspace data could not be loaded. Totals may be incomplete." : "");
         const [
           accountsRes,
           journalsRes,
@@ -383,13 +392,13 @@ export default function AppDashboard() {
             ...prev.Businesses,
             rows: fetchedTenants
               .filter((t) => t.type === "business")
-              .map((t) => [t.name, t.domain || "—", "—", t.status]),
+              .map((t) => [t.name, t.domain || "—", String(fetchedTenants.filter(child => child.parent_id === t.id && child.type === "branch").length), t.status]),
           },
           Branches: {
             ...prev.Branches,
             rows: fetchedTenants
               .filter((t) => t.type === "branch")
-              .map((t) => [t.name, t.domain || "—", "Active", t.status]),
+              .map((t) => [t.name, fetchedTenants.find(parent => parent.id === t.parent_id)?.name || "—", "—", t.status]),
           },
           Users: {
             ...prev.Users,
@@ -440,7 +449,7 @@ export default function AppDashboard() {
     return () => {
       active = false;
     };
-  }, [signedIn, authTenant?.name, authUser?.permissions, authUser?.role]);
+  }, [refreshVersion, signedIn, authTenant?.name, authUser?.permissions, authUser?.role]);
   const [search, setSearch] = useState("");
   const [period, setPeriod] = useState("Last 6 months");
   const [activityStatusFilter, setActivityStatusFilter] = useState("All activity");
@@ -529,7 +538,7 @@ export default function AppDashboard() {
           : []))
       .slice(0, 6);
   }, [previewModules, rolePages, search]);
-  const isPlatformRole = role === "Product Owner" || role === "Firm Administrator";
+  const isPlatformRole = role === "Product Owner" || role === "Firm Administrator" || role === "Business Owner";
   const isCashier = role === "Cashier";
   const isSalesperson = role === "Salesperson";
   const workspaceAccessState = getWorkspaceAccessState(
@@ -722,6 +731,24 @@ export default function AppDashboard() {
 
   async function saveWorkflowAction(values: Record<string, string>, file: File | null) {
     if (!workflowDialog) return;
+    if (workflowDialog === "business-create" || workflowDialog === "branch-create" || workflowDialog === "subscription-payment") {
+      const token = getStoredTokens().accessToken;
+      if (!token) throw new Error("Sign in to continue.");
+      if (workflowDialog === "subscription-payment") {
+        if (!file || file.size > 5 * 1024 * 1024) throw new Error("Choose a receipt up to 5 MB.");
+        if (!Number.isInteger(Number(values.months)) || Number(values.months) < 1) throw new Error("Enter whole months.");
+        await submitBranchPayment(token, values, file);
+        setToast("Payment submitted for verification.");
+      } else {
+        const created = workflowDialog === "business-create"
+          ? await createWorkspaceTenant(token, "business", values.business.trim())
+          : await createWorkspaceTenant(token, "branch", values.branch.trim(), values.business);
+        setToast(created.name + " created.");
+      }
+      refreshWorkspace(n => n + 1);
+      setWorkflowDialog(null);
+      return;
+    }
     if (file && file.size > 5 * 1024 * 1024) {
       setToast("Choose a file smaller than 5 MB for this preview.");
       return;
@@ -1078,20 +1105,26 @@ export default function AppDashboard() {
     setToast(`Imported ${imported.length} statement row${imported.length === 1 ? "" : "s"} into this preview for review.`);
   }
 
-  function handleRowAction(row: string[]) {
+  async function handleRowAction(row: string[]) {
     const actionLabel = rowActionText(activePage, row, profile.title);
     if (actionLabel === "Deactivate" || actionLabel === "Activate") {
-      const statusIndex = previewModules[activePage].columns.findIndex((column) => column.toLowerCase().includes("status"));
-      setPreviewModules((current) => ({
-        ...current,
-        [activePage]: {
-          ...current[activePage],
-          rows: current[activePage].rows.map((entry) => entry[0] === row[0]
-            ? entry.map((cell, index) => index === statusIndex ? actionLabel === "Deactivate" ? "Inactive" : "Active" : cell)
-            : entry),
-        },
-      }));
-      setToast(`${row[0]} marked ${actionLabel === "Deactivate" ? "inactive" : "active"} in this preview.`);
+      if (activePage !== "Businesses" && activePage !== "Branches") return;
+      const type = activePage === "Branches" ? "branch" : "business";
+      const index = previewModules[activePage].rows.indexOf(row);
+      const target = liveTenants.filter(t => t.type === type)[index];
+      const token = getStoredTokens().accessToken;
+      if (!target || target.name !== row[0] || !token) {
+        setToast("Refresh the organization list and try again.");
+        return;
+      }
+      if (!window.confirm(actionLabel + " " + target.name + "? This changes access for the organization.")) return;
+      try {
+        await setWorkspaceTenantStatus(token, target.id, actionLabel === "Activate" ? "active" : "inactive");
+        refreshWorkspace(n => n + 1);
+        setToast("Organization status updated.");
+      } catch (err) {
+        setToast(err instanceof Error ? err.message : "Could not update status.");
+      }
       return;
     }
     if (actionLabel === "Verify payment") {
@@ -2142,6 +2175,7 @@ export default function AppDashboard() {
       {workflowDialog && (
         <WorkflowDialog
           action={workflowDialog}
+          tenants={liveTenants}
           initialValues={workflowInitialValues}
           onClose={() => {
             setWorkflowDialog(null);
@@ -2149,7 +2183,7 @@ export default function AppDashboard() {
             setEditingRecord(null);
             setBillPaymentKey(null);
           }}
-          onSubmit={(values, file) => { void saveWorkflowAction(values, file); }}
+          onSubmit={saveWorkflowAction}
         />
       )}
 
@@ -2232,7 +2266,7 @@ function ManagementDashboard({
   onNavigate: (page: string) => void;
 }) {
   const isProductOwner = role === "Product Owner";
-  const isBusinessOwner = tenant?.type === "business";
+  const isBusinessOwner = role === "Business Owner";
 
   const firms = tenants.filter((t) => t.type === "firm");
   const businesses = tenants.filter((t) => t.type === "business");
@@ -2280,10 +2314,10 @@ function ManagementDashboard({
       ]
     : [
         {
-          label: isBusinessOwner ? "Business scope" : "Businesses",
-          amount: loading ? "…" : isBusinessOwner ? "1" : String(businesses.length),
+          label: isBusinessOwner ? "Active branches" : "Businesses",
+          amount: loading ? "…" : isBusinessOwner ? String(branches.filter((branch) => branch.status === "active").length) : String(businesses.length),
           change: isBusinessOwner
-            ? tenant?.name || "Active business"
+            ? "Across your workspace"
             : businesses.length === 0
               ? "None created yet"
               : `${businesses.filter((b) => b.status === "active").length} active`,
@@ -2308,6 +2342,12 @@ function ManagementDashboard({
           iconTone: "peach",
         },
         {
+          ...(isBusinessOwner ? {
+            label: "Pending invitations",
+            amount: loading ? "…" : String(users.filter((user) => user.status === "pending").length),
+            change: "Awaiting acceptance",
+            icon: UsersRound,
+          } : {
           label: "Subscription",
           amount: loading
             ? "…"
@@ -2320,6 +2360,7 @@ function ManagementDashboard({
               : subscription.status
             : "Awaiting plan assignment",
           icon: CreditCard,
+          }),
           iconTone: "rose",
         },
       ];
@@ -2368,14 +2409,14 @@ function ManagementDashboard({
             type="button"
             className="button button-primary"
             onClick={() =>
-              onNavigate(isProductOwner ? "Firms" : isBusinessOwner ? "Branches" : "Businesses")
+              onNavigate(isProductOwner ? "Firms" : isBusinessOwner ? "Users" : "Businesses")
             }
           >
-            <Plus size={16} />{" "}
+            {isBusinessOwner ? <UsersRound size={16} /> : <Plus size={16} />}{" "}
             {isProductOwner
               ? "Create firm"
               : isBusinessOwner
-                ? "Create branch"
+                ? "Manage users"
                 : "Create business"}
           </button>
         </div>
@@ -2383,7 +2424,7 @@ function ManagementDashboard({
 
       <div
         className="metrics-grid management-metrics"
-        aria-label={isProductOwner ? "Platform summary" : "Firm summary"}
+        aria-label={isProductOwner ? "Platform summary" : isBusinessOwner ? "Business summary" : "Firm summary"}
       >
         {summary.map((item) => (
           <MetricCard key={item.label} {...item} />
@@ -2474,6 +2515,23 @@ function ManagementDashboard({
           )}
         </article>
 
+        {isBusinessOwner ? (
+          <article className="card management-watch-card">
+            <div className="card-heading">
+              <div>
+                <span className="section-kicker">OPERATIONS</span>
+                <h2>Review business activity</h2>
+              </div>
+            </div>
+            <div className="grid gap-3">
+              {["Approval queue", "Reports", "Audit log"].map((page) => (
+                <button key={page} type="button" className="button button-secondary justify-between" onClick={() => onNavigate(page)}>
+                  {page} <ArrowRight size={15} />
+                </button>
+              ))}
+            </div>
+          </article>
+        ) : (
         <article className="card management-watch-card">
           <div className="card-heading">
             <div>
@@ -2533,6 +2591,7 @@ function ManagementDashboard({
             <ArrowRight size={15} />
           </button>
         </article>
+        )}
       </div>
     </section>
   );
@@ -2620,16 +2679,20 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 function WorkflowDialog({
+  tenants,
   action,
   initialValues,
   onClose,
   onSubmit,
 }: {
+  tenants: AuthTenant[];
   action: WorkflowAction;
   initialValues?: Record<string, string>;
   onClose: () => void;
-  onSubmit: (values: Record<string, string>, file: File | null) => void;
+  onSubmit: (values: Record<string, string>, file: File | null) => Promise<void>;
 }) {
+  const live = ["business-create", "branch-create", "subscription-payment"].includes(action);
+  const [saving, setSaving] = useState(false);
   const spec = workflowSpecs[action];
   const [values, setValues] = useState<Record<string, string>>(() => ({
     ...Object.fromEntries(spec.fields.filter((field) => field.type === "date").map((field) => [field.key, toLocalDateInputValue()])),
@@ -2638,7 +2701,7 @@ function WorkflowDialog({
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState("");
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const missing = spec.fields.find((field) => field.required && (field.type === "file" ? !file : !values[field.key]?.trim()));
     if (missing) {
@@ -2688,7 +2751,11 @@ function WorkflowDialog({
         return;
     }
 
-    onSubmit(values, file);
+    if (saving) return;
+    setSaving(true);
+    try { await onSubmit(values, file); }
+    catch (e) { setError(e instanceof Error ? e.message : "Save failed."); }
+    finally { setSaving(false); }
   }
 
   return (
@@ -2698,13 +2765,13 @@ function WorkflowDialog({
         <section className="modal workflow-modal" role="dialog" aria-modal="true" aria-labelledby="workflow-title">
           <div className="modal-heading">
             <div>
-              <span className="section-kicker">LOCAL MVP PREVIEW</span>
+              <span className="section-kicker">{live ? "WORKSPACE" : "LOCAL MVP PREVIEW"}</span>
               <h2 id="workflow-title">{spec.title}</h2>
             </div>
             <button type="button" className="icon-button" aria-label="Close dialog" onClick={onClose}><X size={19} /></button>
           </div>
           <p className="modal-description">
-            {action === "customer-edit" || action === "supplier-edit"
+            {live ? "This change will be saved to your workspace." : action === "customer-edit" || action === "supplier-edit"
               ? "Changes apply to this browser preview only and are not saved to a server."
               : action === "invoice-payment" || action === "bill-payment"
                 ? "Record the payment in this browser preview. It updates the sample balance only; nothing is sent to a server or ledger."
@@ -2720,7 +2787,8 @@ function WorkflowDialog({
                       ariaLabel={field.label}
                       value={values[field.key] ?? ""}
                       placeholder={`Select ${field.label.toLowerCase()}`}
-                      options={field.options ?? []}
+                      options={live ? tenants.filter(t => t.type === field.key && t.status === "active")
+                        .map(t => ({value:t.id, label:[tenants.find(parent => parent.id === t.parent_id)?.name,t.name].filter(Boolean).join(" / ")})) : field.options ?? []}
                       onChange={(next) => setValues((current) => ({ ...current, [field.key]: next }))}
                       variant="form"
                     />
@@ -2756,12 +2824,12 @@ function WorkflowDialog({
             {error && <p className="form-error" role="alert">{error}</p>}
             <div className="preview-warning">
               <ShieldCheck size={16} />
-              <span>Preview only · attachments and records stay in this browser and are not uploaded.</span>
+              <span>{live ? "Check the details before saving." : "Preview only · attachments and records stay in this browser and are not uploaded."}</span>
             </div>
             <div className="modal-actions">
               <button type="button" className="button button-secondary" onClick={onClose}>Cancel</button>
-              <button type="submit" className="button button-primary">
-                {action === "customer-edit" || action === "supplier-edit" ? "Save profile"
+              <button type="submit" disabled={saving} className="button button-primary">
+                {saving ? "Saving…" : live ? spec.title : action === "customer-edit" || action === "supplier-edit" ? "Save profile"
                   : action === "bill-payment" || action === "invoice-payment" ? "Record payment"
                     : "Save preview record"}
               </button>

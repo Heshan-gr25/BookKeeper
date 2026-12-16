@@ -80,3 +80,18 @@ func (s *AuditService) ListForActor(
 	}
 	return s.repo.ListForTenants(ctx, tenantID, tenantIDs, filter)
 }
+
+type platformAuditStore interface {
+	PlatformEvents(context.Context, uuid.UUID, models.PlatformAuditFilter, func(models.AuditLog) error) error
+}
+
+func (s *AuditService) PlatformEvents(ctx context.Context, root uuid.UUID, role string, filter models.PlatformAuditFilter, emit func(models.AuditLog) error) error {
+	if role != models.RoleProductOwner || root == uuid.Nil {
+		return ErrForbiddenTenant
+	}
+	store, ok := s.repo.(platformAuditStore)
+	if !ok {
+		return ErrAuditScopeUnavailable
+	}
+	return store.PlatformEvents(ctx, root, filter, emit)
+}

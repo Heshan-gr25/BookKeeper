@@ -166,6 +166,15 @@ func createApprovalFixture(t *testing.T, ctx context.Context, db *database.DB, s
 	t.Cleanup(func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		for _, query := range []string{
+			"DELETE FROM approval_requests WHERE tenant_id = $1",
+			"DELETE FROM journal_entries WHERE tenant_id = $1",
+			"DELETE FROM accounts WHERE tenant_id = $1",
+		} {
+			if _, err := db.Pool.Exec(cleanupCtx, query, tenantID); err != nil {
+				t.Errorf("clean up workflow fixture: %v", err)
+			}
+		}
 		if _, err := db.Pool.Exec(cleanupCtx, "DELETE FROM users WHERE tenant_id = $1", tenantID); err != nil {
 			t.Errorf("clean up workflow users: %v", err)
 		}
