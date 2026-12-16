@@ -24,22 +24,6 @@ jobs:
   backend:
     name: Backend CI
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:15
-        env:
-          POSTGRES_USER: bookkeeper
-          POSTGRES_PASSWORD: ci_test_password
-          POSTGRES_DB: bookkeeper_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U bookkeeper -d bookkeeper_test"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-    env:
-      TEST_DATABASE_URL: postgres://bookkeeper:ci_test_password@localhost:5432/bookkeeper_test?sslmode=disable
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -51,15 +35,67 @@ jobs:
       - name: Download Go modules
         working-directory: backend
         run: go mod download
+      - name: Start isolated PostgreSQL and provision runtime role
+        shell: bash
+        run: |
+          set -euo pipefail
+          owner_password="$(openssl rand -hex 24)"
+          runtime_password="$(openssl rand -hex 24)"
+          echo "::add-mask::$owner_password"
+          echo "::add-mask::$runtime_password"
+          container="bookkeeper-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          label="bookkeeper.ci.run=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker run --rm -d --name "$container" --label "$label" \
+            --publish 127.0.0.1::5432 \
+            --env POSTGRES_USER=bookkeeper --env POSTGRES_DB=bookkeeper_test \
+            --env POSTGRES_PASSWORD="$owner_password" postgres:15
+          printf 'BOOKKEEPER_CI_CONTAINER=%s\n' "$container" >> "$GITHUB_ENV"
+          for attempt in {1..60}; do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -U bookkeeper -d bookkeeper_test; then break; fi
+            sleep 1
+          done
+          docker exec "$container" pg_isready -h 127.0.0.1 -U bookkeeper -d bookkeeper_test
+          port="$(docker port "$container" 5432/tcp | sed -n 's/^127\.0\.0\.1://p')"
+          [[ "$port" =~ ^[0-9]+$ ]]
+          docker exec -i "$container" psql -U bookkeeper -d bookkeeper_test -v ON_ERROR_STOP=1 <<SQL
+          CREATE ROLE bookkeeper_app LOGIN PASSWORD '$runtime_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+          SQL
+          owner_url="postgres://bookkeeper:$owner_password@127.0.0.1:$port/bookkeeper_test?sslmode=disable"
+          runtime_url="postgres://bookkeeper_app:$runtime_password@127.0.0.1:$port/bookkeeper_test?sslmode=disable"
+          echo "::add-mask::$owner_url"
+          echo "::add-mask::$runtime_url"
+          printf 'TEST_DATABASE_URL=%s\nTEST_RUNTIME_DATABASE_URL=%s\n' "$owner_url" "$runtime_url" >> "$GITHUB_ENV"
+
+      - name: Apply migrations to isolated CI database
+        working-directory: backend
+        shell: bash
+        env:
+          APP_ENV: development
+          AUTO_MIGRATE: 'false'
+        run: |
+          set -euo pipefail
+          DATABASE_URL="$TEST_RUNTIME_DATABASE_URL" MIGRATION_DATABASE_URL="$TEST_DATABASE_URL" go run ./cmd/migrate
+
       - name: Run backend tests
         working-directory: backend
-        run: go test -count=1 ./tests/...
+        run: go test -p 1 -count=1 ./...
       - name: Run Go vet
         working-directory: backend
         run: go vet ./...
       - name: Build backend
         working-directory: backend
         run: go build -o "$RUNNER_TEMP/bookkeeper-api" ./cmd/server
+
+      - name: Remove only isolated CI database
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${BOOKKEEPER_CI_CONTAINER:-}" ]]; then
+            label="$(docker inspect --format '{{index .Config.Labels "bookkeeper.ci.run"}}' "$BOOKKEEPER_CI_CONTAINER")"
+            [[ "$label" == "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ]]
+            docker rm -f "$BOOKKEEPER_CI_CONTAINER"
+          fi
 
   frontend:
     name: Frontend CI
