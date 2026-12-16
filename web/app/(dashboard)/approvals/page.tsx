@@ -35,6 +35,7 @@ import {
 } from "@/components/ui/primitives";
 import { Drawer } from "@/components/ui/drawer";
 import type { DataTableColumn } from "@/components/ui/data-table";
+import { BranchDialog } from "@/components/branch/branch-dialog";
 
 const SELF_APPROVAL_ROLES = ["product_owner", "firm_admin", "branch_admin"];
 
@@ -51,6 +52,8 @@ export default function ApprovalsPage() {
   const [offset, setOffset] = useState(0);
   const [selection, select] = useState("");
   const [stateTab, setStateTab] = useState<string>("all");
+  const [rejectApprovalId, setRejectApprovalId] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
   const [inspectingJournalId, setInspectingJournalId] = useState<string | null>(
     null,
   );
@@ -208,14 +211,8 @@ export default function ApprovalsPage() {
                   mutationPending || !accessState.canUseApprovalWorkflow
                 }
                 onClick={() => {
-                  const reason = window.prompt(
-                    "Why are you rejecting this journal?",
-                  );
-                  if (reason?.trim())
-                    reject.mutate({
-                      approvalId: item.id,
-                      reason: reason.trim(),
-                    });
+                  setRejectReason("");
+                  setRejectApprovalId(item.id);
                 }}
               >
                 Reject
@@ -566,6 +563,56 @@ export default function ApprovalsPage() {
           </div>
         )}
       </Drawer>
+      <BranchDialog
+        open={Boolean(rejectApprovalId)}
+        onClose={() => setRejectApprovalId(null)}
+        title="Reject approval request"
+        subtitle="The rejection reason is returned with the journal request."
+      >
+        <form
+          className="space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!rejectApprovalId || !rejectReason.trim()) return;
+            const approvalId = rejectApprovalId;
+            const reason = rejectReason.trim();
+            setRejectApprovalId(null);
+            reject.mutate({ approvalId, reason });
+          }}
+        >
+          <div>
+            <label
+              htmlFor="approvalRejectReason"
+              className="mb-1.5 block text-xs font-semibold text-[#4a5c53]"
+            >
+              Rejection reason *
+            </label>
+            <Input
+              id="approvalRejectReason"
+              required
+              value={rejectReason}
+              onChange={(event) => setRejectReason(event.target.value)}
+              placeholder="Explain what needs correction"
+            />
+          </div>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setRejectApprovalId(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="danger"
+              disabled={!rejectReason.trim() || mutationPending}
+            >
+              Reject request
+            </Button>
+          </div>
+        </form>
+      </BranchDialog>
     </div>
   );
 }

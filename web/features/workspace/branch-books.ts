@@ -50,9 +50,139 @@ export function draftAmount(value: string) {
 
 export function normalizePaymentAmount(value: string) {
   const normalized = value.trim();
-  if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return null;
-  const [whole, fraction = ""] = normalized.split(".");
-  return `${whole}.${fraction.padEnd(2, "0")}`;
+  if (!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(normalized)) return null;
+  const [rawWhole, rawFraction = ""] = normalized.split(".");
+  const whole = rawWhole || "0";
+  return `${whole}.${rawFraction.padEnd(2, "0")}`;
+}
+
+function stripLeadingZeros(value: string) {
+  return value.replace(/^0+(?=\d)/, "") || "0";
+}
+
+function addDecimalStrings(left: string, right: string) {
+  let i = left.length - 1;
+  let j = right.length - 1;
+  let carry = 0;
+  let result = "";
+  while (i >= 0 || j >= 0 || carry) {
+    const a = i >= 0 ? left.charCodeAt(i--) - 48 : 0;
+    const b = j >= 0 ? right.charCodeAt(j--) - 48 : 0;
+    const sum = a + b + carry;
+    result = String(sum % 10) + result;
+    carry = Math.floor(sum / 10);
+  }
+  return stripLeadingZeros(result);
+}
+
+function multiplyDecimalStrings(left: string, right: string) {
+  if (left === "0" || right === "0") return "0";
+  const result = new Array(left.length + right.length).fill(0);
+  for (let i = left.length - 1; i >= 0; i--) {
+    for (let j = right.length - 1; j >= 0; j--) {
+      const index = i + j + 1;
+      const product =
+        (left.charCodeAt(i) - 48) * (right.charCodeAt(j) - 48) +
+        result[index];
+      result[index] = product % 10;
+      result[index - 1] += Math.floor(product / 10);
+    }
+  }
+  return stripLeadingZeros(result.join("").replace(/^0+(?=\d)/, ""));
+}
+
+function compareDecimalStrings(left: string, right: string) {
+  const a = stripLeadingZeros(left);
+  const b = stripLeadingZeros(right);
+  if (a.length !== b.length) return a.length - b.length;
+  return a === b ? 0 : a < b ? -1 : 1;
+}
+
+export function centsAdd(left: string, right: string) {
+  return addDecimalStrings(stripLeadingZeros(left), stripLeadingZeros(right));
+}
+
+export function centsMultiply(left: string, right: string) {
+  return multiplyDecimalStrings(stripLeadingZeros(left), stripLeadingZeros(right));
+}
+
+export function centsCompare(left: string, right: string) {
+  return compareDecimalStrings(left, right);
+}
+
+export function centsSubtract(left: string, right: string) {
+  const comparison = centsCompare(left, right);
+  if (comparison <= 0) return "0";
+  let i = left.length - 1;
+  let j = right.length - 1;
+  let borrow = 0;
+  let result = "";
+  while (i >= 0) {
+    let digit =
+      left.charCodeAt(i--) -
+      48 -
+      borrow -
+      (j >= 0 ? right.charCodeAt(j--) - 48 : 0);
+    borrow = digit < 0 ? 1 : 0;
+    if (digit < 0) digit += 10;
+    result = String(digit) + result;
+  }
+  return stripLeadingZeros(result);
+}
+
+export function centsForTax(subtotalCents: string, taxBasisPoints: string) {
+  const product = centsMultiply(subtotalCents, taxBasisPoints);
+  if (product === "0") return "0";
+  let quotient = "";
+  let remainder = "0";
+  for (let i = 0; i < product.length; i++) {
+    const combined = stripLeadingZeros(remainder + product[i]);
+    let digit = 0;
+    let candidate = combined;
+    while (compareDecimalStrings(candidate, "10000") >= 0) {
+      candidate = centsSubtract(candidate, "10000");
+      digit++;
+    }
+    quotient += String(digit);
+    remainder = candidate;
+  }
+  quotient = stripLeadingZeros(quotient);
+  if (compareDecimalStrings(remainder, "5000") >= 0) {
+    quotient = centsAdd(quotient, "1");
+  }
+  return quotient;
+}
+
+export function decimalToCents(value: string | null): string {
+  if (!value) return "0";
+  const [whole, fraction = ""] = value.split(".");
+  if (!/^\d+$/.test(whole) || !/^\d{0,2}$/.test(fraction)) return "0";
+  return stripLeadingZeros(whole + (fraction + "00").slice(0, 2));
+}
+
+export function centsToDecimal(value: string): string {
+  const cents = stripLeadingZeros(value);
+  if (cents === "0") return "0.00";
+  if (cents.length === 1) return `0.0${cents}`;
+  if (cents.length === 2) return `0.${cents}`;
+  return `${cents.slice(0, -2)}.${cents.slice(-2)}`;
+}
+
+export function taxPercentToBasisPoints(value: string): string | null {
+  const normalized = value.trim();
+  if (!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(normalized)) return null;
+  const [rawWhole, rawFraction = ""] = normalized.split(".");
+  const whole = rawWhole || "0";
+  const fraction = (rawFraction + "00").slice(0, 2);
+  return stripLeadingZeros(`${whole}${fraction}`);
+}
+
+export function taxPercentDecimal(value: string): string | null {
+  const basisPoints = taxPercentToBasisPoints(value);
+  if (basisPoints === null) return null;
+  if (basisPoints.length === 1) return `0.0${basisPoints}`;
+  if (basisPoints.length === 2) return `0.${basisPoints}`;
+  return `${basisPoints.slice(0, -2)}.${basisPoints.slice(-2)}`;
 }
 
 // Rank the loaded decimal strings so DataTable's text comparator never orders money.

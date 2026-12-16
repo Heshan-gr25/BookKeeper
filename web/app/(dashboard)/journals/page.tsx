@@ -23,9 +23,11 @@ import type { DataTableColumn } from "@/components/ui/data-table";
 import {
   Button,
   Card,
+  Input,
   PageHeader,
   StatusBadge,
 } from "@/components/ui/primitives";
+import { BranchDialog } from "@/components/branch/branch-dialog";
 
 import { financialValue } from "@/features/workspace/branch-books";
 
@@ -48,6 +50,8 @@ export default function JournalsPage() {
     kind: "ok" | "err";
     text: string;
   } | null>(null);
+  const [rejectJournalId, setRejectJournalId] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
 
   const query = useWorkspaceJournals(accessToken, {
     limit: PAGE_SIZE,
@@ -193,15 +197,8 @@ export default function JournalsPage() {
                     type="button"
                     disabled={busy}
                     onClick={() => {
-                      const reason = window.prompt("Rejection reason:");
-                      if (reason && reason.trim()) {
-                        runAction("Journal rejected.", () =>
-                          rejectMutation.mutateAsync({
-                            journalId: j.id,
-                            reason: reason.trim(),
-                          }),
-                        );
-                      }
+                      setRejectReason("");
+                      setRejectJournalId(j.id);
                     }}
                     className="rounded-lg border border-[#f3c6cc] px-2.5 py-1 text-xs font-medium text-[#a32035] hover:bg-[#fdf2f4] disabled:opacity-50"
                   >
@@ -304,6 +301,61 @@ export default function JournalsPage() {
           onPage={filters.setOffset}
         />
       </Card>
+      <BranchDialog
+        open={Boolean(rejectJournalId)}
+        onClose={() => setRejectJournalId(null)}
+        title="Reject journal"
+        subtitle="Provide a reason for the maker to correct or resubmit."
+      >
+        <form
+          className="space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!rejectJournalId || !rejectReason.trim()) return;
+            const journalId = rejectJournalId;
+            const reason = rejectReason.trim();
+            setRejectJournalId(null);
+            void runAction("Journal rejected.", () =>
+              rejectMutation.mutateAsync({
+                journalId,
+                reason,
+              }),
+            );
+          }}
+        >
+          <div>
+            <label
+              htmlFor="journalRejectReason"
+              className="mb-1.5 block text-xs font-semibold text-[#4a5c53]"
+            >
+              Rejection reason *
+            </label>
+            <Input
+              id="journalRejectReason"
+              required
+              value={rejectReason}
+              onChange={(event) => setRejectReason(event.target.value)}
+              placeholder="Explain what needs correction"
+            />
+          </div>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setRejectJournalId(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="danger"
+              disabled={!rejectReason.trim() || rejectMutation.isPending}
+            >
+              Reject journal
+            </Button>
+          </div>
+        </form>
+      </BranchDialog>
     </div>
   );
 }

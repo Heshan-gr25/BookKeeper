@@ -141,6 +141,7 @@ function useWorkspaceWorkflowMutation<TVariables, TResult>(
     },
     onSuccess: async () => {
       await Promise.all([
+        queryClient.invalidateQueries({ queryKey: workspaceKeys.all }),
         queryClient.invalidateQueries({ queryKey: workspaceKeys.approvals() }),
         queryClient.invalidateQueries({ queryKey: workspaceKeys.journals() }),
       ]);

@@ -12,7 +12,17 @@ import {
 } from "@/hooks/use-workspace-queries";
 import { Button, Card, Input, PageHeader } from "@/components/ui/primitives";
 import { CustomSelect } from "@/components/ui/custom-select";
-import { formatLKR } from "@/components/admin/admin-types";
+import {
+  centsToDecimal,
+  decimalToCents,
+  draftAmount,
+  financialValue,
+  centsAdd,
+  centsCompare,
+  centsSubtract,
+} from "@/features/workspace/branch-books";
+import { useWorkspaceSubscription } from "@/hooks/use-workspace-queries";
+import { getWorkspaceAccessMessage, getWorkspaceAccessState } from "@/lib/subscription-access";
 
 type DraftLine = {
   account_id: string;
@@ -23,7 +33,14 @@ type DraftLine = {
 
 export default function NewJournalPage() {
   const router = useRouter();
-  const { accessToken } = useWorkspaceSession();
+  const { accessToken, user } = useWorkspaceSession();
+  const canWrite = user?.permissions?.includes("journal:write") ?? false;
+  const subscription = useWorkspaceSubscription(accessToken);
+  const access = getWorkspaceAccessState(
+    subscription.data,
+    subscription.error,
+    subscription.isPending,
+  );
 
   const [bookId, setBookId] = useState("");
   const [entryDate, setEntryDate] = useState(() =>
@@ -49,14 +66,48 @@ export default function NewJournalPage() {
     (a) => a.is_active,
   );
 
-  const totalDebits = lines
-    .filter((l) => l.debit_credit === "debit")
-    .reduce((sum, l) => sum + (parseFloat(l.amount) || 0), 0);
-  const totalCredits = lines
-    .filter((l) => l.debit_credit === "credit")
-    .reduce((sum, l) => sum + (parseFloat(l.amount) || 0), 0);
-  const difference = Math.abs(totalDebits - totalCredits);
-  const isBalanced = totalDebits > 0 && difference < 0.005;
+  const linesWithAmounts = lines.map((line) => ({
+    ...line,
+    normalizedAmount: draftAmount(line.amount),
+  }));
+  const debitCents = linesWithAmounts
+    .filter((line) => line.debit_credit === "debit")
+    .reduce((sum, line) => centsAdd(sum, decimalToCents(line.normalizedAmount)), "0");
+  const creditCents = linesWithAmounts
+    .filter((line) => line.debit_credit === "credit")
+    .reduce((sum, line) => centsAdd(sum, decimalToCents(line.normalizedAmount)), "0");
+  const isBalanced =
+    centsCompare(debitCents, "0") > 0 &&
+    centsCompare(debitCents, creditCents) === 0 &&
+    linesWithAmounts.every((line) => line.account_id && line.normalizedAmount);
+  const differenceCents =
+    centsCompare(debitCents, creditCents) >= 0
+      ? centsSubtract(debitCents, creditCents)
+      : centsSubtract(creditCents, debitCents);
+
+  if (subscription.isPending) {
+    return (
+      <div className="mx-auto max-w-5xl">
+        <PageHeader title="New journal entry" subtitle="Checking workspace access." />
+        <p role="status">Checking workspace access…</p>
+      </div>
+    );
+  }
+  if (!access.canWrite || !canWrite) {
+    return (
+      <div className="mx-auto max-w-5xl">
+        <PageHeader
+          title="New journal entry"
+          subtitle="This action is not available for the current account."
+          backHref="/journals"
+          backLabel="Back to Journal Entries"
+        />
+        <Card role="alert">
+          {getWorkspaceAccessMessage(access) || "You do not have permission to create journal entries."}
+        </Card>
+      </div>
+    );
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,7 +130,7 @@ export default function NewJournalPage() {
         line_items: lines.map((l) => ({
           account_id: l.account_id,
           debit_credit: l.debit_credit,
-          amount: Number(l.amount).toFixed(2),
+          amount: draftAmount(l.amount) ?? "0.00",
           description: l.description.trim() || undefined,
         })),
       });
@@ -388,20 +439,21 @@ export default function NewJournalPage() {
               <div>
                 <span className="text-[#6b7d73]">Total Debits: </span>
                 <span className="font-mono font-bold text-[#16261e]">
-                  {formatLKR(totalDebits.toFixed(2))}
+                  {financialValue(centsToDecimal(debitCents))}
                 </span>
               </div>
               <div>
                 <span className="text-[#6b7d73]">Total Credits: </span>
                 <span className="font-mono font-bold text-[#16261e]">
-                  {formatLKR(totalCredits.toFixed(2))}
+                  {financialValue(centsToDecimal(creditCents))}
                 </span>
               </div>
-              {!isBalanced && totalDebits + totalCredits > 0 && (
+              {!isBalanced &&
+                centsCompare(centsAdd(debitCents, creditCents), "0") > 0 && (
                 <div>
                   <span className="text-[#a32035]">Difference: </span>
                   <span className="font-mono font-bold text-[#a32035]">
-                    {formatLKR(difference.toFixed(2))}
+                    {financialValue(centsToDecimal(differenceCents))}
                   </span>
                 </div>
               )}

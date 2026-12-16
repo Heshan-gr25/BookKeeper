@@ -8,10 +8,23 @@ import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import {
   useCreateWorkspaceInvoiceMutation,
   useWorkspaceCustomers,
+  useWorkspaceSubscription,
 } from "@/hooks/use-workspace-queries";
 import { Button, Card, Input, PageHeader } from "@/components/ui/primitives";
 import { CustomSelect } from "@/components/ui/custom-select";
-import { formatLKR } from "@/components/admin/admin-types";
+import {
+  centsToDecimal,
+  decimalToCents,
+  draftAmount,
+  financialValue,
+  taxPercentToBasisPoints,
+  normalizePaymentAmount,
+  taxPercentDecimal,
+  centsAdd,
+  centsMultiply,
+  centsForTax,
+} from "@/features/workspace/branch-books";
+import { getWorkspaceAccessMessage, getWorkspaceAccessState } from "@/lib/subscription-access";
 
 type DraftInvoiceLine = {
   key: number;
@@ -23,7 +36,17 @@ type DraftInvoiceLine = {
 
 export default function NewInvoicePage() {
   const router = useRouter();
-  const { accessToken } = useWorkspaceSession();
+  const { accessToken, user } = useWorkspaceSession();
+  const canWrite =
+    (user?.permissions?.includes("sales:write") ||
+      user?.permissions?.includes("journal:write")) ??
+    false;
+  const subscription = useWorkspaceSubscription(accessToken);
+  const access = getWorkspaceAccessState(
+    subscription.data,
+    subscription.error,
+    subscription.isPending,
+  );
 
   const [customerId, setCustomerId] = useState("");
   const [invoiceNumber, setInvoiceNumber] = useState("");
@@ -53,19 +76,53 @@ export default function NewInvoicePage() {
 
   const totals = lines.reduce(
     (acc, line) => {
-      const qty = parseFloat(line.quantity) || 0;
-      const unit = parseFloat(line.unit_price) || 0;
-      const taxPct = parseFloat(line.tax_rate) || 0;
-      const sub = qty * unit;
-      const tax = sub * (taxPct / 100);
+      const quantity = /^\d+$/.test(line.quantity) ? line.quantity : "0";
+      const unit = draftAmount(line.unit_price);
+      const unitCents = decimalToCents(unit);
+      const subtotalCents = centsMultiply(unitCents, quantity);
+      const taxBasisPoints = taxPercentToBasisPoints(line.tax_rate);
+      const taxCents =
+        taxBasisPoints === null
+          ? "0"
+          : centsForTax(subtotalCents, taxBasisPoints);
       return {
-        subtotal: acc.subtotal + sub,
-        tax: acc.tax + tax,
-        total: acc.total + sub + tax,
+        subtotalCents: centsAdd(acc.subtotalCents, subtotalCents),
+        taxCents: centsAdd(acc.taxCents, taxCents),
       };
     },
-    { subtotal: 0, tax: 0, total: 0 },
+    { subtotalCents: "0", taxCents: "0" },
   );
+  const totalCents = centsAdd(totals.subtotalCents, totals.taxCents);
+
+  if (subscription.isPending) {
+    return (
+      <div className="mx-auto min-w-0 max-w-5xl">
+        <PageHeader
+          title="New invoice"
+          subtitle="Checking workspace access."
+          backHref="/invoices"
+          backLabel="Back to Invoices"
+        />
+        <p role="status">Checking workspace access…</p>
+      </div>
+    );
+  }
+  if (!access.canWrite || !canWrite) {
+    return (
+      <div className="mx-auto min-w-0 max-w-5xl space-y-5">
+        <PageHeader
+          title="New invoice"
+          subtitle="This action is not available for the current account."
+          backHref="/invoices"
+          backLabel="Back to Invoices"
+        />
+        <Card role="alert">
+          {getWorkspaceAccessMessage(access) ||
+            "You do not have permission to create invoices."}
+        </Card>
+      </div>
+    );
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,17 +132,37 @@ export default function NewInvoicePage() {
       setError("Select a customer for this invoice.");
       return;
     }
+    const normalizedLines = lines.map((line) => ({
+      ...line,
+      unitPrice: normalizePaymentAmount(line.unit_price),
+      taxRate: taxPercentDecimal(line.tax_rate),
+    }));
+    if (
+      normalizedLines.some(
+        (line) =>
+          !line.description.trim() ||
+          !/^\d+$/.test(line.quantity) ||
+          Number(line.quantity) < 1 ||
+          !line.unitPrice ||
+          line.taxRate === null,
+      )
+    ) {
+      setError(
+        "Check each line: description, quantity, unit price and tax rate are required.",
+      );
+      return;
+    }
     try {
       await createMutation.mutateAsync({
         customer_id: customerId,
         invoice_number: invoiceNumber.trim(),
         invoice_date: invoiceDate,
         due_date: dueDate,
-        lines: lines.map((l) => ({
+        lines: normalizedLines.map((l) => ({
           description: l.description.trim(),
-          quantity: l.quantity || "1",
-          unit_price: Number(l.unit_price || 0).toFixed(2),
-          tax_rate: l.tax_rate || "0",
+          quantity: l.quantity,
+          unit_price: l.unitPrice!,
+          tax_rate: l.taxRate!,
         })),
       });
       router.push("/invoices");
@@ -382,13 +459,13 @@ export default function NewInvoicePage() {
             <div className="flex flex-wrap gap-x-3 w-full max-w-[260px] tabular-nums justify-between text-[#5c6f64]">
               <span>Subtotal</span>
               <span className="font-mono font-semibold text-[#16261e]">
-                {formatLKR(totals.subtotal.toFixed(2))}
+                {financialValue(centsToDecimal(totals.subtotalCents))}
               </span>
             </div>
             <div className="flex flex-wrap gap-x-3 w-full max-w-[260px] tabular-nums justify-between text-[#5c6f64]">
               <span>Tax</span>
               <span className="font-mono font-semibold text-[#16261e]">
-                {formatLKR(totals.tax.toFixed(2))}
+                {financialValue(centsToDecimal(totals.taxCents))}
               </span>
             </div>
             <div className="mt-1 flex flex-wrap gap-x-3 w-full max-w-[260px] tabular-nums justify-between border-t border-[#d6e2dc] pt-1.5 text-sm font-bold text-[#16261e]">
@@ -397,7 +474,7 @@ export default function NewInvoicePage() {
                 Total
               </span>
               <span className="font-mono text-[#056b4b]">
-                {formatLKR(totals.total.toFixed(2))}
+                {financialValue(centsToDecimal(totalCents))}
               </span>
             </div>
           </div>
