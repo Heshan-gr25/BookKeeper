@@ -1374,7 +1374,17 @@ export default function AppDashboard() {
               <section className="page-heading">
                 <div>
                   <div className="eyebrow"><span className="live-dot" /> {formatDashboardDate()}</div>
-                  <h1>Good morning, {profile.name.split(" ")[0]} <span className="wave">✦</span></h1>
+                  <h1>
+                    Good morning,{" "}
+                    {(() => {
+                      const localPart = authUser?.email?.split("@")[0]?.trim();
+                      const firstToken = localPart?.split(/[._-]+/).find(Boolean);
+                      return firstToken
+                        ? firstToken.charAt(0).toUpperCase() + firstToken.slice(1).toLowerCase()
+                        : profile.name.split(" ")[0];
+                    })()}{" "}
+                    <span className="wave">✦</span>
+                  </h1>
                   <p>{isCashier
                     ? "Keep today’s receipts, payments and cash closing in view."
                     : isSalesperson
