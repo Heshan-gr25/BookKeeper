@@ -62,70 +62,75 @@ func (r *ApprovalRepository) SubmitJournal(
 ) (*models.ApprovalRequest, error) {
 	req := &models.ApprovalRequest{}
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		var state models.JournalState
-		if err := tx.QueryRow(ctx, `
-			SELECT state, description
-			FROM journal_entries
-			WHERE id = $1 AND tenant_id = $2
-			FOR UPDATE
-		`, entryID, tenantID).Scan(&state, &req.Summary); err != nil {
-			return err
-		}
-		if state != models.JournalStateDraft ||
-			!models.CanTransitionJournal(state, models.JournalStatePendingApproval) {
-			return ErrInvalidApprovalTransition
-		}
-		if err := tx.QueryRow(ctx, `
-			SELECT COALESCE(SUM(amount) FILTER (WHERE debit_credit = 'debit'), 0)
-			FROM journal_line_items
-			WHERE tenant_id = $1 AND journal_entry_id = $2
-		`, tenantID, entryID).Scan(&req.AmountLKR); err != nil {
-			return err
-		}
-
-		tag, err := tx.Exec(ctx, `
-			UPDATE journal_entries
-			SET state = $3, updated_at = NOW()
-			WHERE id = $1 AND tenant_id = $2 AND state = $4
-		`, entryID, tenantID, models.JournalStatePendingApproval, models.JournalStateDraft)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() != 1 {
-			return ErrInvalidApprovalTransition
-		}
-
-		if err := tx.QueryRow(ctx, `
-			INSERT INTO approval_requests (
-				tenant_id, entity_type, entity_id, state, summary, amount_lkr, submitted_by
-			)
-			VALUES ($1, 'journal_entry', $2, $3, $4, $5, $6)
-			RETURNING id, submitted_at, created_at, updated_at
-		`, tenantID, entryID, models.ApprovalStatePendingApproval, req.Summary, req.AmountLKR, actorID).
-			Scan(&req.ID, &req.SubmittedAt, &req.CreatedAt, &req.UpdatedAt); err != nil {
-			return err
-		}
-		req.TenantID = tenantID
-		req.EntityType = "journal_entry"
-		req.EntityID = entryID
-		req.State = models.ApprovalStatePendingApproval
-		req.SubmittedBy = actorID
-		if audit != nil {
-			audit.ResourceID = entryID.String()
-			if audit.Metadata == nil {
-				audit.Metadata = make(map[string]any)
-			}
-			audit.Metadata["approval_id"] = req.ID.String()
-			audit.Metadata["from_state"] = models.JournalStateDraft
-			audit.Metadata["to_state"] = models.JournalStatePendingApproval
-			return appendAuditTx(ctx, tx, audit)
-		}
-		return errors.New("journal approval audit entry is required")
+		return submitJournalApprovalTx(ctx, tx, tenantID, entryID, actorID, req, audit)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	return req, err
+}
+
+// submitJournalApprovalTx is also used by payment receipts generated inside a tenant transaction.
+func submitJournalApprovalTx(ctx context.Context, tx pgx.Tx, tenantID, entryID, actorID uuid.UUID, req *models.ApprovalRequest, audit *models.AuditLog) error {
+	var state models.JournalState
+	if err := tx.QueryRow(ctx, `
+		SELECT state, description
+		FROM journal_entries
+		WHERE id = $1 AND tenant_id = $2
+		FOR UPDATE
+	`, entryID, tenantID).Scan(&state, &req.Summary); err != nil {
+		return err
+	}
+	if state != models.JournalStateDraft ||
+		!models.CanTransitionJournal(state, models.JournalStatePendingApproval) {
+		return ErrInvalidApprovalTransition
+	}
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE(SUM(amount) FILTER (WHERE debit_credit = 'debit'), 0)
+		FROM journal_line_items
+		WHERE tenant_id = $1 AND journal_entry_id = $2
+	`, tenantID, entryID).Scan(&req.AmountLKR); err != nil {
+		return err
+	}
+
+	tag, err := tx.Exec(ctx, `
+		UPDATE journal_entries
+		SET state = $3, updated_at = NOW()
+		WHERE id = $1 AND tenant_id = $2 AND state = $4
+	`, entryID, tenantID, models.JournalStatePendingApproval, models.JournalStateDraft)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrInvalidApprovalTransition
+	}
+
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO approval_requests (
+			tenant_id, entity_type, entity_id, state, summary, amount_lkr, submitted_by
+		)
+		VALUES ($1, 'journal_entry', $2, $3, $4, $5, $6)
+		RETURNING id, submitted_at, created_at, updated_at
+	`, tenantID, entryID, models.ApprovalStatePendingApproval, req.Summary, req.AmountLKR, actorID).
+		Scan(&req.ID, &req.SubmittedAt, &req.CreatedAt, &req.UpdatedAt); err != nil {
+		return err
+	}
+	req.TenantID = tenantID
+	req.EntityType = "journal_entry"
+	req.EntityID = entryID
+	req.State = models.ApprovalStatePendingApproval
+	req.SubmittedBy = actorID
+	if audit != nil {
+		audit.ResourceID = entryID.String()
+		if audit.Metadata == nil {
+			audit.Metadata = make(map[string]any)
+		}
+		audit.Metadata["approval_id"] = req.ID.String()
+		audit.Metadata["from_state"] = models.JournalStateDraft
+		audit.Metadata["to_state"] = models.JournalStatePendingApproval
+		return appendAuditTx(ctx, tx, audit)
+	}
+	return errors.New("journal approval audit entry is required")
 }
 
 // TransitionJournalByID atomically changes a journal and its approval request by queue ID.
@@ -282,6 +287,10 @@ func transitionJournalApprovalTx(
 		return nil, ErrInvalidApprovalTransition
 	}
 	if err != nil {
+		return nil, err
+	}
+
+	if err := settleReceiptJournalTx(ctx, tx, tenantID, req.EntityID, toJournalState); err != nil {
 		return nil, err
 	}
 

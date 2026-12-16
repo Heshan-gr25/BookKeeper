@@ -71,6 +71,7 @@ func main() {
 	subRepo := repository.NewSubscriptionRepository(db)
 	approvalRepo := repository.NewApprovalRepository(db)
 	journalRepo := repository.NewJournalRepository(db)
+	invoiceRepo := repository.NewInvoiceRepository(db)
 	workspaceRepo := repository.NewWorkspaceRepository(db)
 
 	auditSvc := service.NewAuditService(auditRepo, authRepo)
@@ -78,6 +79,7 @@ func main() {
 	subSvc := service.NewSubscriptionService(subRepo, authRepo, auditSvc)
 	approvalSvc := service.NewApprovalService(approvalRepo, auditSvc)
 	journalSvc := service.NewJournalService(journalRepo, approvalSvc)
+	invoiceSvc := service.NewInvoiceService(invoiceRepo, auditSvc)
 	workspaceSvc := service.NewWorkspaceService(workspaceRepo)
 
 	if err := authSvc.BootstrapProductOwner(ctx, cfg.ProductOwnerDomain, cfg.ProductOwnerEmail, cfg.ProductOwnerPassword); err != nil {
@@ -94,6 +96,7 @@ func main() {
 	subHandler := handler.NewSubscriptionHandler(subSvc, receiptStore)
 	approvalHandler := handler.NewApprovalHandler(approvalSvc)
 	journalHandler := handler.NewJournalHandler(journalSvc)
+	invoiceHandler := handler.NewInvoiceHandler(invoiceSvc)
 	workspaceHandler := handler.NewWorkspaceHandler(workspaceSvc)
 	systemAdminHandler := handler.NewSystemAdminHandler(db, auditSvc)
 	tenantInspectHandler := handler.NewTenantInspectHandler(db, auditSvc)
@@ -109,6 +112,7 @@ func main() {
 		SubscriptionHandler:        subHandler,
 		ApprovalHandler:            approvalHandler,
 		JournalHandler:             journalHandler,
+		InvoiceHandler:             invoiceHandler,
 		WorkspaceHandler:           workspaceHandler,
 		SystemAdminHandler:         systemAdminHandler,
 		TenantInspectHandler:       tenantInspectHandler,

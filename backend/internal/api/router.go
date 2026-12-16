@@ -37,6 +37,7 @@ type Dependencies struct {
 	SubscriptionHandler        *handler.SubscriptionHandler
 	ApprovalHandler            *handler.ApprovalHandler
 	JournalHandler             *handler.JournalHandler
+	InvoiceHandler             *handler.InvoiceHandler
 	WorkspaceHandler           *handler.WorkspaceHandler
 	SystemAdminHandler         *handler.SystemAdminHandler
 	TenantInspectHandler       *handler.TenantInspectHandler
@@ -275,6 +276,21 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 						Get("/invoices", deps.WorkspaceHandler.ListInvoices)
 					r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermCashBookWrite, models.PermJournalWrite, models.PermSalesWrite)).
 						Get("/transactions", deps.WorkspaceHandler.ListTransactions)
+				}
+
+				if deps.InvoiceHandler != nil {
+					r.Group(func(r chi.Router) {
+						if deps.SubscriptionChecker != nil {
+							r.Use(middleware.RequireActiveSubscription(deps.SubscriptionChecker))
+						}
+						r.With(middleware.RequirePermission(models.PermSalesWrite)).
+							Post("/invoices", deps.InvoiceHandler.CreateDraft)
+						r.With(middleware.RequirePermission(models.PermSalesWrite)).
+							Post("/invoices/{id}/send", deps.InvoiceHandler.Send)
+						r.With(middleware.RequireAnyPermission(models.PermCashBookWrite, models.PermSalesWrite)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
+							Post("/invoices/{id}/record-payment", deps.InvoiceHandler.RecordPayment)
+					})
 				}
 			})
 		}

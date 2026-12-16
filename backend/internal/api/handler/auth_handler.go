@@ -788,6 +788,20 @@ func (h *AuthHandler) ListMemberships(w http.ResponseWriter, r *http.Request) {
 }
 
 func HandleServiceError(w http.ResponseWriter, err error) {
+	var creditLimitErr *models.InvoiceCreditLimitError
+	if errors.As(err, &creditLimitErr) {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error":   "VALIDATION_ERROR",
+			"message": creditLimitErr.Error(),
+			"details": map[string]any{
+				"credit_limit":        creditLimitErr.CreditLimit,
+				"current_outstanding": creditLimitErr.CurrentOutstanding,
+				"proposed_total":      creditLimitErr.ProposedTotal,
+				"available_credit":    creditLimitErr.AvailableCredit,
+			},
+		})
+		return
+	}
 	switch {
 	case errors.Is(err, service.ErrUnsupportedApprovalEntity):
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
@@ -811,6 +825,10 @@ func HandleServiceError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 	case errors.Is(err, repository.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+	case errors.Is(err, repository.ErrInvoiceNotDraft),
+		errors.Is(err, repository.ErrInvoiceNotOpen),
+		errors.Is(err, repository.ErrPaymentExceedsBalance):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case errors.Is(err, repository.ErrConflict):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "resource already exists"})
 	case errors.Is(err, service.ErrInvalidTransition),
