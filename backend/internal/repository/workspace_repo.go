@@ -496,8 +496,9 @@ func (r *WorkspaceRepository) CreateCustomer(
 		custID := uuid.New()
 		code := strings.ToUpper(strings.TrimSpace(in.Code))
 		if code == "" {
+			firmCode := resolveTenantShortCode(ctx, tx, firmID)
 			var seqErr error
-			code, seqErr = nextDocumentNumber(ctx, tx, firmID, "customer", "all", "CUST")
+			code, seqErr = nextDocumentNumber(ctx, tx, firmID, "customer", "all", fmt.Sprintf("CUST-%s", firmCode))
 			if seqErr != nil {
 				return seqErr
 			}
@@ -628,8 +629,9 @@ func (r *WorkspaceRepository) CreateInvoice(
 		invoiceNumber := strings.TrimSpace(in.InvoiceNumber)
 		if invoiceNumber == "" {
 			year := time.Now().Format("2006")
+			branchCode := resolveTenantShortCode(ctx, tx, tenantID)
 			var seqErr error
-			invoiceNumber, seqErr = nextDocumentNumber(ctx, tx, tenantID, "invoice", year, fmt.Sprintf("INV-%s", year))
+			invoiceNumber, seqErr = nextDocumentNumber(ctx, tx, tenantID, "invoice", year, fmt.Sprintf("INV-%s-%s", branchCode, year))
 			if seqErr != nil {
 				return seqErr
 			}
@@ -1017,8 +1019,9 @@ func (r *WorkspaceRepository) CreateSupplier(
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		code := strings.ToUpper(strings.TrimSpace(in.Code))
 		if code == "" {
+			branchCode := resolveTenantShortCode(ctx, tx, tenantID)
 			var seqErr error
-			code, seqErr = nextDocumentNumber(ctx, tx, tenantID, "supplier", "all", "SUP")
+			code, seqErr = nextDocumentNumber(ctx, tx, tenantID, "supplier", "all", fmt.Sprintf("SUP-%s", branchCode))
 			if seqErr != nil {
 				return seqErr
 			}
@@ -1603,13 +1606,13 @@ func (r *WorkspaceRepository) PeekNextDocumentNumber(ctx context.Context, tenant
 				return err
 			}
 			scopeID = firmID
-			prefix = "CUST"
+			prefix = fmt.Sprintf("CUST-%s", resolveTenantShortCode(ctx, tx, firmID))
 		case "supplier":
-			prefix = "SUP"
+			prefix = fmt.Sprintf("SUP-%s", resolveTenantShortCode(ctx, tx, tenantID))
 		case "invoice":
 			year := time.Now().Format("2006")
 			periodKey = year
-			prefix = fmt.Sprintf("INV-%s", year)
+			prefix = fmt.Sprintf("INV-%s-%s", resolveTenantShortCode(ctx, tx, tenantID), year)
 		default:
 			return ErrNotFound
 		}
@@ -1629,4 +1632,42 @@ func (r *WorkspaceRepository) PeekNextDocumentNumber(ctx context.Context, tenant
 		return nil
 	})
 	return result, err
+}
+
+// resolveTenantShortCode derives a concise 3-letter uppercase code from the tenant's name
+// (e.g., "Colombo Main Branch" -> "CMB", "Kandy Branch" -> "KAB", "Serendib" -> "SER")
+// so document numbers are human-identifiable across firms, businesses, and branches.
+func resolveTenantShortCode(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) string {
+	var name string
+	if err := tx.QueryRow(ctx, `SELECT name FROM tenants WHERE id = $1`, tenantID).Scan(&name); err != nil {
+		return "BRN"
+	}
+	rawWords := strings.FieldsFunc(strings.ToUpper(name), func(r rune) bool {
+		return !((r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9'))
+	})
+	words := make([]string, 0, len(rawWords))
+	for _, w := range rawWords {
+		if w != "" {
+			words = append(words, w)
+		}
+	}
+	if len(words) == 0 {
+		return "BRN"
+	}
+	if len(words) >= 3 {
+		return string([]byte{words[0][0], words[1][0], words[2][0]})
+	}
+	if len(words) == 2 {
+		if len(words[0]) >= 2 {
+			return words[0][:2] + words[1][:1]
+		}
+		if len(words[1]) >= 2 {
+			return words[0][:1] + words[1][:2]
+		}
+		return words[0] + words[1]
+	}
+	if len(words[0]) >= 3 {
+		return words[0][:3]
+	}
+	return words[0]
 }
