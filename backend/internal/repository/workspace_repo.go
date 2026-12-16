@@ -440,6 +440,29 @@ func (r *WorkspaceRepository) CreateTransaction(
 			return errors.New("accounting book is missing or inactive")
 		}
 
+		// Enforce hierarchical period lock date & petty cash voucher cap on creation.
+		var lockDate string
+		var pettyCashCap float64 = 10000
+		_ = tx.QueryRow(ctx, `
+			WITH RECURSIVE chain AS (
+				SELECT id, parent_id, 0 AS depth FROM tenants WHERE id = $1
+				UNION ALL
+				SELECT t.id, t.parent_id, c.depth + 1 FROM tenants t INNER JOIN chain c ON t.id = c.parent_id
+			)
+			SELECT COALESCE(to_char(gp.period_lock_date, 'YYYY-MM-DD'), ''), gp.petty_cash_voucher_cap_lkr::float8
+			FROM chain c JOIN governance_policies gp ON gp.tenant_id = c.id
+			ORDER BY c.depth ASC LIMIT 1`, tenantID).Scan(&lockDate, &pettyCashCap)
+		if lockDate != "" && in.TransactionDate <= lockDate {
+			return fmt.Errorf("period is locked through %s; backdated transactions are not allowed", lockDate)
+		}
+		if in.BookType == "petty_cash" && pettyCashCap > 0 {
+			var amt float64
+			_, _ = fmt.Sscanf(in.Amount, "%f", &amt)
+			if amt > pettyCashCap {
+				return fmt.Errorf("petty cash voucher exceeds branch cap of LKR %.2f", pettyCashCap)
+			}
+		}
+
 		var journalID uuid.UUID
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO journal_entries (tenant_id, book_id, entry_date, reference, description, state, created_by)
@@ -1117,6 +1140,21 @@ func (r *WorkspaceRepository) CreateBill(
 		var supplierName string
 		if err := tx.QueryRow(ctx, `SELECT name FROM suppliers WHERE tenant_id = $1 AND id = $2 AND is_active`, tenantID, in.SupplierID).Scan(&supplierName); err != nil {
 			return errors.New("supplier is inactive or not found")
+		}
+		// Enforce hierarchical period lock date on supplier bills.
+		var lockDate string
+		_ = tx.QueryRow(ctx, `
+			WITH RECURSIVE chain AS (
+				SELECT id, parent_id, 0 AS depth FROM tenants WHERE id = $1
+				UNION ALL
+				SELECT t.id, t.parent_id, c.depth + 1 FROM tenants t INNER JOIN chain c ON t.id = c.parent_id
+			)
+			SELECT COALESCE(to_char(gp.period_lock_date, 'YYYY-MM-DD'), '')
+			FROM chain c JOIN governance_policies gp ON gp.tenant_id = c.id
+			WHERE gp.period_lock_date IS NOT NULL
+			ORDER BY c.depth ASC LIMIT 1`, tenantID).Scan(&lockDate)
+		if lockDate != "" && in.BillDate <= lockDate {
+			return fmt.Errorf("period is locked through %s; backdated bills are not allowed", lockDate)
 		}
 		err := tx.QueryRow(ctx, `
 			INSERT INTO bills (tenant_id, supplier_id, bill_number, bill_date, due_date, description, status, total_amount, paid_amount, created_by)
