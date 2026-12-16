@@ -73,7 +73,8 @@ export function adminCreateFirm(
   domain: string,
   email: string,
   password: string,
-  businesses?: OnboardBusinessPayload[]
+  businesses?: OnboardBusinessPayload[],
+  quotas?: { maxBusinesses?: number; maxBranches?: number; maxUsers?: number }
 ): Promise<{ tenant: AuthTenant; user: AuthUser }> {
   return apiFetch<{ tenant: AuthTenant; user: AuthUser }>("/api/v1/admin/firms", {
     method: "POST",
@@ -84,6 +85,9 @@ export function adminCreateFirm(
       domain,
       email,
       password,
+      max_businesses: quotas?.maxBusinesses,
+      max_branches: quotas?.maxBranches,
+      max_users: quotas?.maxUsers,
       businesses: businesses?.length ? businesses : undefined,
     }),
   });

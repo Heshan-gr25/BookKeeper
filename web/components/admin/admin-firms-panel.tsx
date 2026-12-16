@@ -62,6 +62,9 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "suspended">("all");
   const [showOnboard, setShowOnboard] = useState(false);
   const [setupStructure, setSetupStructure] = useState(true);
+  const [maxBusinesses, setMaxBusinesses] = useState("3");
+  const [maxBranches, setMaxBranches] = useState("10");
+  const [maxUsers, setMaxUsers] = useState("25");
   const [businesses, setBusinesses] = useState<{ name: string; branches: string[] }[]>([
     { name: "", branches: ["Main Branch"] },
   ]);
@@ -115,6 +118,9 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
     setDomainTouched(false);
     setShowPassword(false);
     setSetupStructure(true);
+    setMaxBusinesses("3");
+    setMaxBranches("10");
+    setMaxUsers("25");
     setBusinesses([{ name: "", branches: ["Main Branch"] }]);
     setShowOnboard(true);
   }
@@ -143,6 +149,9 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
       const res = await createFirm.mutateAsync({
         ...parsed.data,
         businesses: cleanBusinesses,
+        maxBusinesses: maxBusinesses.trim() ? Number(maxBusinesses) : undefined,
+        maxBranches: maxBranches.trim() ? Number(maxBranches) : undefined,
+        maxUsers: maxUsers.trim() ? Number(maxUsers) : undefined,
       });
       onNotify(
         cleanBusinesses.length > 0
@@ -542,6 +551,59 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
                 {errors.password && (
                   <p className="mt-1 text-xs text-[#b91c1c]">{errors.password.message}</p>
                 )}
+              </div>
+            </div>
+          </div>
+
+          {/* Negotiated Contract / Plan Quota Limits */}
+          <div className="space-y-2.5 rounded-xl border border-[#e3ece7] bg-[#f8fbf9] p-4">
+            <div>
+              <p className="text-xs font-bold text-[#16261e]">
+                Contract &amp; Quota Limits
+              </p>
+              <p className="text-[11px] text-[#6b7d73]">
+                Set maximum allowed businesses, branches, and users per the client&apos;s agreed plan. Leave blank for unlimited.
+              </p>
+            </div>
+            <div className="grid grid-cols-3 gap-2.5">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-[#4a5c53]">
+                  Max businesses
+                </label>
+                <Input
+                  type="number"
+                  min="1"
+                  placeholder="Unlimited"
+                  value={maxBusinesses}
+                  onChange={(e) => setMaxBusinesses(e.target.value)}
+                  className="font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-[#4a5c53]">
+                  Max branches
+                </label>
+                <Input
+                  type="number"
+                  min="1"
+                  placeholder="Unlimited"
+                  value={maxBranches}
+                  onChange={(e) => setMaxBranches(e.target.value)}
+                  className="font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-[#4a5c53]">
+                  Max users
+                </label>
+                <Input
+                  type="number"
+                  min="1"
+                  placeholder="Unlimited"
+                  value={maxUsers}
+                  onChange={(e) => setMaxUsers(e.target.value)}
+                  className="font-mono text-xs"
+                />
               </div>
             </div>
           </div>

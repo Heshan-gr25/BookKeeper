@@ -592,8 +592,50 @@ func (r *AuthRepository) Atomic(ctx context.Context, fn func(context.Context) er
 	return r.db.Atomic(ctx, fn)
 }
 
-// CreateChildTenant inserts a new business or branch under parentID.
+// SetFirmQuotaLimits updates the negotiated max_businesses, max_branches, and max_users limits on a firm tenant.
+func (r *AuthRepository) SetFirmQuotaLimits(ctx context.Context, firmID uuid.UUID, maxBusinesses, maxBranches, maxUsers *int) error {
+	_, err := r.db.Pool.Exec(ctx, `
+		UPDATE tenants
+		SET max_businesses = $2, max_branches = $3, max_users = $4, updated_at = NOW()
+		WHERE id = $1 AND type = 'firm'`,
+		firmID, maxBusinesses, maxBranches, maxUsers,
+	)
+	return mapPGError(err)
+}
+
+// CreateChildTenant inserts a new business or branch under parentID, enforcing any firm-level quota limits.
 func (r *AuthRepository) CreateChildTenant(ctx context.Context, parentID uuid.UUID, tenantType, name string) (*models.Tenant, error) {
+	// Resolve root firm and check quota limits if configured.
+	var firmID uuid.UUID
+	var maxBiz, maxBr *int
+	if err := r.db.Pool.QueryRow(ctx, `
+		WITH RECURSIVE chain AS (
+			SELECT id, type, parent_id, max_businesses, max_branches FROM tenants WHERE id = $1
+			UNION ALL
+			SELECT t.id, t.type, t.parent_id, t.max_businesses, t.max_branches FROM tenants t INNER JOIN chain c ON t.id = c.parent_id
+		)
+		SELECT id, max_businesses, max_branches FROM chain WHERE type = 'firm' LIMIT 1`,
+		parentID,
+	).Scan(&firmID, &maxBiz, &maxBr); err == nil {
+		if tenantType == models.TenantTypeBusiness && maxBiz != nil && *maxBiz > 0 {
+			var cur int
+			_ = r.db.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM tenants WHERE parent_id = $1 AND type = 'business'`, firmID).Scan(&cur)
+			if cur >= *maxBiz {
+				return nil, fmt.Errorf("business limit reached (%d/%d); contact BookKeeper support to upgrade your plan", cur, *maxBiz)
+			}
+		}
+		if tenantType == models.TenantTypeBranch && maxBr != nil && *maxBr > 0 {
+			var cur int
+			_ = r.db.Pool.QueryRow(ctx, `
+				SELECT COUNT(*) FROM tenants b
+				JOIN tenants biz ON biz.id = b.parent_id
+				WHERE biz.parent_id = $1 AND b.type = 'branch'`, firmID).Scan(&cur)
+			if cur >= *maxBr {
+				return nil, fmt.Errorf("branch limit reached (%d/%d); contact BookKeeper support to upgrade your plan", cur, *maxBr)
+			}
+		}
+	}
+
 	tenant := &models.Tenant{}
 	var metaBytes []byte
 	// The branch trigger creates its books under the new tenant RLS scope.

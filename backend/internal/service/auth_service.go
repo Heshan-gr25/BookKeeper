@@ -38,11 +38,14 @@ type OnboardBusinessInput struct {
 }
 
 type RegisterInput struct {
-	CompanyName string                 `json:"company_name"`
-	Domain      string                 `json:"domain"`
-	Email       string                 `json:"email"`
-	Password    string                 `json:"password"`
-	Businesses  []OnboardBusinessInput `json:"businesses,omitempty"`
+	CompanyName   string                 `json:"company_name"`
+	Domain        string                 `json:"domain"`
+	Email         string                 `json:"email"`
+	Password      string                 `json:"password"`
+	MaxBusinesses *int                   `json:"max_businesses,omitempty"`
+	MaxBranches   *int                   `json:"max_branches,omitempty"`
+	MaxUsers      *int                   `json:"max_users,omitempty"`
+	Businesses    []OnboardBusinessInput `json:"businesses,omitempty"`
 }
 
 type LoginInput struct {
@@ -1100,6 +1103,12 @@ func (s *AuthService) AdminCreateFirm(ctx context.Context, actorID uuid.UUID, ac
 		tenant, user, err = s.repo.RegisterFirmAndAdmin(ctx, in.CompanyName, in.Domain, in.Email, hash)
 		if err != nil {
 			return err
+		}
+
+		if in.MaxBusinesses != nil || in.MaxBranches != nil || in.MaxUsers != nil {
+			if err := s.repo.SetFirmQuotaLimits(ctx, tenant.ID, in.MaxBusinesses, in.MaxBranches, in.MaxUsers); err != nil {
+				return err
+			}
 		}
 
 		businessCount := 0

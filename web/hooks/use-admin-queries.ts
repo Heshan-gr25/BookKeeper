@@ -77,6 +77,9 @@ export function useCreateFirmMutation(accessToken: string | null) {
       email: string;
       password: string;
       businesses?: { name: string; branches: string[] }[];
+      maxBusinesses?: number;
+      maxBranches?: number;
+      maxUsers?: number;
     }) =>
       adminCreateFirm(
         accessToken!,
@@ -84,7 +87,12 @@ export function useCreateFirmMutation(accessToken: string | null) {
         payload.domain,
         payload.email,
         payload.password,
-        payload.businesses
+        payload.businesses,
+        {
+          maxBusinesses: payload.maxBusinesses,
+          maxBranches: payload.maxBranches,
+          maxUsers: payload.maxUsers,
+        }
       ),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: adminKeys.firms() });
