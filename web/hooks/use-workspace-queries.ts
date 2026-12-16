@@ -77,20 +77,20 @@ export function useWorkspaceTransactions(accessToken: string | null, params?: Pa
   });
 }
 
-export function useWorkspaceApprovals(accessToken: string | null, enabled = true) {
+export  function useWorkspaceApprovals(accessToken: string | null, enabled = true, branchId?: string) {
   return useQuery({
-    queryKey: workspaceKeys.approvals(),
-    queryFn: () => listWorkspaceApprovals(accessToken!),
+    queryKey: [...workspaceKeys.approvals(), branchId],
+    queryFn: () => listWorkspaceApprovals(accessToken!, branchId),
     enabled: Boolean(accessToken) && enabled,
   });
 }
 
-export function useWorkspaceSubscription(accessToken: string | null) {
+export function useWorkspaceSubscription(accessToken: string | null, branchId?: string) {
   return useQuery({
-    queryKey: workspaceKeys.subscription(),
+    queryKey: [...workspaceKeys.subscription(), branchId],
     queryFn: () => {
       if (!accessToken) throw new Error("Workspace session is unavailable.");
-      return getWorkspaceSubscription(accessToken);
+      return getWorkspaceSubscription(accessToken, branchId);
     },
     enabled: Boolean(accessToken),
   });
@@ -119,35 +119,35 @@ export function useSubmitWorkspaceApprovalMutation(accessToken: string | null) {
   return useWorkspaceWorkflowMutation(accessToken, submitWorkspaceApproval);
 }
 
-export function useApproveWorkspaceApprovalMutation(accessToken: string | null) {
+export function useApproveWorkspaceApprovalMutation(accessToken: string | null, branchId?: string) {
   return useWorkspaceWorkflowMutation(accessToken, (token, approvalId: string) =>
-    approveWorkspaceApproval(token, approvalId)
+    approveWorkspaceApproval(token, approvalId, branchId)
   );
 }
 
-export function useRejectWorkspaceApprovalMutation(accessToken: string | null) {
+export function useRejectWorkspaceApprovalMutation(accessToken: string | null, branchId?: string) {
   return useWorkspaceWorkflowMutation(
     accessToken,
     (token, variables: { approvalId: string; reason: string }) =>
-      rejectWorkspaceApproval(token, variables.approvalId, variables.reason)
+      rejectWorkspaceApproval(token, variables.approvalId, variables.reason, branchId)
   );
 }
 
-export function usePostWorkspaceApprovalMutation(accessToken: string | null) {
+export function usePostWorkspaceApprovalMutation(accessToken: string | null, branchId?: string) {
   return useWorkspaceWorkflowMutation(accessToken, (token, approvalId: string) =>
-    postWorkspaceApproval(token, approvalId)
+    postWorkspaceApproval(token, approvalId, branchId)
   );
 }
 
-export function useCancelWorkspaceApprovalMutation(accessToken: string | null) {
+export function useCancelWorkspaceApprovalMutation(accessToken: string | null, branchId?: string) {
   return useWorkspaceWorkflowMutation(accessToken, (token, approvalId: string) =>
-    cancelWorkspaceApproval(token, approvalId)
+    cancelWorkspaceApproval(token, approvalId, branchId)
   );
 }
 
-export function useResubmitWorkspaceApprovalMutation(accessToken: string | null) {
+export function useResubmitWorkspaceApprovalMutation(accessToken: string | null, branchId?: string) {
   return useWorkspaceWorkflowMutation(accessToken, (token, approvalId: string) =>
-    resubmitWorkspaceApproval(token, approvalId)
+    resubmitWorkspaceApproval(token, approvalId, branchId)
   );
 }
 

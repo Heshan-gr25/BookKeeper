@@ -1,13 +1,16 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
 
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/database"
@@ -131,9 +134,15 @@ func (h *TenantInspectHandler) InspectTenant(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	tx, txErr := h.db.BeginIdentityTx(ctx)
+	if txErr != nil {
+		HandleServiceError(w, txErr)
+		return
+	}
+	defer tx.Rollback(ctx)
 	// 1. Target node (disallow inspecting the root 'owner' tenant)
 	var node inspectNode
-	err = h.db.Pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		SELECT id, type, name, COALESCE(domain, ''), status, parent_id, created_at
 		FROM tenants
 		WHERE id = $1 AND type <> 'owner'
@@ -145,7 +154,7 @@ func (h *TenantInspectHandler) InspectTenant(w http.ResponseWriter, r *http.Requ
 
 	// 2. Ancestor breadcrumbs (root Firm -> current node)
 	breadcrumbs := []inspectBreadcrumb{}
-	if bRows, qErr := h.db.Pool.Query(ctx, `
+	if bRows, qErr := tx.Query(ctx, `
 		WITH RECURSIVE anc AS (
 			SELECT id, name, type, parent_id, 0 AS depth FROM tenants WHERE id = $1
 			UNION ALL
@@ -167,7 +176,7 @@ func (h *TenantInspectHandler) InspectTenant(w http.ResponseWriter, r *http.Requ
 
 	// 3. Direct children (Businesses for a Firm, Branches for a Business)
 	children := []inspectChildNode{}
-	if cRows, qErr := h.db.Pool.Query(ctx, `
+	if cRows, qErr := tx.Query(ctx, `
 		SELECT
 			c.id,
 			c.type,
@@ -194,7 +203,7 @@ func (h *TenantInspectHandler) InspectTenant(w http.ResponseWriter, r *http.Requ
 	// 4. Subtree KPIs
 	var totalUsers, activeUsers, accountsCount, invoicesCount, journalsCount, auditEvents30d int
 	var salesTotal, collectedTotal decimal.Decimal
-	_ = h.db.Pool.QueryRow(ctx, `
+	_ = tx.QueryRow(ctx, `
 		WITH RECURSIVE tree AS (
 			SELECT id FROM tenants WHERE id = $1
 			UNION ALL
@@ -216,7 +225,7 @@ func (h *TenantInspectHandler) InspectTenant(w http.ResponseWriter, r *http.Requ
 
 	// 5. Subtree Users (up to 100)
 	users := []inspectUser{}
-	if uRows, qErr := h.db.Pool.Query(ctx, `
+	if uRows, qErr := tx.Query(ctx, `
 		WITH RECURSIVE tree AS (
 			SELECT id, name FROM tenants WHERE id = $1
 			UNION ALL
@@ -239,7 +248,7 @@ func (h *TenantInspectHandler) InspectTenant(w http.ResponseWriter, r *http.Requ
 
 	// 6. Subtree Accounts (up to 100, read-only)
 	accounts := []inspectAccount{}
-	if aRows, qErr := h.db.Pool.Query(ctx, `
+	if aRows, qErr := tx.Query(ctx, `
 		WITH RECURSIVE tree AS (
 			SELECT id, name FROM tenants WHERE id = $1
 			UNION ALL
@@ -263,7 +272,7 @@ func (h *TenantInspectHandler) InspectTenant(w http.ResponseWriter, r *http.Requ
 
 	// 7. Subtree Invoices / Sales (recent 50, read-only)
 	invoices := []inspectInvoice{}
-	if iRows, qErr := h.db.Pool.Query(ctx, `
+	if iRows, qErr := tx.Query(ctx, `
 		WITH RECURSIVE tree AS (
 			SELECT id, name FROM tenants WHERE id = $1
 			UNION ALL
@@ -286,7 +295,7 @@ func (h *TenantInspectHandler) InspectTenant(w http.ResponseWriter, r *http.Requ
 
 	// 8. Subtree Journal Entries / Transactions (recent 50, read-only)
 	journals := []inspectJournal{}
-	if jRows, qErr := h.db.Pool.Query(ctx, `
+	if jRows, qErr := tx.Query(ctx, `
 		WITH RECURSIVE tree AS (
 			SELECT id, name FROM tenants WHERE id = $1
 			UNION ALL
@@ -310,7 +319,7 @@ func (h *TenantInspectHandler) InspectTenant(w http.ResponseWriter, r *http.Requ
 
 	// 9. Subtree Audit Logs ("Who changed what", recent 50)
 	auditLogs := []inspectAuditLog{}
-	if lRows, qErr := h.db.Pool.Query(ctx, `
+	if lRows, qErr := tx.Query(ctx, `
 		WITH RECURSIVE tree AS (
 			SELECT id, name FROM tenants WHERE id = $1
 			UNION ALL
@@ -335,7 +344,7 @@ func (h *TenantInspectHandler) InspectTenant(w http.ResponseWriter, r *http.Requ
 	// 10. Current subscription (if any)
 	var sub *inspectSubscription
 	var subRow inspectSubscription
-	if err := h.db.Pool.QueryRow(ctx, `
+	if err := tx.QueryRow(ctx, `
 		SELECT id, plan, status, monthly_price_lkr, current_period_start, current_period_end
 		FROM subscriptions
 		WHERE tenant_id = $1
@@ -344,6 +353,10 @@ func (h *TenantInspectHandler) InspectTenant(w http.ResponseWriter, r *http.Requ
 		sub = &subRow
 	}
 
+	if err := tx.Commit(ctx); err != nil {
+		HandleServiceError(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"node":        node,
 		"breadcrumbs": breadcrumbs,
@@ -392,15 +405,21 @@ func (h *TenantInspectHandler) UpdateTenantStatus(w http.ResponseWriter, r *http
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid status"})
 		return
 	}
-	tag, err := h.db.Pool.Exec(r.Context(), `
-		UPDATE tenants SET status = $1 WHERE id = $2 AND type <> 'owner'
-	`, status, tenantID)
-	if err != nil || tag.RowsAffected() == 0 {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
-		return
-	}
-	if h.audit != nil {
-		_ = h.audit.Log(r.Context(), &models.AuditLog{
+	missing := errors.New("tenant not found")
+	err = h.db.Atomic(r.Context(), func(ctx context.Context) error {
+		var changed uuid.UUID
+		err := h.db.QueryRow(ctx, `UPDATE tenants SET status = $1 WHERE id = $2 AND type <> 'owner' RETURNING id
+	`, status, tenantID).Scan(&changed)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return missing
+		}
+		if err != nil {
+			return err
+		}
+		if h.audit == nil {
+			return errors.New("audit unavailable")
+		}
+		return h.audit.Log(ctx, &models.AuditLog{
 			TenantID:     tenantID,
 			EventType:    "TENANT.STATUS_UPDATE",
 			ActorID:      &claims.UserID,
@@ -412,6 +431,14 @@ func (h *TenantInspectHandler) UpdateTenantStatus(w http.ResponseWriter, r *http
 			Status:       "success",
 			Metadata:     map[string]any{"status": status},
 		})
+	})
+	if errors.Is(err, missing) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
+		return
+	}
+	if err != nil {
+		HandleServiceError(w, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": status})
 }

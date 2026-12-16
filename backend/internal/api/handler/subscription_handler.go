@@ -59,6 +59,10 @@ func (h *SubscriptionHandler) GetCurrent(w http.ResponseWriter, r *http.Request)
 		HandleServiceError(w, err)
 		return
 	}
+	if !models.HasPermission(ac.Role, models.PermSubscriptionAdmin) {
+		writeJSON(w, http.StatusOK, map[string]any{"plan": sub.Plan, "status": sub.Status, "current_period_end": sub.CurrentPeriodEnd, "read_only": sub.ReadOnly})
+		return
+	}
 	writeJSON(w, http.StatusOK, sub)
 }
 

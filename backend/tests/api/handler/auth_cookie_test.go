@@ -3,6 +3,7 @@ package handler_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -112,6 +113,8 @@ func TestLoginAndRefreshUseScopeSpecificHttpOnlyCookies(t *testing.T) {
 	email := "cookie-" + userID.String() + "@example.test"
 	domain := "cookie-" + tenantID.String()
 	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
 		if _, err := db.Pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID); err != nil {
 			t.Errorf("clean up auth user: %v", err)
 		}
@@ -144,6 +147,34 @@ func TestLoginAndRefreshUseScopeSpecificHttpOnlyCookies(t *testing.T) {
 	}
 	authHandler := handler.NewAuthHandler(service.NewAuthService(authRepo, jwtManager, nil, 30, "test"))
 
+	t.Setenv("SMTP_HOST", "smtp.resend.com")
+	t.Setenv("SMTP_USER", "resend")
+	t.Setenv("SMTP_PASSWORD", "fake")
+	t.Setenv("SMTP_FROM", "noreply@example.test")
+	t.Setenv("PUBLIC_WEB_URL", "https://app.example.test")
+	original := http.DefaultTransport
+	defer func() { http.DefaultTransport = original }()
+	delivered := false
+	http.DefaultTransport = resetTransport(func(r *http.Request) (*http.Response, error) {
+		var email struct{ HTML, Text string }
+		if err := json.NewDecoder(r.Body).Decode(&email); err != nil {
+			t.Fatal(err)
+		}
+		delivered = strings.Contains(email.HTML, "Reset password") && strings.Contains(email.HTML, "30 minutes") && strings.Contains(email.HTML, "https://app.example.test/reset-password#token=") && strings.Contains(email.Text, "30 minutes") && !strings.Contains(email.HTML, "Activate account")
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"test-reset"}`))}, nil
+	})
+	resetHandler := handler.NewAuthHandler(service.NewAuthService(authRepo, jwtManager, nil, 30, "development"))
+	resetReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/forgot-password", strings.NewReader(
+		`{"tenant_domain":"`+domain+`","email":"`+email+`"}`))
+	resetRec := httptest.NewRecorder()
+	resetHandler.ForgotPassword(resetRec, resetReq)
+	http.DefaultTransport = original
+	if !delivered {
+		t.Fatal("expected branded and plain-text reset email")
+	}
+	if resetRec.Code != http.StatusOK || strings.Contains(resetRec.Body.String(), "token") {
+		t.Fatal("reset endpoint must acknowledge without disclosing tokens")
+	}
 	loginReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(
 		`{"tenant_domain":"`+domain+`","email":"`+email+`","password":"Cookie-Test-Password-2026!"}`,
 	))
@@ -194,3 +225,7 @@ func TestLoginAndRefreshUseScopeSpecificHttpOnlyCookies(t *testing.T) {
 		t.Fatal("refresh response exposed the rotated refresh token")
 	}
 }
+
+type resetTransport func(*http.Request) (*http.Response, error)
+
+func (f resetTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }

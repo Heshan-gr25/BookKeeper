@@ -1,13 +1,16 @@
 "use client";
 
+import { InviteUser } from "../invite-user";
 import { useEffect, useState, type FormEvent } from "react";
 import { Eye, EyeOff, KeyRound, ShieldAlert, ShieldCheck, UserCog } from "lucide-react";
 import {
+  adminAssignTenant,
   adminResetUserPassword,
   adminUpdateUserRole,
   adminUpdateUserStatus,
 } from "@/lib/api/admin";
-import type { AuthUser } from "@/lib/api/types";
+import { assignmentLevel, assignmentOptions } from "@/lib/assignment";
+import type { AuthTenant, AuthUser } from "@/lib/api/types";
 import { CustomSelect } from "../ui/custom-select";
 import { Drawer } from "../ui/drawer";
 import { PasswordStrengthChecklist } from "../ui/password-strength";
@@ -17,6 +20,7 @@ import { formatDateTime, formatRoleLabel, ROLE_LABELS } from "./admin-types";
 
 interface UserDetailDrawerProps {
   user: AuthUser | null;
+  tenants: AuthTenant[];
   currentUserId: string;
   accessToken: string;
   onClose: () => void;
@@ -31,12 +35,35 @@ const ASSIGNABLE_ROLES = Object.entries(ROLE_LABELS).map(([value, label]) => ({
 
 export function UserDetailDrawer({
   user,
+  tenants,
   currentUserId,
   accessToken,
   onClose,
   onChanged,
   onNotify,
 }: UserDetailDrawerProps) {
+  const [destination, setDestination] = useState("");
+  const [moving, setMoving] = useState(false);
+  const [issued, setIssued] = useState(false);
+  const [moveRole, setMoveRole] = useState("");
+  const choices = assignmentOptions(tenants, moveRole || user?.role);
+  const current = tenants.find(t => t.id === user?.tenant_id);
+  const mismatch = user && current && current.type !== assignmentLevel(user.role);
+  async function moveUser() {
+    if (!user || moving || user.id === currentUserId || !choices.some(t => t.value === destination)) return;
+    setMoving(true);
+    try {
+      await adminAssignTenant(accessToken, user.id, destination, moveRole);
+      onNotify(user.status === "pending" ? "Assignment updated. Replace the invitation before sharing it." : "Assignment updated. The user must sign in again.");
+      onChanged();
+      onClose();
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : "Assignment could not be updated.", true);
+    } finally {
+      setMoving(false);
+    }
+  }
+
   const [role, setRole] = useState("viewer");
   const [savingRole, setSavingRole] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
@@ -47,6 +74,9 @@ export function UserDetailDrawer({
 
   useEffect(() => {
     if (user) {
+      setIssued(false);
+      setMoveRole(user.role);
+      setDestination("");
       setRole(user.role);
       setNewPassword("");
       setShowPassword(false);
@@ -135,30 +165,50 @@ export function UserDetailDrawer({
           </div>
 
           {/* Account Access */}
-          <div className="flex items-center justify-between rounded-xl border border-[#e8efeb] bg-white px-3.5 py-3">
-            <div className="flex items-center gap-2 text-xs text-[#5c6f64]">
-              {user.status === "active" ? (
-                <ShieldCheck className="h-4 w-4 text-[#07865e]" />
-              ) : (
-                <ShieldAlert className="h-4 w-4 text-[#b91c1c]" />
-              )}
-              <span>
-                {isSelf
-                  ? "This is your current active session."
-                  : user.status === "active"
-                    ? "Account is active and can sign in."
-                    : "Account is deactivated or locked."}
-              </span>
+          {issued || user.status === "pending" ? (
+            <p className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs font-medium text-amber-900">
+              {issued ? "Awaiting invitation acceptance" : user.invitation_state === "expired" ? "Invitation expired. Send a replacement." : user.invitation_state === "replacement_required" ? "A new invitation is required." : "Awaiting invitation acceptance"}
+            </p>
+          ) : (
+            <div className="flex items-center justify-between rounded-xl border border-[#e8efeb] bg-white px-3.5 py-3">
+              <div className="flex items-center gap-2 text-xs text-[#5c6f64]">
+                {user.status === "active" ? (
+                  <ShieldCheck className="h-4 w-4 text-[#07865e]" />
+                ) : (
+                  <ShieldAlert className="h-4 w-4 text-[#b91c1c]" />
+                )}
+                <span>
+                  {isSelf
+                    ? "This is your current active session."
+                    : user.status === "active"
+                      ? "Account is active and can sign in."
+                      : "Account is deactivated or locked."}
+                </span>
+              </div>
+              <Button
+                size="sm"
+                variant={user.status === "active" ? "danger" : "primary"}
+                disabled={isSelf || user.role === "product_owner" || updatingStatus}
+                onClick={() => void handleToggleStatus()}
+              >
+                {user.status === "active" ? "Deactivate" : "Activate"}
+              </Button>
             </div>
-            <Button
-              size="sm"
-              variant={user.status === "active" ? "danger" : "primary"}
-              disabled={isSelf || updatingStatus}
-              onClick={() => void handleToggleStatus()}
-            >
-              {user.status === "active" ? "Deactivate" : "Activate"}
-            </Button>
-          </div>
+          )}
+
+          {!isSelf && user.role !== "product_owner" && (
+            <section className="space-y-3 rounded-xl border border-[#e8efeb] bg-white p-4 text-sm">
+              <h3 className="font-bold">Role and assignment</h3>
+              <CustomSelect ariaLabel="Assignment role" options={ASSIGNABLE_ROLES.filter(r => r.value !== "product_owner")} variant="form" value={moveRole} onChange={v => { setMoveRole(v); setDestination(""); }} />
+              {mismatch && <p role="alert" className="text-amber-800">This role requires a {assignmentLevel(user.role)}. Correct the assignment to restore access.</p>}
+              <CustomSelect ariaLabel="Change assignment" options={choices} variant="form"
+                value={destination || (moveRole !== user.role || mismatch ? "" : user.tenant_id)} placeholder="Select assignment" onChange={setDestination} />
+              <p className="text-xs text-[#52675d]">Moving this account ends existing sessions and invalidates outstanding links.</p>
+              <Button type="button" variant="secondary" onClick={moveUser} disabled={!destination || destination === user.tenant_id || moving}>
+                {moving ? "Saving…" : "Save assignment"}
+              </Button>
+            </section>
+          )}
 
           {/* Change Role */}
           <form
@@ -172,7 +222,7 @@ export function UserDetailDrawer({
             <CustomSelect
               ariaLabel="User role"
               value={role}
-              options={ASSIGNABLE_ROLES}
+              options={ASSIGNABLE_ROLES.filter(r => assignmentLevel(r.value) === current?.type && r.value !== "product_owner")}
               onChange={setRole}
               variant="form"
               disabled={isSelf}
@@ -187,8 +237,11 @@ export function UserDetailDrawer({
             </Button>
           </form>
 
-          {/* Reset Password */}
-          <form
+          {!isSelf && user.role !== "product_owner" && !user.last_login_at && user.status !== "inactive" && user.must_change_password !== false && (
+              <InviteUser key={user.id} id={user.id} scope="admin" accessToken={accessToken} onIssued={() => setIssued(true)} pending={issued || user.status === "pending"} />
+            )}
+            {/* Reset Password */}
+          {!issued && user.status !== "pending" && !isSelf && user.role !== "product_owner" && (<form
             onSubmit={(e) => void handleResetPassword(e)}
             className="space-y-3 rounded-xl border border-[#e8efeb] bg-white p-4"
           >
@@ -235,7 +288,7 @@ export function UserDetailDrawer({
             <Button type="submit" variant="primary" className="w-full" disabled={resettingPassword}>
               {resettingPassword ? "Resetting..." : "Reset Password"}
             </Button>
-          </form>
+          </form>)}
         </div>
       )}
     </Drawer>

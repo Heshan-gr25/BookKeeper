@@ -44,7 +44,7 @@ func (r *AuthRepository) RegisterFirmAndAdmin(
 	ctx context.Context,
 	firmName, domain, email, passwordHash string,
 ) (*models.Tenant, *models.User, error) {
-	tx, err := r.db.Pool.Begin(ctx)
+	tx, err := r.db.BeginIdentityTx(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -78,6 +78,9 @@ func (r *AuthRepository) RegisterFirmAndAdmin(
 	if err != nil {
 		return nil, nil, mapPGError(fmt.Errorf("insert admin user: %w", err))
 	}
+	if err := saveAssignment(ctx, tx, user.ID, tenant.ID, user.Role); err != nil {
+		return nil, nil, err
+	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return nil, nil, err
@@ -90,7 +93,7 @@ func (r *AuthRepository) RegisterFirmAndAdmin(
 func (r *AuthRepository) FindTenantByDomain(ctx context.Context, domain string) (*models.Tenant, error) {
 	tenant := &models.Tenant{}
 	var metaBytes []byte
-	err := r.db.Pool.QueryRow(ctx, `
+	err := r.db.QueryRow(ctx, `
 		SELECT id, type, name, parent_id, domain, status, metadata, created_at, updated_at
 		FROM tenants
 		WHERE domain = $1
@@ -112,7 +115,7 @@ func (r *AuthRepository) FindTenantByDomain(ctx context.Context, domain string) 
 func (r *AuthRepository) FindTenantByID(ctx context.Context, id uuid.UUID) (*models.Tenant, error) {
 	tenant := &models.Tenant{}
 	var metaBytes []byte
-	err := r.db.Pool.QueryRow(ctx, `
+	err := r.db.QueryRow(ctx, `
 		SELECT id, type, name, parent_id, domain, status, metadata, created_at, updated_at
 		FROM tenants
 		WHERE id = $1
@@ -136,7 +139,7 @@ func (r *AuthRepository) ListTenantsInHierarchy(ctx context.Context, rootTenantI
 		WITH RECURSIVE tree AS (
 			SELECT id, type, name, parent_id, domain, status, metadata, created_at, updated_at
 			FROM tenants
-			WHERE id = $1
+ WHERE id=$1 OR (type='firm' AND EXISTS(SELECT 1 FROM tenants root WHERE root.id=$1 AND root.type='owner'))
 			UNION ALL
 			SELECT t.id, t.type, t.name, t.parent_id, t.domain, t.status, t.metadata, t.created_at, t.updated_at
 			FROM tenants t
@@ -174,7 +177,7 @@ func (r *AuthRepository) IsTenantDescendantOrSelf(ctx context.Context, ancestorI
 		return true, nil
 	}
 	var exists bool
-	err := r.db.Pool.QueryRow(ctx, `
+	err := r.db.QueryRow(ctx, `
 		WITH RECURSIVE tree AS (
 			SELECT id FROM tenants WHERE id = $1
 			UNION ALL
@@ -190,8 +193,13 @@ func (r *AuthRepository) IsTenantDescendantOrSelf(ctx context.Context, ancestorI
 
 // FindUserByEmailInHierarchy locates a user by email within rootTenantID or any descendant business/branch.
 func (r *AuthRepository) FindUserByEmailInHierarchy(ctx context.Context, rootTenantID uuid.UUID, email string) (*models.User, error) {
+	tx, beginErr := r.db.BeginIdentityTx(ctx)
+	if beginErr != nil {
+		return nil, beginErr
+	}
+	defer tx.Rollback(ctx)
 	user := &models.User{}
-	err := r.db.Pool.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		WITH RECURSIVE tree AS (
 			SELECT id FROM tenants WHERE id = $1
 			UNION ALL
@@ -200,8 +208,7 @@ func (r *AuthRepository) FindUserByEmailInHierarchy(ctx context.Context, rootTen
 		SELECT u.id, u.tenant_id, u.email, u.password_hash, u.role, u.status, u.failed_login_attempts, u.locked_until, u.must_change_password, u.mfa_enabled, u.created_at, u.last_login_at
 		FROM users u
 		INNER JOIN tree ON tree.id = u.tenant_id
-		WHERE u.email = $2
-		LIMIT 1
+		WHERE lower(u.email) = lower($2) AND 1 = (SELECT count(*) FROM users candidate JOIN tree scope ON scope.id=candidate.tenant_id WHERE lower(candidate.email)=lower($2))
 	`, rootTenantID, email).Scan(
 		&user.ID, &user.TenantID, &user.Email, &user.PasswordHash,
 		&user.Role, &user.Status, &user.FailedLoginAttempts, &user.LockedUntil,
@@ -219,8 +226,13 @@ func (r *AuthRepository) FindUserByEmailInHierarchy(ctx context.Context, rootTen
 
 // FindUserByIDInHierarchy locates a user by ID within rootTenantID or any descendant business/branch.
 func (r *AuthRepository) FindUserByIDInHierarchy(ctx context.Context, rootTenantID, userID uuid.UUID) (*models.User, error) {
+	tx, beginErr := r.db.BeginIdentityTx(ctx)
+	if beginErr != nil {
+		return nil, beginErr
+	}
+	defer tx.Rollback(ctx)
 	user := &models.User{}
-	err := r.db.Pool.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		WITH RECURSIVE tree AS (
 			SELECT id FROM tenants WHERE id = $1
 			UNION ALL
@@ -228,8 +240,7 @@ func (r *AuthRepository) FindUserByIDInHierarchy(ctx context.Context, rootTenant
 		)
 		SELECT u.id, u.tenant_id, u.email, u.password_hash, u.role, u.status, u.failed_login_attempts, u.locked_until, u.must_change_password, u.mfa_enabled, u.created_at, u.last_login_at
 		FROM users u
-		INNER JOIN tree ON tree.id = u.tenant_id
-		WHERE u.id = $2
+		WHERE u.id=$2 AND (u.tenant_id IN (SELECT id FROM tree) OR EXISTS(SELECT 1 FROM tenants WHERE id=$1 AND type='owner'))
 	`, rootTenantID, userID).Scan(
 		&user.ID, &user.TenantID, &user.Email, &user.PasswordHash,
 		&user.Role, &user.Status, &user.FailedLoginAttempts, &user.LockedUntil,
@@ -288,11 +299,11 @@ func (r *AuthRepository) VerifyAccessIdentity(ctx context.Context, userID, tenan
 			WHERE u.id = $1
 				AND u.tenant_id = $2
 				AND u.status = 'active'
-				AND u.role = $3
+				AND u.role = $3 AND EXISTS (SELECT 1 FROM tenants WHERE id=$2 AND type=$4)
 				AND NOT EXISTS (
 					SELECT 1 FROM tenant_ancestors WHERE status <> 'active'
 				)
-		`, userID, tenantID, claimedRole).Scan(&identity.Role, &identity.MustChangePassword)
+		`, userID, tenantID, claimedRole, models.RoleTenantType(claimedRole)).Scan(&identity.Role, &identity.MustChangePassword)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return models.AccessIdentity{}, models.ErrStaleAccessIdentity
@@ -341,7 +352,7 @@ func (r *AuthRepository) UpdateUserStatus(ctx context.Context, tenantID, userID 
 		if err := tx.QueryRow(ctx, `
 			UPDATE users
 			SET status = $2
-			WHERE id = $1
+ WHERE id = $1 AND status <> 'pending'
 			RETURNING id, tenant_id, email, password_hash, role, status, failed_login_attempts, locked_until, created_at, last_login_at
 		`, userID, status).Scan(
 			&user.ID, &user.TenantID, &user.Email, &user.PasswordHash,
@@ -431,7 +442,7 @@ func (r *AuthRepository) ConsumeRefreshToken(ctx context.Context, tokenHash stri
 	// Atomic UPDATE ... RETURNING prevents race conditions where two concurrent requests
 	// try to reuse the same one-time refresh token simultaneously.
 	rt := &models.RefreshToken{}
-	err := r.db.Pool.QueryRow(ctx, `
+	err := r.db.QueryRow(ctx, `
 		UPDATE refresh_tokens
 		SET revoked_at = NOW()
 		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW()
@@ -452,7 +463,7 @@ func (r *AuthRepository) ConsumeRefreshToken(ctx context.Context, tokenHash stri
 // RevokeRefreshToken revokes a refresh token and records the logout in the same tenant transaction.
 func (r *AuthRepository) RevokeRefreshToken(ctx context.Context, tokenHash string) error {
 	var tenantID, userID uuid.UUID
-	err := r.db.Pool.QueryRow(ctx, `
+	err := r.db.QueryRow(ctx, `
 		SELECT tenant_id, user_id
 		FROM refresh_tokens
 		WHERE token_hash = $1 AND revoked_at IS NULL
@@ -502,7 +513,7 @@ func (r *AuthRepository) SavePasswordResetToken(ctx context.Context, tenantID, u
 // ConsumePasswordResetToken atomically marks a valid, unexpired reset token as used.
 func (r *AuthRepository) ConsumePasswordResetToken(ctx context.Context, tokenHash string) (*models.PasswordResetToken, error) {
 	prt := &models.PasswordResetToken{}
-	err := r.db.Pool.QueryRow(ctx, `
+	err := r.db.QueryRow(ctx, `
 		UPDATE password_reset_tokens
 		SET used_at = NOW()
 		WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()
@@ -520,18 +531,26 @@ func (r *AuthRepository) ConsumePasswordResetToken(ctx context.Context, tokenHas
 	return prt, nil
 }
 
+func (r *AuthRepository) Atomic(ctx context.Context, fn func(context.Context) error) error {
+	return r.db.Atomic(ctx, fn)
+}
+
 // CreateChildTenant inserts a new business or branch under parentID.
 func (r *AuthRepository) CreateChildTenant(ctx context.Context, parentID uuid.UUID, tenantType, name string) (*models.Tenant, error) {
 	tenant := &models.Tenant{}
 	var metaBytes []byte
-	err := r.db.Pool.QueryRow(ctx, `
-		INSERT INTO tenants (type, name, parent_id, status)
-		VALUES ($1, $2, $3, 'active')
+	// The branch trigger creates its books under the new tenant RLS scope.
+	id := uuid.New()
+	err := r.db.WithTenantTx(ctx, id, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+		INSERT INTO tenants (id, type, name, parent_id, status)
+		VALUES ($4,$1, $2, $3, 'active')
 		RETURNING id, type, name, parent_id, domain, status, metadata, created_at, updated_at
-	`, tenantType, name, parentID).Scan(
-		&tenant.ID, &tenant.Type, &tenant.Name, &tenant.ParentID,
-		&tenant.Domain, &tenant.Status, &metaBytes, &tenant.CreatedAt, &tenant.UpdatedAt,
-	)
+	`, tenantType, name, parentID, id).Scan(
+			&tenant.ID, &tenant.Type, &tenant.Name, &tenant.ParentID,
+			&tenant.Domain, &tenant.Status, &metaBytes, &tenant.CreatedAt, &tenant.UpdatedAt,
+		)
+	})
 	if err != nil {
 		return nil, mapPGError(err)
 	}
@@ -539,19 +558,39 @@ func (r *AuthRepository) CreateChildTenant(ctx context.Context, parentID uuid.UU
 	return tenant, nil
 }
 
+func invitationDigest(hashes []string) any {
+	if len(hashes) == 0 || hashes[0] == "" {
+		return nil
+	}
+	return hashes[0]
+}
+
+const validInvitationScope = `EXISTS (
+ SELECT 1 FROM tenants t
+ LEFT JOIN tenants p ON p.id=t.parent_id AND p.status='active'
+ LEFT JOIN tenants g ON g.id=p.parent_id AND g.status='active'
+ WHERE t.id=users.tenant_id AND t.status='active' AND (
+ (users.role='firm_admin' AND t.type='firm') OR
+ (users.role='business_owner' AND t.type='business' AND p.type='firm') OR
+ (users.role IN ('branch_admin','accountant','cashier','salesperson','viewer') AND t.type='branch' AND p.type='business' AND g.type='firm')
+ ))`
+
 // CreateUser inserts a new staff user with a bcrypt password hash inside tenantID.
-func (r *AuthRepository) CreateUser(ctx context.Context, tenantID uuid.UUID, email, passwordHash, role string) (*models.User, error) {
+func (r *AuthRepository) CreateUser(ctx context.Context, tenantID uuid.UUID, email, passwordHash, role string, invite ...string) (*models.User, error) {
 	user := &models.User{}
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `
-			INSERT INTO users (tenant_id, email, password_hash, role, status, must_change_password)
-			VALUES ($1, $2, $3, $4, 'active', TRUE)
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO users (tenant_id, email, password_hash, role, status, must_change_password, invitation_hash, invitation_expires_at)
+ VALUES ($1,$2,$3,$4, CASE WHEN $5::text IS NULL THEN 'active' ELSE 'pending' END, TRUE,$5,CASE WHEN $5 IS NOT NULL THEN now()+interval '24 hours' END)
 			RETURNING id, tenant_id, email, password_hash, role, status, failed_login_attempts, locked_until, must_change_password, mfa_enabled, created_at, last_login_at
-		`, tenantID, email, passwordHash, role).Scan(
+		`, tenantID, email, passwordHash, role, invitationDigest(invite)).Scan(
 			&user.ID, &user.TenantID, &user.Email, &user.PasswordHash,
 			&user.Role, &user.Status, &user.FailedLoginAttempts, &user.LockedUntil,
 			&user.MustChangePassword, &user.MFAEnabled, &user.CreatedAt, &user.LastLoginAt,
-		)
+		); err != nil {
+			return err
+		}
+		return saveAssignment(ctx, tx, user.ID, tenantID, role)
 	})
 	if err != nil {
 		return nil, mapPGError(err)
@@ -567,13 +606,16 @@ func (r *AuthRepository) UpdateUserRole(ctx context.Context, tenantID, userID uu
 		if err := tx.QueryRow(ctx, `
 			UPDATE users
 			SET role = $2
-			WHERE id = $1
+			WHERE id = $1 AND tenant_id=$3
 			RETURNING id, tenant_id, email, password_hash, role, status, failed_login_attempts, locked_until, created_at, last_login_at
-		`, userID, newRole).Scan(
+		`, userID, newRole, tenantID).Scan(
 			&user.ID, &user.TenantID, &user.Email, &user.PasswordHash,
 			&user.Role, &user.Status, &user.FailedLoginAttempts, &user.LockedUntil,
 			&user.CreatedAt, &user.LastLoginAt,
 		); err != nil {
+			return err
+		}
+		if err := saveAssignment(ctx, tx, userID, tenantID, newRole); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `
@@ -600,7 +642,7 @@ func (r *AuthRepository) UpdateTenant(ctx context.Context, tenantID uuid.UUID, n
 	}
 	tenant := &models.Tenant{}
 	var outMeta []byte
-	err := r.db.Pool.QueryRow(ctx, `
+	err := r.db.QueryRow(ctx, `
 		UPDATE tenants
 		SET name = CASE WHEN $2 <> '' THEN $2 ELSE name END,
 		    metadata = CASE WHEN $3::jsonb IS NOT NULL THEN metadata || $3::jsonb ELSE metadata END,
@@ -625,7 +667,7 @@ func (r *AuthRepository) UpdateTenant(ctx context.Context, tenantID uuid.UUID, n
 func (r *AuthRepository) UpdateTenantStatus(ctx context.Context, tenantID uuid.UUID, status string) (*models.Tenant, error) {
 	tenant := &models.Tenant{}
 	var outMeta []byte
-	err := r.db.Pool.QueryRow(ctx, `
+	err := r.db.QueryRow(ctx, `
 		UPDATE tenants
 		SET status = $2, updated_at = NOW()
 		WHERE id = $1
@@ -676,10 +718,15 @@ func (r *AuthRepository) ListAllFirms(ctx context.Context) ([]*models.Tenant, er
 
 // ListAllPlatformUsers returns users across all tenants joined with firm info for Product Owner monitoring.
 func (r *AuthRepository) ListAllPlatformUsers(ctx context.Context) ([]*models.User, error) {
-	rows, err := r.db.Pool.Query(ctx, `
+	tx, beginErr := r.db.BeginIdentityTx(ctx)
+	if beginErr != nil {
+		return nil, beginErr
+	}
+	defer tx.Rollback(ctx)
+	rows, err := tx.Query(ctx, `
 		SELECT u.id, u.tenant_id, COALESCE(t.name, ''), COALESCE(t.domain, ''),
-		       u.email, u.password_hash, u.role, u.status,
-		       u.failed_login_attempts, u.locked_until, u.created_at, u.last_login_at
+		       u.email, u.password_hash, u.role, u.status, CASE WHEN u.status <> 'pending' THEN '' WHEN u.invitation_hash IS NULL OR u.invitation_expires_at IS NULL THEN 'replacement_required' WHEN u.invitation_expires_at <= now() THEN 'expired' ELSE 'valid' END,
+ u.failed_login_attempts, u.locked_until, u.must_change_password, u.created_at, u.last_login_at
 		FROM users u
 		LEFT JOIN tenants t ON t.id = u.tenant_id
 		ORDER BY u.created_at DESC
@@ -695,9 +742,9 @@ func (r *AuthRepository) ListAllPlatformUsers(ctx context.Context) ([]*models.Us
 		u := &models.User{}
 		if err := rows.Scan(
 			&u.ID, &u.TenantID, &u.TenantName, &u.TenantDomain,
-			&u.Email, &u.PasswordHash, &u.Role, &u.Status,
+			&u.Email, &u.PasswordHash, &u.Role, &u.Status, &u.InvitationState,
 			&u.FailedLoginAttempts, &u.LockedUntil,
-			&u.CreatedAt, &u.LastLoginAt,
+			&u.MustChangePassword, &u.CreatedAt, &u.LastLoginAt,
 		); err != nil {
 			return nil, err
 		}
@@ -709,7 +756,12 @@ func (r *AuthRepository) ListAllPlatformUsers(ctx context.Context) ([]*models.Us
 
 // AdminResetPassword updates a user's password hash, clears lockouts, and revokes active refresh tokens.
 func (r *AuthRepository) AdminResetPassword(ctx context.Context, userID uuid.UUID, passwordHash string) error {
-	tag, err := r.db.Pool.Exec(ctx, `
+	tx, beginErr := r.db.BeginIdentityTx(ctx)
+	if beginErr != nil {
+		return beginErr
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `
 		UPDATE users
 		SET password_hash = $1,
 		    failed_login_attempts = 0,
@@ -724,17 +776,25 @@ func (r *AuthRepository) AdminResetPassword(ctx context.Context, userID uuid.UUI
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	_, _ = r.db.Pool.Exec(ctx, `
+	_, err = tx.Exec(ctx, `
 		UPDATE refresh_tokens
 		SET revoked_at = NOW()
 		WHERE user_id = $1 AND revoked_at IS NULL
 	`, userID)
-	return nil
+	if err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // ListDescendantUsers returns all users in rootTenantID and its recursive child tenants.
 func (r *AuthRepository) ListDescendantUsers(ctx context.Context, rootTenantID uuid.UUID) ([]*models.User, error) {
-	rows, err := r.db.Pool.Query(ctx, `
+	tx, beginErr := r.db.BeginIdentityTx(ctx)
+	if beginErr != nil {
+		return nil, beginErr
+	}
+	defer tx.Rollback(ctx)
+	rows, err := tx.Query(ctx, `
 		WITH RECURSIVE tree AS (
 			SELECT id, name, domain FROM tenants WHERE id = $1
 			UNION ALL
@@ -742,8 +802,8 @@ func (r *AuthRepository) ListDescendantUsers(ctx context.Context, rootTenantID u
 			INNER JOIN tree tr ON t.parent_id = tr.id
 		)
 		SELECT u.id, u.tenant_id, COALESCE(tr.name, ''), COALESCE(tr.domain, ''),
-		       u.email, u.password_hash, u.role, u.status,
-		       u.failed_login_attempts, u.locked_until, u.created_at, u.last_login_at
+		       u.email, u.password_hash, u.role, u.status, CASE WHEN u.status <> 'pending' THEN '' WHEN u.invitation_hash IS NULL OR u.invitation_expires_at IS NULL THEN 'replacement_required' WHEN u.invitation_expires_at <= now() THEN 'expired' ELSE 'valid' END,
+ u.failed_login_attempts, u.locked_until, u.must_change_password, u.created_at, u.last_login_at
 		FROM users u
 		INNER JOIN tree tr ON tr.id = u.tenant_id
 		ORDER BY u.created_at DESC
@@ -759,9 +819,9 @@ func (r *AuthRepository) ListDescendantUsers(ctx context.Context, rootTenantID u
 		u := &models.User{}
 		if err := rows.Scan(
 			&u.ID, &u.TenantID, &u.TenantName, &u.TenantDomain,
-			&u.Email, &u.PasswordHash, &u.Role, &u.Status,
+			&u.Email, &u.PasswordHash, &u.Role, &u.Status, &u.InvitationState,
 			&u.FailedLoginAttempts, &u.LockedUntil,
-			&u.CreatedAt, &u.LastLoginAt,
+			&u.MustChangePassword, &u.CreatedAt, &u.LastLoginAt,
 		); err != nil {
 			return nil, err
 		}
@@ -771,11 +831,59 @@ func (r *AuthRepository) ListDescendantUsers(ctx context.Context, rootTenantID u
 	return users, rows.Err()
 }
 
+// CheckAssignmentWrite runs inside the service's atomic change. Serialize
+// competing invitations/moves for a login and recheck the original role.
+func (r *AuthRepository) CheckAssignmentWrite(ctx context.Context, userID, original uuid.UUID, role string, destination uuid.UUID, email string) error {
+	tx, err := r.db.BeginIdentityTx(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if userID != uuid.Nil {
+		err = tx.QueryRow(ctx, "SELECT email FROM users WHERE id=$1 AND tenant_id=$2 AND role=$3 FOR UPDATE", userID, original, role).Scan(&email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrConflict
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if destination != uuid.Nil {
+		if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended(lower($1), 0))", email); err != nil {
+			return err
+		}
+		var duplicate bool
+		err = tx.QueryRow(ctx, `WITH RECURSIVE ancestors AS (
+ SELECT id,parent_id,type FROM tenants WHERE id=$1
+ UNION ALL SELECT t.id,t.parent_id,t.type FROM tenants t JOIN ancestors a ON a.parent_id=t.id WHERE a.type<>'firm'
+ ), family AS (
+ SELECT id FROM ancestors WHERE type='firm'
+ UNION ALL SELECT t.id FROM tenants t JOIN family f ON t.parent_id=f.id
+ )
+ SELECT EXISTS(SELECT 1 FROM users u JOIN family f ON u.tenant_id=f.id WHERE lower(u.email)=lower($2) AND u.id<>$3)`, destination, email, userID).Scan(&duplicate)
+		if err != nil {
+			return err
+		}
+		if duplicate {
+			return ErrConflict
+		}
+	}
+	if _, err = tx.Exec(ctx, "SET LOCAL app.identity_access = 'off'"); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 // GetUserScope returns a user's tenant_id and role for authorization checks.
 func (r *AuthRepository) GetUserScope(ctx context.Context, userID uuid.UUID) (uuid.UUID, string, error) {
+	tx, beginErr := r.db.BeginIdentityTx(ctx)
+	if beginErr != nil {
+		return uuid.Nil, "", beginErr
+	}
+	defer tx.Rollback(ctx)
 	var tenantID uuid.UUID
 	var role string
-	err := r.db.Pool.QueryRow(ctx, `SELECT tenant_id, role FROM users WHERE id = $1`, userID).Scan(&tenantID, &role)
+	err := tx.QueryRow(ctx, `SELECT tenant_id, role FROM users WHERE id = $1`, userID).Scan(&tenantID, &role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, "", ErrNotFound
 	}
@@ -783,15 +891,36 @@ func (r *AuthRepository) GetUserScope(ctx context.Context, userID uuid.UUID) (uu
 }
 
 // ReassignUserTenant moves a user to a different branch/business tenant.
-func (r *AuthRepository) ReassignUserTenant(ctx context.Context, userID, targetTenantID uuid.UUID) error {
-	tag, err := r.db.Pool.Exec(ctx, `UPDATE users SET tenant_id = $1 WHERE id = $2`, targetTenantID, userID)
+func (r *AuthRepository) ReassignUserTenant(ctx context.Context, userID, currentTenantID, targetTenantID uuid.UUID, role string, previous ...string) error {
+	oldRole := role
+	if len(previous) > 0 {
+		oldRole = previous[0]
+	}
+	tx, beginErr := r.db.BeginIdentityTx(ctx)
+	if beginErr != nil {
+		return beginErr
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `UPDATE users SET tenant_id = $1,role=$5 WHERE id = $2 AND tenant_id=$3 AND role=$4`, targetTenantID, userID, currentTenantID, oldRole, role)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if _, err := tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`, userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE password_reset_tokens SET used_at=now() WHERE user_id=$1 AND used_at IS NULL`, userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM user_tenant_memberships WHERE user_id=$1 AND tenant_id=$2`, userID, currentTenantID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO user_tenant_memberships(user_id,tenant_id,role) VALUES($1,$2,$3) ON CONFLICT(user_id,tenant_id) DO UPDATE SET role=excluded.role`, userID, targetTenantID, role); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // ActiveSession represents a non-revoked refresh token session for a user.
@@ -854,17 +983,30 @@ func (r *AuthRepository) RevokeAllSessions(ctx context.Context, userID uuid.UUID
 
 // SetMFASecret stores a TOTP secret and enabled flag on users.
 func (r *AuthRepository) SetMFASecret(ctx context.Context, userID uuid.UUID, secret string, enabled bool) error {
-	_, err := r.db.Pool.Exec(ctx, `
+	tx, beginErr := r.db.BeginIdentityTx(ctx)
+	if beginErr != nil {
+		return beginErr
+	}
+	defer tx.Rollback(ctx)
+	_, err := tx.Exec(ctx, `
 		UPDATE users SET mfa_secret = $1, mfa_enabled = $2 WHERE id = $3
 	`, secret, enabled, userID)
-	return err
+	if err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // GetMFAState returns the user's current mfa_enabled flag and mfa_secret.
 func (r *AuthRepository) GetMFAState(ctx context.Context, userID uuid.UUID) (bool, string, error) {
+	tx, beginErr := r.db.BeginIdentityTx(ctx)
+	if beginErr != nil {
+		return false, "", beginErr
+	}
+	defer tx.Rollback(ctx)
 	var enabled bool
 	var secret string
-	err := r.db.Pool.QueryRow(ctx, `SELECT mfa_enabled, mfa_secret FROM users WHERE id = $1`, userID).Scan(&enabled, &secret)
+	err := tx.QueryRow(ctx, `SELECT mfa_enabled, mfa_secret FROM users WHERE id = $1`, userID).Scan(&enabled, &secret)
 	return enabled, secret, err
 }
 
@@ -876,13 +1018,18 @@ type UserMembership struct {
 	Role       string    `json:"role"`
 }
 
-// ListUserMemberships returns all branch/business memberships for userID.
+// ListUserMemberships returns the current primary assignment for userID.
 func (r *AuthRepository) ListUserMemberships(ctx context.Context, userID uuid.UUID) ([]UserMembership, error) {
-	rows, err := r.db.Pool.Query(ctx, `
-		SELECT m.tenant_id, t.name, t.type, m.role
-		FROM user_tenant_memberships m
+	tx, err := r.db.BeginIdentityTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	rows, err := tx.Query(ctx, `
+ SELECT m.tenant_id, t.name, t.type, m.role
+ FROM users m
 		INNER JOIN tenants t ON t.id = m.tenant_id
-		WHERE m.user_id = $1 AND t.status = 'active'
+		WHERE m.id = $1 AND t.status = 'active' AND m.status='active'
 		ORDER BY t.name ASC
 	`, userID)
 	if err != nil {
@@ -903,7 +1050,7 @@ func (r *AuthRepository) ListUserMemberships(ctx context.Context, userID uuid.UU
 
 // EnsureProductOwner idempotently creates the platform 'owner' tenant and initial product_owner account.
 func (r *AuthRepository) EnsureProductOwner(ctx context.Context, domain, email, passwordHash string) error {
-	tx, err := r.db.Pool.Begin(ctx)
+	tx, err := r.db.BeginIdentityTx(ctx)
 	if err != nil {
 		return err
 	}
@@ -932,4 +1079,44 @@ func (r *AuthRepository) EnsureProductOwner(ctx context.Context, domain, email, 
 	}
 
 	return tx.Commit(ctx)
+}
+
+func (r *AuthRepository) IssueInvitation(ctx context.Context, tenant, id uuid.UUID, role, hash string) (string, error) {
+	var email string
+	err := r.db.WithTenantTx(ctx, tenant, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+ UPDATE users SET status='pending', invitation_hash=$4, invitation_expires_at=now()+interval '24 hours'
+ WHERE tenant_id=$1 AND id=$2 AND role=$3 AND last_login_at IS NULL AND must_change_password
+ AND status IN ('active','pending') AND `+validInvitationScope+` RETURNING email`, tenant, id, role, hash).Scan(&email)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrConflict
+	}
+	return email, err
+}
+
+func (r *AuthRepository) AcceptInvitation(ctx context.Context, hash, password string) (*models.User, error) {
+	tx, beginErr := r.db.BeginIdentityTx(ctx)
+	if beginErr != nil {
+		return nil, beginErr
+	}
+	defer tx.Rollback(ctx)
+	u := &models.User{}
+	err := tx.QueryRow(ctx, `
+ UPDATE users SET password_hash=$2,status='active',must_change_password=false,failed_login_attempts=0,locked_until=NULL
+ WHERE invitation_hash=$1 AND invitation_expires_at>now() AND status='pending' AND must_change_password
+ AND last_login_at IS NULL AND `+validInvitationScope+` RETURNING id,tenant_id,email,role`, hash, password).Scan(&u.ID, &u.TenantID, &u.Email, &u.Role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return u, tx.Commit(ctx)
+}
+
+func saveAssignment(ctx context.Context, tx pgx.Tx, userID, tenantID uuid.UUID, role string) error {
+	_, err := tx.Exec(ctx, `INSERT INTO user_tenant_memberships(user_id,tenant_id,role) VALUES($1,$2,$3)
+ ON CONFLICT(user_id,tenant_id) DO UPDATE SET role=excluded.role`, userID, tenantID, role)
+	return err
 }

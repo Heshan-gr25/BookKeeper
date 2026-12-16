@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { changePassword, signOutAfterRevocation } from "../lib/api/auth";
+import { issueInvitation, changePassword, signOutAfterRevocation } from "../lib/api/auth";
 import { apiFetch, buildPageQuery } from "../lib/api/http";
 import { adminExportAuditLogsCsv } from "../lib/api/admin";
 import * as workspaceApi from "../lib/api/workspace";
@@ -236,6 +236,19 @@ describe("workspace workflow mutations", () => {
     expect(new Headers(requestInit.headers).get("X-Auth-Scope")).toBe("workspace");
   });
 
+  it("exports all matching admin events without the current page bounds", async () => {
+    const request = vi.fn().mockResolvedValue(new Response("audit log", { status: 200 }));
+    vi.stubGlobal("fetch", request);
+    const filters = {
+      mine: true, status: "failed", event_type: "auth.login",
+      from: "2026-12-01T00:00:00Z", until: "2026-12-15T00:00:00Z",
+    };
+    await adminExportAuditLogsCsv("admin-token", { ...filters, offset: 120, limit: 20 });
+    const url = new URL(request.mock.calls[0][0], "http://localhost");
+    expect(url.pathname).toBe("/api/v1/admin/audit-logs");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ ...filters, mine: "true", format: "csv" });
+  });
+
   it("requests audit CSV exports with admin authentication scope", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response("audit log", { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
@@ -243,7 +256,19 @@ describe("workspace workflow mutations", () => {
     await expect(adminExportAuditLogsCsv("admin-token")).resolves.toBeInstanceOf(Blob);
 
     const [requestUrl, requestInit] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(requestUrl).toContain("/api/v1/audit-logs?format=csv");
+    expect(requestUrl).toContain("/api/v1/admin/audit-logs?format=csv");
     expect(new Headers(requestInit.headers).get("X-Auth-Scope")).toBe("admin");
   });
+});
+
+it.each(["admin", "workspace"] as const)("issues invitations with the %s session", async scope => {
+  const request = vi.fn().mockResolvedValue(jsonResponse({ delivery: "manual", token: "example" }));
+  vi.stubGlobal("fetch", request);
+  const result = await issueInvitation("access", scope, "fixture");
+  expect(result.delivery).toBe("manual");
+  const [url, init] = request.mock.calls[0];
+  expect(String(url)).toMatch(/users\/fixture\/invite$/);
+  expect(init.method).toBe("POST");
+  expect(new Headers(init.headers).get("X-Auth-Scope")).toBe(scope);
+  expect(localStorage.setItem).not.toHaveBeenCalled();
 });

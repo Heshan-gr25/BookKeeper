@@ -1,6 +1,9 @@
 "use client";
 
-import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { listWorkspaceTenants } from "@/lib/api/workspace";
+import { CustomSelect } from "@/components/ui/custom-select";
+import { useMemo, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import {
   useApproveWorkspaceApprovalMutation,
@@ -27,13 +30,22 @@ function errorMessage(error: Error | null | undefined): string | null {
 export default function ApprovalsPage() {
   const { accessToken, user } = useWorkspaceSession();
   const canApprove = user?.permissions?.includes("journal:approve") ?? false;
-  const approvalsQuery = useWorkspaceApprovals(accessToken, canApprove);
-  const subscriptionQuery = useWorkspaceSubscription(accessToken);
-  const approve = useApproveWorkspaceApprovalMutation(accessToken);
-  const reject = useRejectWorkspaceApprovalMutation(accessToken);
-  const post = usePostWorkspaceApprovalMutation(accessToken);
-  const cancel = useCancelWorkspaceApprovalMutation(accessToken);
-  const resubmit = useResubmitWorkspaceApprovalMutation(accessToken);
+  const manager = user?.role === "firm_admin" || user?.role === "business_owner";
+  const [selection, select] = useState("");
+  const tree = useQuery({
+    queryKey: ["workspace","approval-branches",user?.tenant_id,user?.id],
+    queryFn: () => listWorkspaceTenants(accessToken!),
+    enabled: manager && Boolean(accessToken),
+  });
+  const branches = (tree.data?.tenants ?? []).filter(t => t.type === "branch" && t.status === "active");
+  const branchId = manager ? branches.find(t => t.id === selection)?.id : undefined;
+  const approvalsQuery = useWorkspaceApprovals(accessToken, canApprove && (!manager || !!branchId), branchId);
+  const subscriptionQuery = useWorkspaceSubscription(accessToken, branchId);
+  const approve = useApproveWorkspaceApprovalMutation(accessToken, branchId);
+  const reject = useRejectWorkspaceApprovalMutation(accessToken, branchId);
+  const post = usePostWorkspaceApprovalMutation(accessToken, branchId);
+  const cancel = useCancelWorkspaceApprovalMutation(accessToken, branchId);
+  const resubmit = useResubmitWorkspaceApprovalMutation(accessToken, branchId);
 
   const canWrite = WRITE_ROLES.includes(user?.role ?? "");
   const canPost = POST_ROLES.includes(user?.role ?? "");
@@ -244,6 +256,9 @@ export default function ApprovalsPage() {
         title="Approval queue"
         subtitle="Review journal entries before they are posted to the ledger."
       />
+      {manager && <CustomSelect ariaLabel="Approval branch" variant="form" value={branchId ?? ""} disabled={mutationPending}
+        placeholder={tree.isError ? "Could not load branches" : tree.isLoading ? "Loading branches…" : branches.length ? "Select a branch" : "No active branches"}
+        onChange={select} options={branches.map(t => ({value:t.id,label:t.name}))} />}
       <Card className="border-[#ccebd9] bg-[#f6fbf8] py-3">
         <p className="text-xs leading-5 text-[#4a5c53]">
           Only posted entries affect the general ledger. Rejected entries return to draft; posted
@@ -261,7 +276,7 @@ export default function ApprovalsPage() {
         </Card>
       )}
       <Card>
-        {!approvalsQuery.isError && (
+        {(!manager || branchId) && !approvalsQuery.isError && (
           <DataTable
             columns={columns}
             data={approvalsQuery.data?.approvals ?? []}

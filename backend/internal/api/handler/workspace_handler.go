@@ -19,27 +19,27 @@ func NewWorkspaceHandler(workspaceService *service.WorkspaceService) *WorkspaceH
 
 type workspaceAccountsResponse struct {
 	Accounts   []models.WorkspaceAccount `json:"accounts"`
-	Pagination models.PageMeta          `json:"pagination"`
+	Pagination models.PageMeta           `json:"pagination"`
 }
 
 type workspaceJournalsResponse struct {
 	Journals   []models.WorkspaceJournal `json:"journals"`
-	Pagination models.PageMeta          `json:"pagination"`
+	Pagination models.PageMeta           `json:"pagination"`
 }
 
 type workspaceCustomersResponse struct {
 	Customers  []models.WorkspaceCustomer `json:"customers"`
-	Pagination models.PageMeta           `json:"pagination"`
+	Pagination models.PageMeta            `json:"pagination"`
 }
 
 type workspaceInvoicesResponse struct {
 	Invoices   []models.WorkspaceInvoice `json:"invoices"`
-	Pagination models.PageMeta          `json:"pagination"`
+	Pagination models.PageMeta           `json:"pagination"`
 }
 
 type workspaceTransactionsResponse struct {
 	Transactions []models.WorkspaceTransaction `json:"transactions"`
-	Pagination   models.PageMeta              `json:"pagination"`
+	Pagination   models.PageMeta               `json:"pagination"`
 }
 
 // ListAccounts handles GET /api/v1/accounts.
@@ -114,7 +114,14 @@ func (h *WorkspaceHandler) ListTransactions(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	transactions, meta, err := h.workspaceService.ListTransactions(r.Context(), ac.TenantID, models.ParsePageParams(r.URL.Query()))
+	params := models.ParsePageParams(r.URL.Query())
+	switch ac.Role {
+	case models.RoleCashier:
+		params.BookScope = "cash"
+	case models.RoleSalesperson:
+		params.BookScope = "sales"
+	}
+	transactions, meta, err := h.workspaceService.ListTransactions(r.Context(), ac.TenantID, params)
 	if err != nil {
 		HandleServiceError(w, err)
 		return

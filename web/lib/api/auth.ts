@@ -62,8 +62,8 @@ export async function signOutAfterRevocation(
 export function requestPasswordReset(
   tenantDomain: string,
   email: string
-): Promise<{ message: string; dev_reset_token?: string }> {
-  return apiFetch<{ message: string; dev_reset_token?: string }>("/api/v1/auth/forgot-password", {
+): Promise<{ message: string }> {
+  return apiFetch<{ message: string }>("/api/v1/auth/forgot-password", {
     method: "POST",
     body: JSON.stringify({ tenant_domain: tenantDomain, email }),
   });
@@ -91,4 +91,11 @@ export function changePassword(
     authScope,
     body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
   });
+}
+
+export function issueInvitation(accessToken: string, authScope: AuthScope, id: string) {
+  return apiFetch<{ delivery: "sent" } | { delivery: "manual"; token: string }>(
+    "/api/v1/users/" + encodeURIComponent(id) + "/invite",
+    { method: "POST", accessToken, authScope }
+  );
 }
