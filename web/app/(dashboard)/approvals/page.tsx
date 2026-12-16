@@ -1,6 +1,10 @@
 "use client";
 
-import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { X } from "lucide-react";
+import { getWorkspaceJournalById, listWorkspaceTenants } from "@/lib/api/workspace";
+import { CustomSelect } from "@/components/ui/custom-select";
+import { useMemo, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import {
   useApproveWorkspaceApprovalMutation,
@@ -8,17 +12,17 @@ import {
   usePostWorkspaceApprovalMutation,
   useRejectWorkspaceApprovalMutation,
   useResubmitWorkspaceApprovalMutation,
+  useWorkspaceAccounts,
   useWorkspaceApprovals,
   useWorkspaceSubscription,
 } from "@/hooks/use-workspace-queries";
 import type { ApprovalRequestItem } from "@/lib/api/types";
 import { getWorkspaceAccessMessage, getWorkspaceAccessState } from "@/lib/subscription-access";
 import { Button, Card, PageHeader, StatusBadge } from "@/components/ui/primitives";
+import { Drawer } from "@/components/ui/drawer";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 
-const WRITE_ROLES = ["product_owner", "firm_admin", "branch_admin", "accountant"];
-const POST_ROLES = ["product_owner", "firm_admin", "branch_admin"];
-const SELF_APPROVAL_ROLES = ["product_owner", "firm_admin"];
+const SELF_APPROVAL_ROLES = ["product_owner", "firm_admin", "branch_admin"];
 
 function errorMessage(error: Error | null | undefined): string | null {
   return error?.message ?? null;
@@ -27,16 +31,33 @@ function errorMessage(error: Error | null | undefined): string | null {
 export default function ApprovalsPage() {
   const { accessToken, user } = useWorkspaceSession();
   const canApprove = user?.permissions?.includes("journal:approve") ?? false;
-  const approvalsQuery = useWorkspaceApprovals(accessToken, canApprove);
-  const subscriptionQuery = useWorkspaceSubscription(accessToken);
-  const approve = useApproveWorkspaceApprovalMutation(accessToken);
-  const reject = useRejectWorkspaceApprovalMutation(accessToken);
-  const post = usePostWorkspaceApprovalMutation(accessToken);
-  const cancel = useCancelWorkspaceApprovalMutation(accessToken);
-  const resubmit = useResubmitWorkspaceApprovalMutation(accessToken);
+  const manager = user?.role === "firm_admin" || user?.role === "business_owner";
+  const [selection, select] = useState("");
+  const [stateTab, setStateTab] = useState<string>("all");
+  const [inspectingJournalId, setInspectingJournalId] = useState<string | null>(null);
+  const tree = useQuery({
+    queryKey: ["workspace","approval-branches",user?.tenant_id,user?.id],
+    queryFn: () => listWorkspaceTenants(accessToken!),
+    enabled: manager && Boolean(accessToken),
+  });
+  const branches = (tree.data?.tenants ?? []).filter(t => t.type === "branch" && t.status === "active");
+  const branchId = manager ? branches.find(t => t.id === selection)?.id : undefined;
+  const approvalsQuery = useWorkspaceApprovals(accessToken, canApprove && (!manager || !!branchId), branchId);
+  const accountsQuery = useWorkspaceAccounts(accessToken, { limit: 200, offset: 0 });
+  const journalDetailQuery = useQuery({
+    queryKey: ["workspace", "journal-detail", inspectingJournalId, branchId],
+    queryFn: () => getWorkspaceJournalById(accessToken!, inspectingJournalId!, branchId),
+    enabled: Boolean(accessToken) && Boolean(inspectingJournalId),
+  });
+  const subscriptionQuery = useWorkspaceSubscription(accessToken, branchId);
+  const approve = useApproveWorkspaceApprovalMutation(accessToken, branchId);
+  const reject = useRejectWorkspaceApprovalMutation(accessToken, branchId);
+  const post = usePostWorkspaceApprovalMutation(accessToken, branchId);
+  const cancel = useCancelWorkspaceApprovalMutation(accessToken, branchId);
+  const resubmit = useResubmitWorkspaceApprovalMutation(accessToken, branchId);
 
-  const canWrite = WRITE_ROLES.includes(user?.role ?? "");
-  const canPost = POST_ROLES.includes(user?.role ?? "");
+  const canWrite = user?.permissions?.includes("journal:write") ?? false;
+  const canPost = user?.permissions?.includes("journal:post") ?? false;
   const isPrivilegedSubmitter = SELF_APPROVAL_ROLES.includes(user?.role ?? "");
   const mutationPending =
     approve.isPending ||
@@ -73,9 +94,13 @@ export default function ApprovalsPage() {
         accessorKey: "entity_id",
         header: "Journal",
         cell: ({ row }) => (
-          <span className="font-mono text-xs font-semibold text-[#07865e]">
+          <button
+            type="button"
+            onClick={() => setInspectingJournalId(row.original.entity_id)}
+            className="font-mono text-xs font-semibold text-[#07865e] hover:underline"
+          >
             {row.original.entity_id.slice(0, 8)}
-          </span>
+          </button>
         ),
       },
       {
@@ -244,6 +269,9 @@ export default function ApprovalsPage() {
         title="Approval queue"
         subtitle="Review journal entries before they are posted to the ledger."
       />
+      {manager && <CustomSelect ariaLabel="Approval branch" variant="form" value={branchId ?? ""} disabled={mutationPending}
+        placeholder={tree.isError ? "Could not load branches" : tree.isLoading ? "Loading branches…" : branches.length ? "Select a branch" : "No active branches"}
+        onChange={select} options={branches.map(t => ({value:t.id,label:t.name}))} />}
       <Card className="border-[#ccebd9] bg-[#f6fbf8] py-3">
         <p className="text-xs leading-5 text-[#4a5c53]">
           Only posted entries affect the general ledger. Rejected entries return to draft; posted
@@ -260,17 +288,99 @@ export default function ApprovalsPage() {
           )}
         </Card>
       )}
+      <div className="flex flex-wrap gap-2">
+        {(
+          [
+            ["all", "All"],
+            ["pending_approval", "Pending"],
+            ["approved", "Approved"],
+            ["rejected", "Rejected"],
+            ["posted", "Posted"],
+          ] as const
+        ).map(([val, label]) => (
+          <button
+            key={val}
+            type="button"
+            onClick={() => setStateTab(val)}
+            className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
+              stateTab === val
+                ? "bg-[#07865e] text-white"
+                : "border border-[#e2eae5] bg-white text-[#4a5c53] hover:bg-[#f5f8f6]"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
       <Card>
-        {!approvalsQuery.isError && (
+        {(!manager || branchId) && !approvalsQuery.isError && (
           <DataTable
             columns={columns}
-            data={approvalsQuery.data?.approvals ?? []}
+            data={(approvalsQuery.data?.approvals ?? []).filter(
+              (a) => stateTab === "all" || a.state === stateTab
+            )}
             loading={approvalsQuery.isLoading}
             emptyTitle="No journal approvals"
             emptyDescription="Journal entries awaiting review will appear here."
           />
         )}
       </Card>
+
+      <Drawer
+        open={Boolean(inspectingJournalId)}
+        onClose={() => setInspectingJournalId(null)}
+        title="Journal line breakdown"
+        subtitle={inspectingJournalId ?? undefined}
+      >
+        {journalDetailQuery.isLoading ? (
+          <p className="text-sm text-[#6b7d73]">Loading journal lines...</p>
+        ) : journalDetailQuery.data ? (
+          <div className="space-y-4">
+            <div className="space-y-1 rounded-xl bg-[#f5f8f6] p-3.5 text-xs">
+              <p className="font-semibold text-[#16261e]">
+                {journalDetailQuery.data.reference || "No reference"} ·{" "}
+                <span className="capitalize">
+                  {journalDetailQuery.data.state.replace(/_/g, " ")}
+                </span>
+              </p>
+              <p className="text-[#4a5c53]">{journalDetailQuery.data.description}</p>
+            </div>
+            <div className="overflow-x-auto rounded-xl border border-[#e8eeea]">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#f5f8f6] font-semibold text-[#4a5c53]">
+                  <tr>
+                    <th className="px-3 py-2">Account</th>
+                    <th className="px-3 py-2 text-right">Debit</th>
+                    <th className="px-3 py-2 text-right">Credit</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#eef3f0]">
+                  {(journalDetailQuery.data.line_items ?? []).map((line) => {
+                    const acct = (accountsQuery.data?.accounts ?? []).find(
+                      (a) => a.id === line.account_id
+                    );
+                    return (
+                      <tr key={line.id}>
+                        <td className="px-3 py-2 text-[#16261e]">
+                          {acct ? `${acct.code} · ${acct.name}` : line.account_id.slice(0, 8)}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono">
+                          {line.debit_credit === "debit" ? `LKR ${line.amount}` : "—"}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono">
+                          {line.debit_credit === "credit" ? `LKR ${line.amount}` : "—"}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : (
+          <p className="text-sm text-[#b91c1c]">Could not load journal details.</p>
+        )}
+      </Drawer>
     </div>
   );
 }

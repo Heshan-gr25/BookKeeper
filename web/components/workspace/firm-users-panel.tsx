@@ -1,5 +1,7 @@
 "use client";
 
+import { assignmentLevel, assignmentOptions } from "@/lib/assignment";
+import { InviteUser, useCreationInvitation } from "../invite-user";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   Building2,
@@ -26,6 +28,7 @@ import { formatDateTime, formatRoleLabel, ROLE_LABELS } from "../admin/admin-typ
 import { CustomSelect } from "../ui/custom-select";
 import { DataTable, type DataTableColumn } from "../ui/data-table";
 import { Drawer } from "../ui/drawer";
+import { ResponsiveModal } from "../ui/responsive-modal";
 import { PasswordStrengthChecklist } from "../ui/password-strength";
 import { Button, Card, Input, PageHeader, StatusBadge } from "../ui/primitives";
 import { generateCompliantPassword, strongPasswordSchema } from "@/lib/validation/schemas";
@@ -101,15 +104,13 @@ export function FirmUsersPanel({
       setUsers(uRes.users ?? []);
       const fetchedTenants = tRes.tenants ?? [];
       setTenants(fetchedTenants);
-      if (!newTenantId && fetchedTenants.length > 0) {
-        setNewTenantId(fetchedTenants[0].id);
-      }
+
     } catch {
       onNotify("Could not load workspace users.");
     } finally {
       setLoading(false);
     }
-  }, [accessToken, newTenantId, onNotify]);
+  }, [accessToken, onNotify]);
 
   useEffect(() => {
     void loadData();
@@ -126,16 +127,18 @@ export function FirmUsersPanel({
 
   const counts = useMemo(() => {
     let active = 0;
+    let pending = 0;
     let inactive = 0;
     let admins = 0;
     for (const u of users) {
       if (u.status === "active") active++;
+      else if (u.status === "pending") pending++;
       else inactive++;
       if (u.role === "firm_admin" || u.role === "business_owner" || u.role === "branch_admin") {
         admins++;
       }
     }
-    return { total: users.length, active, inactive, admins };
+    return { total: users.length, active, pending, inactive, admins };
   }, [users]);
 
   const filteredUsers = useMemo(() => {
@@ -160,6 +163,8 @@ export function FirmUsersPanel({
 
   useEffect(() => {
     if (selectedUser) {
+      setIssued(false);
+      setMoveRole(selectedUser.role);
       setEditRole(selectedUser.role);
       setEditTenantId(selectedUser.tenant_id);
       setResetPass("");
@@ -167,25 +172,45 @@ export function FirmUsersPanel({
     }
   }, [selectedUser]);
 
+  const available = tenants.length ? tenants : actorTenant ? [actorTenant] : [];
+  const choices = assignmentOptions(available, newRole);
+  const destination = choices.find(t => t.value === newTenantId)?.value ?? (choices.length === 1 ? choices[0].value : "");
+  const [issued, setIssued] = useState(false);
+  const [moveRole, setMoveRole] = useState("");
+  const moveOptions = assignmentOptions(available, moveRole || selectedUser?.role);
+  const invitation = useCreationInvitation(accessToken, "workspace");
+  function closeCreate() {
+    if (creating) return;
+    invitation.reset();
+    setShowCreate(false);
+  }
+
   async function handleCreateUser(e: FormEvent) {
     e.preventDefault();
-    const pwCheck = strongPasswordSchema.safeParse(newPassword);
+    if (creating || invitation.recovery || !destination) return;
+    const initialPassword = invitation.enabled ? generateCompliantPassword(32) : newPassword;
+    const pwCheck = strongPasswordSchema.safeParse(initialPassword);
     if (!pwCheck.success) {
       onNotify(pwCheck.error.issues[0]?.message ?? "Password does not meet security guidelines.");
       return;
     }
     setCreating(true);
     try {
-      await workspaceCreateUser(accessToken, {
+      const user = await workspaceCreateUser(accessToken, {
         email: newEmail.trim(),
-        password: newPassword,
+        password: initialPassword,
+        send_invitation: invitation.enabled,
         role: newRole,
-        tenant_id: newTenantId || actorTenant?.id,
+        tenant_id: destination,
       });
-      onNotify(`Created user ${newEmail.trim()}.`);
+      const delivery = await invitation.deliver(user.id, user.email, user.invitation);
+      if (delivery !== "fallback") {
+        onNotify(delivery === "sent" ? `Created ${user.email} and sent an invitation.` : `Created user ${user.email}.`);
+        invitation.reset();
+        setShowCreate(false);
+      }
       setNewEmail("");
       setNewPassword("");
-      setShowCreate(false);
       await loadData();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Failed to create user.");
@@ -214,7 +239,7 @@ export function FirmUsersPanel({
     if (!selectedUser || !editTenantId) return;
     setBusyAction(true);
     try {
-      await workspaceReassignUserTenant(accessToken, selectedUser.id, editTenantId);
+      await workspaceReassignUserTenant(accessToken, selectedUser.id, editTenantId, moveRole);
       onNotify(`Reassigned ${selectedUser.email} to new branch/business.`);
       await loadData();
     } catch (err) {
@@ -331,6 +356,7 @@ export function FirmUsersPanel({
               variant="primary"
               onClick={() => {
                 setNewRole(assignableRoles[0]?.value ?? "viewer");
+                setNewTenantId("");
                 setShowCreate(true);
               }}
             >
@@ -341,7 +367,7 @@ export function FirmUsersPanel({
         }
       />
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <Card className="p-4">
           <div className="text-xs font-medium text-[#6b7d73]">Total Staff</div>
           <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#16261e]">
@@ -352,6 +378,12 @@ export function FirmUsersPanel({
           <div className="text-xs font-medium text-[#6b7d73]">Active</div>
           <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#07865e]">
             {counts.active}
+          </div>
+        </Card>
+        <Card className="p-4">
+          <div className="text-xs font-medium text-[#6b7d73]">Pending</div>
+          <div className="mt-1 text-2xl font-bold tracking-[-0.03em] text-[#946200]">
+            {counts.pending}
           </div>
         </Card>
         <Card className="p-4">
@@ -411,6 +443,7 @@ export function FirmUsersPanel({
               options={[
                 { value: "all", label: "All statuses" },
                 { value: "active", label: "Active" },
+                { value: "pending", label: "Pending" },
                 { value: "inactive", label: "Inactive" },
               ]}
             />
@@ -427,29 +460,16 @@ export function FirmUsersPanel({
         />
       </Card>
 
-      {/* Create User Drawer */}
-      <Drawer
+      {/* Create User Modal / Bottom Sheet */}
+      <ResponsiveModal
         open={showCreate}
-        onClose={() => setShowCreate(false)}
-        title="Create User"
-        subtitle="Add a new staff member to a business or branch in your organization."
+        onClose={closeCreate}
+        title={invitation.recovery ? "User created" : "Create User"}
+        subtitle={invitation.recovery ? "Share the invitation privately." : "Choose the account details and how the user will sign in."}
       >
-        <form onSubmit={(e) => void handleCreateUser(e)} className="space-y-4">
-          {tenantOptions.length > 0 && (
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold text-[#2b3d33]">
-                Assign to Business / Branch
-              </label>
-              <CustomSelect
-                ariaLabel="Assign to Business or Branch"
-                value={newTenantId || tenantOptions[0]?.value || ""}
-                options={tenantOptions}
-                onChange={setNewTenantId}
-                variant="form"
-              />
-            </div>
-          )}
-
+        {invitation.recovery ?? (
+        <form onSubmit={(e) => void handleCreateUser(e)} >
+          <fieldset disabled={creating} className="min-w-0 space-y-4">
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-[#2b3d33]">Email Address</label>
             <Input
@@ -467,11 +487,19 @@ export function FirmUsersPanel({
               ariaLabel="Role"
               value={newRole}
               options={assignableRoles}
-              onChange={setNewRole}
+              onChange={value => { setNewRole(value); setNewTenantId(""); }}
               variant="form"
             />
           </div>
 
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[#2b3d33]">Assign to {assignmentLevel(newRole)}</label>
+            <CustomSelect ariaLabel="Assign to organization" value={destination} placeholder="Select assignment"
+              options={choices} onChange={setNewTenantId} variant="form" />
+            {!choices.length && <p className="mt-2 text-xs text-amber-800">No active {assignmentLevel(newRole)} available for this role.</p>}
+          </div>
+          {invitation.toggle}
+          {!invitation.enabled && (
           <div>
             <div className="mb-1.5 flex items-center justify-between">
               <label className="text-xs font-semibold text-[#2b3d33]">Temporary Password</label>
@@ -508,18 +536,20 @@ export function FirmUsersPanel({
             </div>
             <PasswordStrengthChecklist password={newPassword} />
           </div>
-
+          )}
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="secondary" onClick={() => setShowCreate(false)}>
+            <Button type="button" variant="secondary" onClick={closeCreate}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" disabled={creating}>
+            <Button type="submit" variant="primary" disabled={creating || !destination}>
               <UserPlus className="h-4 w-4" />
-              {creating ? "Creating..." : "Create User"}
+              {creating ? "Creating…" : invitation.enabled ? "Create & send invitation" : "Create User"}
             </Button>
           </div>
+          </fieldset>
         </form>
-      </Drawer>
+      )}
+      </ResponsiveModal>
 
       {/* Manage User Drawer */}
       <Drawer
@@ -546,30 +576,36 @@ export function FirmUsersPanel({
               </div>
             </div>
 
-            <div className="flex items-center justify-between rounded-xl border border-[#e8efeb] bg-white px-3.5 py-3">
-              <div className="flex items-center gap-2 text-xs text-[#5c6f64]">
-                {selectedUser.status === "active" ? (
-                  <ShieldCheck className="h-4 w-4 text-[#07865e]" />
-                ) : (
-                  <ShieldAlert className="h-4 w-4 text-[#b91c1c]" />
-                )}
-                <span>
-                  {isSelectedSelf
-                    ? "Your current active session."
-                    : selectedUser.status === "active"
-                      ? "Account is active."
-                      : "Account is deactivated."}
-                </span>
+            {issued || selectedUser.status === "pending" ? (
+              <p className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs font-medium text-amber-900">
+                {issued ? "Awaiting invitation acceptance" : selectedUser.invitation_state === "expired" ? "Invitation expired. Send a replacement." : selectedUser.invitation_state === "replacement_required" ? "A new invitation is required." : "Awaiting invitation acceptance"}
+              </p>
+            ) : (
+              <div className="flex items-center justify-between rounded-xl border border-[#e8efeb] bg-white px-3.5 py-3">
+                <div className="flex items-center gap-2 text-xs text-[#5c6f64]">
+                  {selectedUser.status === "active" ? (
+                    <ShieldCheck className="h-4 w-4 text-[#07865e]" />
+                  ) : (
+                    <ShieldAlert className="h-4 w-4 text-[#b91c1c]" />
+                  )}
+                  <span>
+                    {isSelectedSelf
+                      ? "Your current active session."
+                      : selectedUser.status === "active"
+                        ? "Account is active."
+                        : "Account is deactivated."}
+                  </span>
+                </div>
+                {actorRole !== "branch_admin" && (<Button
+                  size="sm"
+                  variant={selectedUser.status === "active" ? "danger" : "primary"}
+                  disabled={!canManageSelected || busyAction}
+                  onClick={() => void handleToggleStatus()}
+                >
+                  {selectedUser.status === "active" ? "Deactivate" : "Activate"}
+                </Button>)}
               </div>
-              <Button
-                size="sm"
-                variant={selectedUser.status === "active" ? "danger" : "primary"}
-                disabled={!canManageSelected || busyAction}
-                onClick={() => void handleToggleStatus()}
-              >
-                {selectedUser.status === "active" ? "Deactivate" : "Activate"}
-              </Button>
-            </div>
+            )}
 
             {tenantOptions.length > 1 && (
               <form
@@ -580,10 +616,11 @@ export function FirmUsersPanel({
                   <Building2 className="h-4 w-4 text-[#07865e]" />
                   Reassign Business / Branch
                 </div>
+                <CustomSelect ariaLabel="Assignment role" options={assignableRoles} variant="form" disabled={!canManageSelected} value={moveRole} onChange={v => { setMoveRole(v); setEditTenantId(""); }} />
                 <CustomSelect
                   ariaLabel="Reassign Business or Branch"
                   value={editTenantId}
-                  options={tenantOptions}
+                  options={moveOptions}
                   onChange={setEditTenantId}
                   variant="form"
                   disabled={!canManageSelected}
@@ -592,7 +629,7 @@ export function FirmUsersPanel({
                   type="submit"
                   variant="secondary"
                   className="w-full"
-                  disabled={!canManageSelected || busyAction || editTenantId === selectedUser.tenant_id}
+                  disabled={!canManageSelected || busyAction || !editTenantId || editTenantId === selectedUser.tenant_id}
                 >
                   Save Assignment
                 </Button>
@@ -610,7 +647,7 @@ export function FirmUsersPanel({
               <CustomSelect
                 ariaLabel="Change role"
                 value={editRole}
-                options={assignableRoles}
+                options={assignableRoles.filter(r => assignmentLevel(r.value) === assignmentLevel(selectedUser.role))}
                 onChange={setEditRole}
                 variant="form"
                 disabled={!canManageSelected}
@@ -625,7 +662,10 @@ export function FirmUsersPanel({
               </Button>
             </form>
 
-            <form
+            {canManageSelected && !selectedUser.last_login_at && selectedUser.status !== "inactive" && selectedUser.must_change_password !== false && (
+              <InviteUser key={selectedUser.id} id={selectedUser.id} scope="workspace" accessToken={accessToken} onIssued={() => setIssued(true)} pending={issued || selectedUser.status === "pending"} />
+            )}
+            {!issued && selectedUser.status !== "pending" && canManageSelected && (<form
               onSubmit={(e) => void handleResetPassword(e)}
               className="space-y-3 rounded-xl border border-[#e8efeb] bg-white p-4"
             >
@@ -677,7 +717,7 @@ export function FirmUsersPanel({
               >
                 Reset Password
               </Button>
-            </form>
+            </form>)}
           </div>
         )}
       </Drawer>

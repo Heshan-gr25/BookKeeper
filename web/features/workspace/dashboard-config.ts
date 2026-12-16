@@ -95,6 +95,7 @@ export type WorkflowSpec = {
 export const userRoles = [
   "Product Owner",
   "Firm Administrator",
+  "Business Owner",
   "Branch Admin",
   "Accountant",
   "Cashier",
@@ -181,6 +182,15 @@ export const roleProfiles: Record<UserRole, {
     initials: "FA",
     workspace: "Firm workspace",
   },
+  "Business Owner": {
+    name: "Business Owner",
+    title: "Business owner",
+    scope: "Your business and its branches",
+    description: "Manage branches, users and journal approvals.",
+    icon: Building2,
+    initials: "BO",
+    workspace: "Business workspace",
+  },
   "Branch Admin": {
     name: "Branch Admin",
     title: "Branch administrator",
@@ -236,12 +246,10 @@ export const branchAdminNavigation: NavigationSection[] = [
   {
     title: "Accounting",
     items: [
-      { label: "Cash book", icon: Wallet },
-      { label: "Sales journal", icon: BookOpen },
+      { label: "Transactions", icon: Wallet },
       { label: "Journal entries", icon: BookOpen },
       { label: "Approval queue", icon: ShieldCheck },
       { label: "Chart of accounts", icon: Activity },
-      { label: "Bank book", icon: Building2 },
       { label: "Bank reconciliation", icon: Building2 },
     ],
   },
@@ -254,7 +262,6 @@ export const branchAdminNavigation: NavigationSection[] = [
       { label: "Customer statements", icon: FileText },
       { label: "Supplier statements", icon: FileText },
       { label: "Bills & expenses", icon: ShoppingBag },
-      { label: "Petty cash", icon: Wallet },
     ],
   },
   {
@@ -263,29 +270,47 @@ export const branchAdminNavigation: NavigationSection[] = [
   },
   {
     title: "Administration",
-    items: [{ label: "Users", icon: UsersRound }, { label: "Audit log", icon: ShieldCheck }, { label: "Month-end close", icon: CalendarDays }, { label: "Branch settings", icon: Settings2 }],
+    items: [
+      { label: "Users", icon: UsersRound },
+      { label: "Role capabilities", icon: ShieldCheck },
+      { label: "Audit log", icon: ShieldCheck },
+      { label: "Month-end close", icon: CalendarDays },
+      { label: "Branch settings", icon: Settings2 },
+    ],
   },
 ];
 
 export const roleNavigation: Record<UserRole, NavigationSection[]> = {
   "Product Owner": [
     { title: "Platform", items: [{ label: "Dashboard", icon: LayoutDashboard }, { label: "Firms", icon: Building2 }, { label: "Businesses", icon: Building2 }, { label: "Branches", icon: Wallet }, { label: "System users", icon: UsersRound }] },
-    { title: "Operations", items: [{ label: "Subscriptions", icon: CreditCard }, { label: "Subscription plans", icon: Settings2 }, { label: "Reports", icon: FileBarChart }, { label: "Audit log", icon: ShieldCheck }] },
+    { title: "Operations", items: [{ label: "Approval queue", icon: ShieldCheck }, { label: "Subscriptions", icon: CreditCard }, { label: "Subscription plans", icon: Settings2 }, { label: "Reports", icon: FileBarChart }, { label: "Audit log", icon: ShieldCheck }] },
   ],
   "Firm Administrator": [
     { title: "Firm", items: [{ label: "Dashboard", icon: LayoutDashboard }, { label: "Businesses", icon: Building2 }, { label: "Branches", icon: Wallet }, { label: "Users", icon: UsersRound }] },
     { title: "Operations", items: [{ label: "Subscriptions", icon: CreditCard }, { label: "Reports", icon: FileBarChart }, { label: "Audit log", icon: ShieldCheck }, { label: "Firm settings", icon: Settings2 }] },
   ],
+  "Business Owner": [
+    { title: "Business", items: [
+      { label: "Dashboard", icon: LayoutDashboard },
+      { label: "Branches", icon: Wallet },
+      { label: "Users", icon: UsersRound },
+    ] },
+    { title: "Operations", items: [
+      { label: "Approval queue", icon: ShieldCheck },
+      { label: "Reports", icon: FileBarChart },
+      { label: "Audit log", icon: ShieldCheck },
+    ] },
+  ],
   "Branch Admin": branchAdminNavigation,
   Accountant: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
-    { title: "Accounting", items: [{ label: "Cash book", icon: Wallet }, { label: "Journal entries", icon: BookOpen }, { label: "Approval queue", icon: ShieldCheck }, { label: "Chart of accounts", icon: Activity }, { label: "Bank book", icon: Building2 }, { label: "Bank reconciliation", icon: Building2 }, { label: "Petty cash", icon: CreditCard }] },
-    { title: "Business", items: [{ label: "Sales journal", icon: BookOpen }, { label: "Invoices", icon: FileText }, { label: "Customers", icon: UsersRound }, { label: "Suppliers", icon: UsersRound }, { label: "Customer statements", icon: FileText }, { label: "Supplier statements", icon: FileText }, { label: "Bills & expenses", icon: ShoppingBag }] },
+    { title: "Accounting", items: [{ label: "Transactions", icon: Wallet }, { label: "Journal entries", icon: BookOpen }, { label: "Approval queue", icon: ShieldCheck }, { label: "Chart of accounts", icon: Activity }, { label: "Bank reconciliation", icon: Building2 }] },
+    { title: "Business", items: [{ label: "Invoices", icon: FileText }, { label: "Customers", icon: UsersRound }, { label: "Suppliers", icon: UsersRound }, { label: "Customer statements", icon: FileText }, { label: "Supplier statements", icon: FileText }, { label: "Bills & expenses", icon: ShoppingBag }] },
     { title: "Insights", items: [{ label: "Reports", icon: FileBarChart }, { label: "Daily summary", icon: CalendarDays }, { label: "Audit log", icon: ShieldCheck }, { label: "Month-end close", icon: CalendarDays }] },
   ],
   Cashier: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
-    { title: "Cash operations", items: [{ label: "Cash book", icon: Wallet }, { label: "Invoices", icon: FileText }, { label: "Daily summary", icon: FileBarChart }] },
+    { title: "Cash operations", items: [{ label: "Cash book", icon: Wallet }, { label: "Daily summary", icon: FileBarChart }] },
   ],
   Salesperson: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
@@ -293,7 +318,7 @@ export const roleNavigation: Record<UserRole, NavigationSection[]> = {
   ],
   Viewer: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
-    { title: "Books & records", items: [{ label: "Cash book", icon: Wallet }, { label: "Sales journal", icon: BookOpen }, { label: "Chart of accounts", icon: Activity }, { label: "Bank book", icon: Building2 }, { label: "Petty cash", icon: CreditCard }, { label: "Invoices", icon: FileText }, { label: "Customers", icon: UsersRound }, { label: "Suppliers", icon: UsersRound }, { label: "Customer statements", icon: FileText }, { label: "Supplier statements", icon: FileText }, { label: "Bills & expenses", icon: ShoppingBag }] },
+    { title: "Books & records", items: [{ label: "Transactions", icon: Wallet }, { label: "Chart of accounts", icon: Activity }, { label: "Invoices", icon: FileText }, { label: "Customers", icon: UsersRound }, { label: "Suppliers", icon: UsersRound }, { label: "Customer statements", icon: FileText }, { label: "Supplier statements", icon: FileText }, { label: "Bills & expenses", icon: ShoppingBag }] },
     { title: "Insights", items: [{ label: "Reports", icon: FileBarChart }, { label: "Daily summary", icon: CalendarDays }, { label: "Audit log", icon: ShieldCheck }] },
   ],
 };
@@ -695,28 +720,22 @@ export const workflowSpecs: Record<WorkflowAction, WorkflowSpec> = {
   },
   "business-create": {
     title: "Create business", targetPage: "Businesses", status: "Active",
-    fields: [
-      { key: "business", label: "Business name", required: true },
-      { key: "code", label: "Business code", required: true },
-      { key: "firm", label: "Parent firm", type: "select", required: true, options: ["Serendib Holdings", "Lakeside Group"] },
-    ],
+    fields: [{ key: "business", label: "Business name", required: true }],
   },
   "branch-create": {
     title: "Create branch", targetPage: "Branches", status: "Active",
     fields: [
       { key: "branch", label: "Branch name", required: true },
-      { key: "code", label: "Branch code", required: true },
-      { key: "business", label: "Parent business", type: "select", required: true, options: ["Serendib Traders", "Serendib Wholesale", "Serendib Services"] },
-      { key: "plan", label: "Subscription plan", type: "select", required: true, options: ["Monthly", "Annual"] },
+      { key: "business", label: "Parent business", type: "select", required: true },
     ],
   },
   "subscription-payment": {
     title: "Record branch subscription payment", targetPage: "Subscriptions", status: "Awaiting verification",
     fields: [
-      { key: "branch", label: "Branch", type: "select", required: true, options: ["Colombo · Main", "Kandy · City", "Galle · Fort"] },
-      { key: "plan", label: "Billing plan", type: "select", required: true, options: ["Monthly", "Annual"] },
+      { key: "branch", label: "Branch", type: "select", required: true },
+      { key: "reference", label: "Bank transfer reference", required: true },
       { key: "amount", label: "Amount paid (LKR)", type: "number", required: true, step: "0.01" },
-      { key: "paymentDate", label: "Payment date", type: "date", required: true },
+      { key: "months", label: "Months", type: "number", required: true, step: "1" },
       { key: "receipt", label: "Payment receipt", type: "file", required: true, accept: "image/*,.pdf" },
     ],
   },
@@ -810,7 +829,7 @@ export const pageActionDefinitions: Record<string, { label: string; action: Work
   Firms: [{ label: "Create firm", action: "firm-create" }],
   Businesses: [{ label: "Create business", action: "business-create" }],
   Branches: [{ label: "Create branch", action: "branch-create" }],
-  Users: [{ label: "Invite user", action: "user-invite" }],
+  Users: [],
   "System users": [{ label: "Invite user", action: "user-invite" }],
   Subscriptions: [
     { label: "Record payment", action: "subscription-payment" },
@@ -855,7 +874,7 @@ export const workflowRoles: Record<WorkflowAction, UserRole[]> = {
   "user-invite": ["Product Owner", "Firm Administrator", "Branch Admin"],
   "firm-create": ["Product Owner"],
   "business-create": ["Firm Administrator"],
-  "branch-create": ["Firm Administrator"],
+  "branch-create": ["Firm Administrator", "Business Owner"],
   "subscription-payment": ["Firm Administrator"],
   "subscription-verify": ["Product Owner"],
   "subscription-plan": ["Product Owner"],
@@ -864,7 +883,7 @@ export const workflowRoles: Record<WorkflowAction, UserRole[]> = {
 };
 
 export function canUseAction(role: UserRole, action: WorkflowAction | ActionKind) {
-  if (action === "invoice") return role === "Branch Admin" || role === "Salesperson" || role === "Cashier";
+  if (action === "invoice") return role === "Branch Admin" || role === "Salesperson";
   if (action === "sale") return role === "Branch Admin" || role === "Salesperson";
   if (action === "expense") return role === "Branch Admin";
   return workflowRoles[action].includes(role);
@@ -900,9 +919,8 @@ export function rowActionText(page: string, row: string[], roleTitle: string) {
   if (page === "Suppliers" && roleTitle === "Branch administrator") return "Edit supplier";
   if (page === "Subscriptions" && roleTitle === "Product owner" && ["Review", "Awaiting verification", "Payment due"].includes(row[3])) return "Verify payment";
   if (page === "Subscriptions" && roleTitle === "Product owner" && row[3]?.toLowerCase().includes("expired")) return "Restore access";
-  const canManageStatus = (page === "Firms" || page === "System users") && roleTitle === "Product owner"
-    || (page === "Businesses" || page === "Branches") && ["Product owner", "Firm administrator"].includes(roleTitle)
-    || page === "Users" && roleTitle === "Firm administrator";
+  const canManageStatus = (page === "Businesses" || page === "Branches") && roleTitle === "Firm administrator"
+    || page === "Branches" && roleTitle === "Business owner";
   if (canManageStatus && row[3]) return row[3].toLowerCase() === "active" ? "Deactivate" : "Activate";
   if (page === "Cash book" && roleTitle === "Cashier") {
     if (row[2]?.toLowerCase() === "receipt") return "Print receipt";
@@ -925,8 +943,9 @@ export function mapApiRoleToUserRole(apiRole: ApiRole): UserRole {
     case "product_owner":
       return "Product Owner";
     case "firm_admin":
-    case "business_owner":
       return "Firm Administrator";
+    case "business_owner":
+      return "Business Owner";
     case "branch_admin":
       return "Branch Admin";
     case "accountant":
@@ -950,4 +969,57 @@ export function initialsFromEmail(email: string): string {
   }
   return local.slice(0, 2).toUpperCase() || "BK";
 }
+
+export const DASHBOARD_ROUTE_MAP: Record<string, string> = {
+  Dashboard: "/",
+  Transactions: "/transactions",
+  "Approval queue": "/approvals",
+  "Journal entries": "/journals",
+  "Chart of accounts": "/accounts",
+  "Cash book": "/transactions?book=cash",
+  "Sales journal": "/transactions?book=sales",
+  "Bank book": "/transactions?book=bank",
+  "Petty cash": "/transactions?book=petty_cash",
+  Invoices: "/invoices",
+  Customers: "/customers",
+  Suppliers: "/suppliers",
+  "Bills & expenses": "/bills",
+  Reports: "/reports",
+  "Role capabilities": "/permissions",
+};
+
+const ROUTE_TO_LABEL_MAP: Record<string, string> = {
+  "/": "Overview",
+  "/approvals": "Approval queue",
+  "/journals": "Journal entries",
+  "/accounts": "Chart of accounts",
+  "/invoices": "Invoices",
+  "/customers": "Customers",
+  "/suppliers": "Suppliers",
+  "/bills": "Bills & expenses",
+  "/transactions": "Transactions",
+  "/reports": "Reports",
+  "/permissions": "Role capabilities",
+};
+
+export function getRouteForNavLabel(label: string): string | null {
+  return DASHBOARD_ROUTE_MAP[label] ?? null;
+}
+
+export function getHrefForNavLabel(label: string): string {
+  const direct = DASHBOARD_ROUTE_MAP[label];
+  if (direct) return direct;
+  return `/?page=${encodeURIComponent(label)}`;
+}
+
+export function getNavLabelForPathname(pathname: string | null): string {
+  if (!pathname || pathname === "/") return "Overview";
+  for (const [route, label] of Object.entries(ROUTE_TO_LABEL_MAP)) {
+    if (route !== "/" && pathname.startsWith(route)) {
+      return label;
+    }
+  }
+  return "Workspace";
+}
+
 

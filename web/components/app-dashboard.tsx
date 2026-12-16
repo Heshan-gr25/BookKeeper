@@ -41,6 +41,7 @@ import {
 } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { createWorkspaceTenant, submitBranchPayment, setWorkspaceTenantStatus } from "@/lib/api/workspace";
 import { signOutAfterRevocation } from "@/lib/api/auth";
 import {
   type ApiRole,
@@ -71,6 +72,7 @@ import { getVatRatePercent } from "@/lib/config";
 import { AccountMenu } from "./account-menu";
 import { ForcePasswordChangeModal } from "./auth/force-password-change-modal";
 import { CustomSelect } from "./ui/custom-select";
+import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import { FirmUsersPanel } from "./workspace/firm-users-panel";
 
 import { LoginScreen } from "@/features/auth/login-screen";
@@ -82,6 +84,7 @@ import {
   formatDashboardDate,
   getPageActions,
   getReportDateRange,
+  getRouteForNavLabel,
   initialActivity,
   initialsFromEmail,
   mapApiRoleToUserRole,
@@ -103,64 +106,10 @@ import {
 } from "@/features/workspace/dashboard-config";
 export default function AppDashboard() {
   const router = useRouter();
-  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
-  const [authTenant, setAuthTenant] = useState<AuthTenant | null>(null);
-  const [checkingSession, setCheckingSession] = useState(true);
+  const { user: authUser, tenant: authTenant, accessToken } = useWorkspaceSession();
+  const [passwordUpdated, setPasswordUpdated] = useState(false);
   const signedIn = authUser !== null;
   const role: UserRole = authUser ? mapApiRoleToUserRole(authUser.role) : "Viewer";
-
-  useEffect(() => {
-    let active = true;
-    async function restoreSession() {
-      const { accessToken } = getStoredTokens();
-      try {
-        if (accessToken) {
-          const me = await fetchCurrentUser(accessToken);
-          if (me.user.role === "product_owner") {
-            clearStoredTokens();
-            try {
-              await logoutSession("workspace");
-            } catch {
-              // Keep the rejected role out of the workspace even if logout is unavailable.
-            }
-            return;
-          }
-          if (active) {
-            setAuthUser(me.user);
-            setAuthTenant(me.tenant);
-          }
-          return;
-        }
-      } catch {
-        // Access token may be expired (15m); fall through to refresh-cookie rotation.
-      }
-      try {
-        const refreshed = await refreshAuthTokens("workspace");
-        if (refreshed.user.role === "product_owner") {
-          clearStoredTokens();
-          try {
-            await logoutSession("workspace");
-          } catch {
-            // Keep the rejected role out of the workspace even if logout is unavailable.
-          }
-          return;
-        }
-        saveStoredTokens(refreshed.access_token);
-        if (active) {
-          setAuthUser(refreshed.user);
-          setAuthTenant(refreshed.tenant);
-        }
-      } catch {
-        clearStoredTokens();
-      }
-    }
-    void restoreSession().finally(() => {
-      if (active) setCheckingSession(false);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
   const [activePage, setActivePage] = useState("Dashboard");
   const [activity, setActivity] = useState(initialActivity);
   const [accounts, setAccounts] = useState(defaultAccounts);
@@ -170,6 +119,7 @@ export default function AppDashboard() {
   const [salesTotal, setSalesTotal] = useState(0);
   const [outstandingTotal, setOutstandingTotal] = useState(0);
   const [invoiceCount, setInvoiceCount] = useState(0);
+  const [refreshVersion, refreshWorkspace] = useState(0);
   const [liveTenants, setLiveTenants] = useState<AuthTenant[]>([]);
   const [liveUsers, setLiveUsers] = useState<AuthUser[]>([]);
   const [liveSubscription, setLiveSubscription] = useState<SubscriptionItem | null>(null);
@@ -178,9 +128,7 @@ export default function AppDashboard() {
   const [liveLoading, setLiveLoading] = useState(true);
 
   useEffect(() => {
-    if (!signedIn) return;
-    const { accessToken } = getStoredTokens();
-    if (!accessToken) return;
+    if (!signedIn || !accessToken) return;
     const requestToken = accessToken;
     let active = true;
     setLiveLoading(true);
@@ -196,15 +144,22 @@ export default function AppDashboard() {
         const auditRequest = authUser?.permissions?.includes("audit:view")
           ? listWorkspaceAuditLogs(requestToken, { limit: 50 })
           : Promise.resolve({ audit_logs: [] });
+        const can = (permission: string) => authUser?.permissions?.includes(permission);
+        const ledger = can("reports:view") || can("journal:write");
+        const sales = ledger || can("sales:write");
+        let partial = false;
+        function optional<T, F>(request: Promise<T>, fallback: F) {
+          return request.catch(() => { partial = true; return fallback; });
+        }
         const workspaceRequest = Promise.all([
-          listWorkspaceAccounts(requestToken),
-          listWorkspaceJournals(requestToken),
-          listWorkspaceCustomers(requestToken),
-          listWorkspaceInvoices(requestToken),
-          listWorkspaceTransactions(requestToken),
-          listWorkspaceTenants(requestToken),
-          usersRequest,
-          auditRequest,
+          ledger ? optional(listWorkspaceAccounts(requestToken), { accounts: [] }) : { accounts: [] },
+          ledger || can("journal:approve") ? optional(listWorkspaceJournals(requestToken), { journals: [] }) : { journals: [] },
+          sales ? optional(listWorkspaceCustomers(requestToken), { customers: [] }) : { customers: [] },
+          sales ? optional(listWorkspaceInvoices(requestToken), { invoices: [] }) : { invoices: [] },
+          optional(listWorkspaceTransactions(requestToken), { transactions: [] }),
+          optional(listWorkspaceTenants(requestToken), { tenants: [] }),
+          optional(usersRequest, { users: [] }),
+          optional(auditRequest, { audit_logs: [] }),
         ]);
         const [workspaceResult, subscriptionResult] = await Promise.allSettled([
           workspaceRequest,
@@ -229,7 +184,7 @@ export default function AppDashboard() {
           return;
         }
 
-        setLiveDataError("");
+        setLiveDataError(partial ? "Some workspace data could not be loaded. Totals may be incomplete." : "");
         const [
           accountsRes,
           journalsRes,
@@ -254,19 +209,25 @@ export default function AppDashboard() {
         setLiveTenants(fetchedTenants);
         setLiveUsers(fetchedUsers);
 
-        const cashAcc = liveAccounts.find((a) => a.code === "1000");
-        const pettyAcc = liveAccounts.find((a) => a.code === "1030");
+        const cashAcc = liveAccounts.find((a) => a.code === "1000" || /cash on hand|cash book/i.test(a.name));
+        const pettyAcc = liveAccounts.find((a) => a.code === "1030" || /petty/i.test(a.name));
         setCashOnHand(cashAcc ? Number(cashAcc.opening_balance) || 0 : 0);
         setPettyCashBalance(pettyAcc ? Number(pettyAcc.opening_balance) || 0 : 0);
 
-        const cardAccounts = liveAccounts
-          .filter((a) => a.type === "asset" && ["1010", "1020", "1030"].includes(a.code))
+        const preferredCodes = ["1000", "1010", "1020", "1030"];
+        const assetAccounts = liveAccounts.filter((a) => a.type?.toLowerCase() === "asset");
+        const preferredAssets = assetAccounts.filter((a) => preferredCodes.includes(a.code));
+        const fallbackAssets = assetAccounts.filter((a) => !preferredCodes.includes(a.code));
+        const candidateAccounts =
+          assetAccounts.length > 0 ? [...preferredAssets, ...fallbackAssets] : liveAccounts;
+        const cardAccounts = candidateAccounts
+          .slice(0, 4)
           .map((a, idx) => ({
             name: a.name,
             number: a.code,
             balance: Number(a.opening_balance) || 0,
             tone: idx === 0 ? "featured" : "plain",
-            icon: a.code === "1030" ? Wallet : Building2,
+            icon: a.code === "1030" || /petty|cash/i.test(a.name) ? Wallet : Building2,
           }));
         setAccounts(cardAccounts);
 
@@ -360,13 +321,13 @@ export default function AppDashboard() {
             ...prev.Businesses,
             rows: fetchedTenants
               .filter((t) => t.type === "business")
-              .map((t) => [t.name, t.domain || "—", "—", t.status]),
+              .map((t) => [t.name, t.domain || "—", String(fetchedTenants.filter(child => child.parent_id === t.id && child.type === "branch").length), t.status]),
           },
           Branches: {
             ...prev.Branches,
             rows: fetchedTenants
               .filter((t) => t.type === "branch")
-              .map((t) => [t.name, t.domain || "—", "Active", t.status]),
+              .map((t) => [t.name, fetchedTenants.find(parent => parent.id === t.parent_id)?.name || "—", "—", t.status]),
           },
           Users: {
             ...prev.Users,
@@ -417,7 +378,7 @@ export default function AppDashboard() {
     return () => {
       active = false;
     };
-  }, [signedIn, authTenant?.name, authUser?.permissions, authUser?.role]);
+  }, [refreshVersion, signedIn, accessToken, authTenant?.name, authUser?.permissions, authUser?.role]);
   const [search, setSearch] = useState("");
   const [period, setPeriod] = useState("Last 6 months");
   const [activityStatusFilter, setActivityStatusFilter] = useState("All activity");
@@ -485,7 +446,7 @@ export default function AppDashboard() {
           : []))
       .slice(0, 6);
   }, [previewModules, rolePages, search]);
-  const isPlatformRole = role === "Product Owner" || role === "Firm Administrator";
+  const isPlatformRole = role === "Product Owner" || role === "Firm Administrator" || role === "Business Owner";
   const isCashier = role === "Cashier";
   const isSalesperson = role === "Salesperson";
   const workspaceAccessState = getWorkspaceAccessState(
@@ -505,24 +466,92 @@ export default function AppDashboard() {
   }, [activityStatusFilter, filteredActivity, role]);
 
   const activeTitle = activePage === "Dashboard" ? "Overview" : activePage;
-  const chartData = period === "This month" ? weekBars : period === "This year" ? yearBars : monthBars;
+  const { chartData, chartMax, totalExpenses } = useMemo(() => {
+    const now = new Date();
+    const buckets: Array<{ key: string; label: string; incomeRaw: number; expenseRaw: number }> = [];
+
+    if (period === "This month") {
+      for (let w = 1; w <= 4; w += 1) {
+        buckets.push({ key: `W${w}`, label: `Week ${w}`, incomeRaw: 0, expenseRaw: 0 });
+      }
+      for (const item of activity) {
+        const d = new Date(item.date);
+        if (Number.isNaN(d.getTime())) continue;
+        if (d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()) {
+          const weekIdx = Math.min(Math.floor((d.getDate() - 1) / 7), 3);
+          if (item.direction === "in") buckets[weekIdx].incomeRaw += item.amount;
+          else buckets[weekIdx].expenseRaw += item.amount;
+        }
+      }
+    } else {
+      const monthCount = period === "This year" ? 12 : 6;
+      for (let i = monthCount - 1; i >= 0; i -= 1) {
+        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+        const label = d.toLocaleDateString("en-US", { month: "short" });
+        buckets.push({ key, label, incomeRaw: 0, expenseRaw: 0 });
+      }
+      for (const item of activity) {
+        const d = new Date(item.date);
+        if (Number.isNaN(d.getTime())) continue;
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+        const bucket = buckets.find((b) => b.key === key);
+        if (bucket) {
+          if (item.direction === "in") bucket.incomeRaw += item.amount;
+          else bucket.expenseRaw += item.amount;
+        }
+      }
+    }
+
+    const expSum = activity
+      .filter((item) => item.direction === "out")
+      .reduce((sum, item) => sum + item.amount, 0);
+    const maxRaw = Math.max(
+      1,
+      ...buckets.map((b) => Math.max(b.incomeRaw, b.expenseRaw)),
+    );
+    const normalized = buckets.map((b) => ({
+      label: b.label,
+      income: Math.round((b.incomeRaw / maxRaw) * 100),
+      expenses: Math.round((b.expenseRaw / maxRaw) * 100),
+    }));
+    return { chartData: normalized, chartMax: maxRaw, totalExpenses: expSum };
+  }, [activity, period]);
+
+  const formatAxisTick = (value: number) => {
+    if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}m`;
+    if (value >= 1_000) return `${Math.round(value / 1_000)}k`;
+    return String(Math.round(value));
+  };
   const invoiceVatRate = getVatRatePercent() ?? 18;
   const invoiceSubtotal = Math.max(Number(amount) * Number(quantity) - Number(discount), 0);
   const invoiceVat = Math.round((invoiceSubtotal * invoiceVatRate / 100 + Number.EPSILON) * 100) / 100;
   const invoiceTotal = Math.round((invoiceSubtotal + invoiceVat + Number.EPSILON) * 100) / 100;
+
+  useEffect(() => {
+    if (!signedIn || typeof window === "undefined") return;
+    const requestedPage = new URLSearchParams(window.location.search).get("page");
+    if (requestedPage && rolePages.includes(requestedPage)) {
+      setActivePage(requestedPage);
+    } else if (!requestedPage) {
+      setActivePage("Dashboard");
+    }
+  }, [signedIn, rolePages]);
 
   function showPage(label: string) {
     if (!rolePages.includes(label)) {
       setToast(`${role} preview does not include access to ${label}.`);
       return;
     }
-    if (label === "Approval queue") {
-      router.push("/approvals");
+    const targetRoute = getRouteForNavLabel(label);
+    if (targetRoute && targetRoute !== "/") {
+      router.push(targetRoute);
       setMobileNavOpen(false);
       return;
     }
     setActivePage(label);
     setMobileNavOpen(false);
+    router.replace(label === "Dashboard" ? "/" : `/?page=${encodeURIComponent(label)}`);
   }
 
   function openAction(kind: ActionKind) {
@@ -652,6 +681,24 @@ export default function AppDashboard() {
 
   async function saveWorkflowAction(values: Record<string, string>, file: File | null) {
     if (!workflowDialog) return;
+    if (workflowDialog === "business-create" || workflowDialog === "branch-create" || workflowDialog === "subscription-payment") {
+      const token = getStoredTokens().accessToken;
+      if (!token) throw new Error("Sign in to continue.");
+      if (workflowDialog === "subscription-payment") {
+        if (!file || file.size > 5 * 1024 * 1024) throw new Error("Choose a receipt up to 5 MB.");
+        if (!Number.isInteger(Number(values.months)) || Number(values.months) < 1) throw new Error("Enter whole months.");
+        await submitBranchPayment(token, values, file);
+        setToast("Payment submitted for verification.");
+      } else {
+        const created = workflowDialog === "business-create"
+          ? await createWorkspaceTenant(token, "business", values.business.trim())
+          : await createWorkspaceTenant(token, "branch", values.branch.trim(), values.business);
+        setToast(created.name + " created.");
+      }
+      refreshWorkspace(n => n + 1);
+      setWorkflowDialog(null);
+      return;
+    }
     if (file && file.size > 5 * 1024 * 1024) {
       setToast("Choose a file smaller than 5 MB for this preview.");
       return;
@@ -1008,20 +1055,26 @@ export default function AppDashboard() {
     setToast(`Imported ${imported.length} statement row${imported.length === 1 ? "" : "s"} into this preview for review.`);
   }
 
-  function handleRowAction(row: string[]) {
+  async function handleRowAction(row: string[]) {
     const actionLabel = rowActionText(activePage, row, profile.title);
     if (actionLabel === "Deactivate" || actionLabel === "Activate") {
-      const statusIndex = previewModules[activePage].columns.findIndex((column) => column.toLowerCase().includes("status"));
-      setPreviewModules((current) => ({
-        ...current,
-        [activePage]: {
-          ...current[activePage],
-          rows: current[activePage].rows.map((entry) => entry[0] === row[0]
-            ? entry.map((cell, index) => index === statusIndex ? actionLabel === "Deactivate" ? "Inactive" : "Active" : cell)
-            : entry),
-        },
-      }));
-      setToast(`${row[0]} marked ${actionLabel === "Deactivate" ? "inactive" : "active"} in this preview.`);
+      if (activePage !== "Businesses" && activePage !== "Branches") return;
+      const type = activePage === "Branches" ? "branch" : "business";
+      const index = previewModules[activePage].rows.indexOf(row);
+      const target = liveTenants.filter(t => t.type === type)[index];
+      const token = getStoredTokens().accessToken;
+      if (!target || target.name !== row[0] || !token) {
+        setToast("Refresh the organization list and try again.");
+        return;
+      }
+      if (!window.confirm(actionLabel + " " + target.name + "? This changes access for the organization.")) return;
+      try {
+        await setWorkspaceTenantStatus(token, target.id, actionLabel === "Activate" ? "active" : "inactive");
+        refreshWorkspace(n => n + 1);
+        setToast("Organization status updated.");
+      } catch (err) {
+        setToast(err instanceof Error ? err.message : "Could not update status.");
+      }
       return;
     }
     if (actionLabel === "Verify payment") {
@@ -1277,227 +1330,11 @@ export default function AppDashboard() {
     setToast(`${page} preview CSV downloaded. It contains sample data only.`);
   }
 
-  function handleAuthenticated(resp: AuthTokensResponse) {
-    setAuthUser(resp.user);
-    setAuthTenant(resp.tenant);
-    setActivePage("Dashboard");
-    setSearch("");
-    setMobileNavOpen(false);
-    setSearchOpen(false);
-    setNotificationsOpen(false);
-    setDialog(null);
-    setWorkflowDialog(null);
-    setEditingRecord(null);
-    setBillPaymentKey(null);
-    setToast(`Signed in as ${resp.user.email} (${mapApiRoleToUserRole(resp.user.role)})`);
-  }
-
-  async function handleSignOut() {
-    try {
-      await signOutAfterRevocation("workspace", () => {
-        clearStoredTokens();
-        setAuthUser(null);
-        setAuthTenant(null);
-        setActivePage("Dashboard");
-        setSearch("");
-        setActivity(initialActivity);
-        setPreviewModules(moduleRows);
-        setPettyCashBalance(35400);
-        setDialog(null);
-        setWorkflowDialog(null);
-        setWorkflowInitialValues({});
-        setEditingRecord(null);
-        setBillPaymentKey(null);
-        setSearchOpen(false);
-        setNotificationsOpen(false);
-        setToast("");
-      });
-    } catch (error) {
-      setToast(error instanceof Error ? `Sign out failed: ${error.message}` : "Sign out failed.");
-    }
-  }
-
   const pageData = previewModules[activePage];
 
-  if (checkingSession) {
-    return (
-      <div className="auth-page" style={{ alignItems: "center", justifyContent: "center" }}>
-        <p className="auth-api-note">Verifying session...</p>
-      </div>
-    );
-  }
-
-  if (!signedIn) {
-    return <LoginScreen onAuthenticated={handleAuthenticated} />;
-  }
-
   return (
-    <div className={`workspace${mobileNavOpen ? " workspace-nav-open" : ""}`}>
-      {mobileNavOpen && (
-        <button
-          className="mobile-backdrop"
-          type="button"
-          aria-label="Close navigation"
-          onClick={() => setMobileNavOpen(false)}
-        />
-      )}
-
-      <aside className="sidebar">
-        <div className="brand-lockup">
-          <div className="brand-mark" aria-hidden="true">
-            <BookOpen size={19} strokeWidth={2.5} />
-          </div>
-          <div className="brand-name">
-            <span>bookkeeper</span>
-            <small>FINANCE, IN GOOD ORDER</small>
-          </div>
-          <button
-            type="button"
-            className="icon-button sidebar-close"
-            aria-label="Close navigation"
-            onClick={() => setMobileNavOpen(false)}
-          >
-            <X size={18} />
-          </button>
-        </div>
-
-        <div className="workspace-picker">
-          <div className="workspace-avatar">{(authTenant?.name ?? profile.workspace).slice(0, 1).toUpperCase()}</div>
-          <div className="workspace-details">
-            <strong>{authTenant?.name ?? profile.workspace}</strong>
-            <span>{role} · {authTenant?.type ?? "tenant"}</span>
-          </div>
-        </div>
-
-        <nav className="main-navigation" aria-label="Main navigation">
-          {roleNavigation[role].map((section) => (
-            <div className="nav-section" key={section.title}>
-              <p className="nav-section-title">{section.title}</p>
-              {section.items.map(({ label, icon: Icon }) => (
-                <button
-                  type="button"
-                  className={`nav-link${activePage === label ? " active" : ""}`}
-                  key={label}
-                  onClick={() => showPage(label)}
-                  aria-current={activePage === label ? "page" : undefined}
-                >
-                  <Icon size={18} strokeWidth={1.8} />
-                  <span>{label}</span>
-                  {label === "Journal entries" && <span className="nav-count">3</span>}
-                </button>
-              ))}
-            </div>
-          ))}
-        </nav>
-
-        <div className="sidebar-bottom">
-          <div className="help-card">
-            <div className="help-icon"><CircleHelp size={17} /></div>
-            <div>
-              <strong>Need a hand?</strong>
-              <span>Visit the help centre</span>
-            </div>
-          </div>
-        </div>
-      </aside>
-
-      <main className="main-panel">
-        <header className="topbar">
-          <div className="topbar-left">
-            <button
-              type="button"
-              className="icon-button mobile-menu"
-              aria-label="Open navigation"
-              onClick={() => setMobileNavOpen(true)}
-            >
-              <Menu size={20} />
-            </button>
-            <div className="breadcrumb">
-              <span>Workspace</span>
-              <span className="breadcrumb-divider">/</span>
-              <strong>{activeTitle}</strong>
-            </div>
-          </div>
-          <div className="topbar-actions">
-            <div className="global-search-wrap">
-              <label className="global-search">
-                <Search size={17} />
-                <input
-                  ref={searchInputRef}
-                  type="search"
-                  placeholder="Search anything"
-                  value={search}
-                  onFocus={() => setSearchOpen(true)}
-                  onChange={(event) => { setSearch(event.target.value); setSearchOpen(true); }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") {
-                      setSearch("");
-                      setSearchOpen(false);
-                    }
-                  }}
-                  aria-label="Search customers, invoices and transactions"
-                  aria-expanded={searchOpen && Boolean(search.trim())}
-                  aria-controls={searchOpen && search.trim() ? "global-search-results" : undefined}
-                />
-                <kbd>Ctrl K</kbd>
-              </label>
-              {searchOpen && search.trim() && (
-                <div id="global-search-results" className="global-search-results" role="listbox" aria-label="Search results">
-                  {searchResults.length ? searchResults.map(({ page, row, rowIndex }) => (
-                    <button
-                      type="button"
-                      role="option"
-                      key={`${page}-${rowIndex}`}
-                      onClick={() => {
-                        showPage(page);
-                        setSearch("");
-                        setSearchOpen(false);
-                      }}
-                    >
-                      <span><strong>{row[0]}</strong><small>{row.slice(1, 3).join(" · ")}</small></span>
-                      <em>{page}</em>
-                    </button>
-                  )) : <p>No matching records in the pages available to this role.</p>}
-                </div>
-              )}
-            </div>
-            <div className="notification-wrap">
-              <button
-                type="button"
-                className="icon-button notification-button"
-                aria-label="Notifications"
-                aria-expanded={notificationsOpen}
-                onClick={() => setNotificationsOpen((open) => !open)}
-              >
-                <Bell size={18} />
-                <span className="notification-dot" />
-              </button>
-              {notificationsOpen && (
-                <div className="notification-popover">
-                  <strong>You’re all caught up</strong>
-                  <p>New approvals and account alerts will appear here.</p>
-                </div>
-              )}
-            </div>
-            <div className="topbar-divider" />
-            <AccountMenu
-              email={authUser?.email ?? profile.name}
-              roleLabel={role}
-              scopeLabel={authTenant?.name ?? profile.workspace}
-              initials={authUser ? initialsFromEmail(authUser.email) : profile.initials}
-              onOpenSecurity={
-                roleNavigation[role].some((s) => s.items.some((i) => i.label === "Firm settings"))
-                  ? () => showPage("Firm settings")
-                  : roleNavigation[role].some((s) => s.items.some((i) => i.label === "Settings"))
-                    ? () => showPage("Settings")
-                    : undefined
-              }
-              onSignOut={handleSignOut}
-            />
-          </div>
-        </header>
-
-        <div key={activePage} className="page-content page-transition">
+    <>
+      <div key={activePage} className="page-content page-transition">
           {role !== "Product Owner" && workspaceAccessMessage && (
             <div
               role="status"
@@ -1688,12 +1525,12 @@ export default function AppDashboard() {
                     <div>
                       <span className="summary-label">Income</span>
                       <strong>{money(salesTotal)}</strong>
-                      <span className="positive-change"><ArrowUpRight size={13} /> 8.4% <span>vs last month</span></span>
+                      <span className="neutral-change"><span>{period}</span></span>
                     </div>
                     <div>
                       <span className="summary-label">Expenses</span>
-                      <strong>{money(388700)}</strong>
-                      <span className="neutral-change"><span>On track this month</span></span>
+                      <strong>{money(totalExpenses)}</strong>
+                      <span className="neutral-change"><span>{activity.length} recorded transactions</span></span>
                     </div>
                     <div className="chart-legend">
                       <span><i className="legend-income" /> Income</span>
@@ -1702,7 +1539,11 @@ export default function AppDashboard() {
                   </div>
                   <div className="chart" role="img" aria-label={`Income and expenses for ${period.toLowerCase()}`}>
                     <div className="chart-axis">
-                      <span>2.0m</span><span>1.5m</span><span>1.0m</span><span>0.5m</span><span>0</span>
+                      <span>{formatAxisTick(chartMax)}</span>
+                      <span>{formatAxisTick(chartMax * 0.75)}</span>
+                      <span>{formatAxisTick(chartMax * 0.5)}</span>
+                      <span>{formatAxisTick(chartMax * 0.25)}</span>
+                      <span>0</span>
                     </div>
                     <div className="chart-plot">
                       <div className="chart-grid-lines"><i /><i /><i /><i /><i /></div>
@@ -1731,27 +1572,66 @@ export default function AppDashboard() {
                       <MoreHorizontal size={19} />
                     </button>
                   </div>
-                  <div className="account-list">
-                    {accounts.map(({ name, number, balance, tone, icon: Icon }) => (
-                      <div className={`account-item ${tone}`} key={name}>
-                        <div className="account-icon"><Icon size={18} /></div>
-                        <div className="account-copy">
-                          <strong>{name}</strong>
-                          <span>{number}</span>
+                  {liveLoading && accounts.length === 0 ? (
+                    <div className="account-list account-skeleton-list" aria-label="Loading accounts">
+                      {[0, 1, 2].map((idx) => (
+                        <div className="account-skeleton-item" key={idx}>
+                          <span className="account-skeleton-icon" />
+                          <div className="account-skeleton-copy">
+                            <span className="account-skeleton-line wide" />
+                            <span className="account-skeleton-line narrow" />
+                          </div>
+                          <span className="account-skeleton-amount" />
                         </div>
-                        <div className="account-balance">
-                          <strong>{money(balance)}</strong>
-                          <span>Available balance</span>
+                      ))}
+                    </div>
+                  ) : accounts.length > 0 ? (
+                    <div className="account-list">
+                      {accounts.map(({ name, number, balance, tone, icon: Icon }) => (
+                        <div className={`account-item ${tone}`} key={`${number}-${name}`}>
+                          <div className="account-icon"><Icon size={18} /></div>
+                          <div className="account-copy">
+                            <strong>{name}</strong>
+                            <span>{number}</span>
+                          </div>
+                          <div className="account-balance">
+                            <strong>{money(balance)}</strong>
+                            <span>Available balance</span>
+                          </div>
+                          <button className="account-menu" type="button" aria-label={`Open ${name} details`} onClick={() => showPage(name.toLowerCase().includes("petty") ? "Petty cash" : "Bank book")}>
+                            <MoreHorizontal size={16} />
+                          </button>
                         </div>
-                        <button className="account-menu" type="button" aria-label={`Open ${name} details`} onClick={() => showPage(name.toLowerCase().includes("petty") ? "Petty cash" : "Bank book")}>
-                          <MoreHorizontal size={16} />
-                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="accounts-empty">
+                      <div className="accounts-empty-icon">
+                        <Wallet size={20} />
                       </div>
-                    ))}
+                      <strong>No accounts yet</strong>
+                      <p>Add your cash, bank, or petty cash accounts to track balances here.</p>
+                      {canUseAction(role, "chart-account") && (
+                        <button
+                          className="button button-primary accounts-empty-cta"
+                          type="button"
+                          onClick={() => startWorkflow("chart-account")}
+                        >
+                          <Plus size={14} /> Add account
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <div className="accounts-footer">
+                    <button className="text-link account-link" type="button" onClick={() => showPage("Chart of accounts")}>
+                      View all accounts <ArrowRight size={15} />
+                    </button>
+                    {accounts.length > 0 && (
+                      <span className="accounts-count">
+                        {accounts.length} {accounts.length === 1 ? "account" : "accounts"}
+                      </span>
+                    )}
                   </div>
-                  <button className="text-link account-link" type="button" onClick={() => showPage("Chart of accounts")}>
-                    View all accounts <ArrowRight size={15} />
-                  </button>
                 </article>
               </section>}
 
@@ -1825,7 +1705,6 @@ export default function AppDashboard() {
             />
           )}
         </div>
-      </main>
 
       {dialog && (
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
@@ -1946,6 +1825,7 @@ export default function AppDashboard() {
       {workflowDialog && (
         <WorkflowDialog
           action={workflowDialog}
+          tenants={liveTenants}
           initialValues={workflowInitialValues}
           onClose={() => {
             setWorkflowDialog(null);
@@ -1953,16 +1833,16 @@ export default function AppDashboard() {
             setEditingRecord(null);
             setBillPaymentKey(null);
           }}
-          onSubmit={(values, file) => { void saveWorkflowAction(values, file); }}
+          onSubmit={saveWorkflowAction}
         />
       )}
 
-      {authUser?.must_change_password && getStoredTokens().accessToken && (
+      {authUser?.must_change_password && !passwordUpdated && getStoredTokens().accessToken && (
         <ForcePasswordChangeModal
           accessToken={getStoredTokens().accessToken ?? ""}
           email={authUser.email}
           onCompleted={() => {
-            setAuthUser((prev) => (prev ? { ...prev, must_change_password: false } : prev));
+            setPasswordUpdated(true);
             setToast("Password updated. Welcome to Book-Keeper.");
           }}
         />
@@ -1975,7 +1855,7 @@ export default function AppDashboard() {
           <button type="button" aria-label="Dismiss notification" onClick={() => setToast("")}><X size={15} /></button>
         </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -2036,7 +1916,7 @@ function ManagementDashboard({
   onNavigate: (page: string) => void;
 }) {
   const isProductOwner = role === "Product Owner";
-  const isBusinessOwner = tenant?.type === "business";
+  const isBusinessOwner = role === "Business Owner";
 
   const firms = tenants.filter((t) => t.type === "firm");
   const businesses = tenants.filter((t) => t.type === "business");
@@ -2084,10 +1964,10 @@ function ManagementDashboard({
       ]
     : [
         {
-          label: isBusinessOwner ? "Business scope" : "Businesses",
-          amount: loading ? "…" : isBusinessOwner ? "1" : String(businesses.length),
+          label: isBusinessOwner ? "Active branches" : "Businesses",
+          amount: loading ? "…" : isBusinessOwner ? String(branches.filter((branch) => branch.status === "active").length) : String(businesses.length),
           change: isBusinessOwner
-            ? tenant?.name || "Active business"
+            ? "Across your workspace"
             : businesses.length === 0
               ? "None created yet"
               : `${businesses.filter((b) => b.status === "active").length} active`,
@@ -2112,6 +1992,12 @@ function ManagementDashboard({
           iconTone: "peach",
         },
         {
+          ...(isBusinessOwner ? {
+            label: "Pending invitations",
+            amount: loading ? "…" : String(users.filter((user) => user.status === "pending").length),
+            change: "Awaiting acceptance",
+            icon: UsersRound,
+          } : {
           label: "Subscription",
           amount: loading
             ? "…"
@@ -2124,6 +2010,7 @@ function ManagementDashboard({
               : subscription.status
             : "Awaiting plan assignment",
           icon: CreditCard,
+          }),
           iconTone: "rose",
         },
       ];
@@ -2172,14 +2059,14 @@ function ManagementDashboard({
             type="button"
             className="button button-primary"
             onClick={() =>
-              onNavigate(isProductOwner ? "Firms" : isBusinessOwner ? "Branches" : "Businesses")
+              onNavigate(isProductOwner ? "Firms" : isBusinessOwner ? "Users" : "Businesses")
             }
           >
-            <Plus size={16} />{" "}
+            {isBusinessOwner ? <UsersRound size={16} /> : <Plus size={16} />}{" "}
             {isProductOwner
               ? "Create firm"
               : isBusinessOwner
-                ? "Create branch"
+                ? "Manage users"
                 : "Create business"}
           </button>
         </div>
@@ -2187,7 +2074,7 @@ function ManagementDashboard({
 
       <div
         className="metrics-grid management-metrics"
-        aria-label={isProductOwner ? "Platform summary" : "Firm summary"}
+        aria-label={isProductOwner ? "Platform summary" : isBusinessOwner ? "Business summary" : "Firm summary"}
       >
         {summary.map((item) => (
           <MetricCard key={item.label} {...item} />
@@ -2278,6 +2165,23 @@ function ManagementDashboard({
           )}
         </article>
 
+        {isBusinessOwner ? (
+          <article className="card management-watch-card">
+            <div className="card-heading">
+              <div>
+                <span className="section-kicker">OPERATIONS</span>
+                <h2>Review business activity</h2>
+              </div>
+            </div>
+            <div className="grid gap-3">
+              {["Approval queue", "Reports", "Audit log"].map((page) => (
+                <button key={page} type="button" className="button button-secondary justify-between" onClick={() => onNavigate(page)}>
+                  {page} <ArrowRight size={15} />
+                </button>
+              ))}
+            </div>
+          </article>
+        ) : (
         <article className="card management-watch-card">
           <div className="card-heading">
             <div>
@@ -2337,6 +2241,7 @@ function ManagementDashboard({
             <ArrowRight size={15} />
           </button>
         </article>
+        )}
       </div>
     </section>
   );
@@ -2424,16 +2329,20 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 function WorkflowDialog({
+  tenants,
   action,
   initialValues,
   onClose,
   onSubmit,
 }: {
+  tenants: AuthTenant[];
   action: WorkflowAction;
   initialValues?: Record<string, string>;
   onClose: () => void;
-  onSubmit: (values: Record<string, string>, file: File | null) => void;
+  onSubmit: (values: Record<string, string>, file: File | null) => Promise<void>;
 }) {
+  const live = ["business-create", "branch-create", "subscription-payment"].includes(action);
+  const [saving, setSaving] = useState(false);
   const spec = workflowSpecs[action];
   const [values, setValues] = useState<Record<string, string>>(() => ({
     ...Object.fromEntries(spec.fields.filter((field) => field.type === "date").map((field) => [field.key, toLocalDateInputValue()])),
@@ -2442,7 +2351,7 @@ function WorkflowDialog({
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState("");
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const missing = spec.fields.find((field) => field.required && (field.type === "file" ? !file : !values[field.key]?.trim()));
     if (missing) {
@@ -2492,7 +2401,11 @@ function WorkflowDialog({
         return;
     }
 
-    onSubmit(values, file);
+    if (saving) return;
+    setSaving(true);
+    try { await onSubmit(values, file); }
+    catch (e) { setError(e instanceof Error ? e.message : "Save failed."); }
+    finally { setSaving(false); }
   }
 
   return (
@@ -2502,13 +2415,13 @@ function WorkflowDialog({
         <section className="modal workflow-modal" role="dialog" aria-modal="true" aria-labelledby="workflow-title">
           <div className="modal-heading">
             <div>
-              <span className="section-kicker">LOCAL MVP PREVIEW</span>
+              <span className="section-kicker">{live ? "WORKSPACE" : "LOCAL MVP PREVIEW"}</span>
               <h2 id="workflow-title">{spec.title}</h2>
             </div>
             <button type="button" className="icon-button" aria-label="Close dialog" onClick={onClose}><X size={19} /></button>
           </div>
           <p className="modal-description">
-            {action === "customer-edit" || action === "supplier-edit"
+            {live ? "This change will be saved to your workspace." : action === "customer-edit" || action === "supplier-edit"
               ? "Changes apply to this browser preview only and are not saved to a server."
               : action === "invoice-payment" || action === "bill-payment"
                 ? "Record the payment in this browser preview. It updates the sample balance only; nothing is sent to a server or ledger."
@@ -2524,7 +2437,8 @@ function WorkflowDialog({
                       ariaLabel={field.label}
                       value={values[field.key] ?? ""}
                       placeholder={`Select ${field.label.toLowerCase()}`}
-                      options={field.options ?? []}
+                      options={live ? tenants.filter(t => t.type === field.key && t.status === "active")
+                        .map(t => ({value:t.id, label:[tenants.find(parent => parent.id === t.parent_id)?.name,t.name].filter(Boolean).join(" / ")})) : field.options ?? []}
                       onChange={(next) => setValues((current) => ({ ...current, [field.key]: next }))}
                       variant="form"
                     />
@@ -2560,12 +2474,12 @@ function WorkflowDialog({
             {error && <p className="form-error" role="alert">{error}</p>}
             <div className="preview-warning">
               <ShieldCheck size={16} />
-              <span>Preview only · attachments and records stay in this browser and are not uploaded.</span>
+              <span>{live ? "Check the details before saving." : "Preview only · attachments and records stay in this browser and are not uploaded."}</span>
             </div>
             <div className="modal-actions">
               <button type="button" className="button button-secondary" onClick={onClose}>Cancel</button>
-              <button type="submit" className="button button-primary">
-                {action === "customer-edit" || action === "supplier-edit" ? "Save profile"
+              <button type="submit" disabled={saving} className="button button-primary">
+                {saving ? "Saving…" : live ? spec.title : action === "customer-edit" || action === "supplier-edit" ? "Save profile"
                   : action === "bill-payment" || action === "invoice-payment" ? "Record payment"
                     : "Save preview record"}
               </button>
