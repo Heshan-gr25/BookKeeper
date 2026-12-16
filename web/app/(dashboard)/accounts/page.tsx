@@ -1,6 +1,6 @@
 "use client";
 
-import { Plus, Search, X } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import {
@@ -10,11 +10,22 @@ import {
 } from "@/hooks/use-workspace-queries";
 import type { WorkspaceAccountItem } from "@/lib/api/types";
 import type { CreateAccountPayload } from "@/lib/api/workspace";
-import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
-import { Button, Card, Input, PageHeader, StatusBadge } from "@/components/ui/primitives";
+import {
+  LedgerFilters,
+  LedgerRecords,
+  useLedgerFilters,
+} from "@/components/branch/ledger-records";
+import type { DataTableColumn } from "@/components/ui/data-table";
+import {
+  Button,
+  Card,
+  Input,
+  PageHeader,
+  StatusBadge,
+} from "@/components/ui/primitives";
 import { CustomSelect } from "@/components/ui/custom-select";
 import { ResponsiveModal } from "@/components/ui/responsive-modal";
-import { formatLKR } from "@/components/admin/admin-types";
+import { financialValue } from "@/features/workspace/branch-books";
 
 const PAGE_SIZE = 25;
 
@@ -25,21 +36,24 @@ export default function AccountsPage() {
       user?.permissions?.includes("accounts:manage")) ??
     false;
 
-  const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
-  const [offset, setOffset] = useState(0);
+  const filters = useLedgerFilters();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
-  const [accountType, setAccountType] = useState<CreateAccountPayload["type"]>("asset");
+  const [accountType, setAccountType] =
+    useState<CreateAccountPayload["type"]>("asset");
   const [openingBalance, setOpeningBalance] = useState("0.00");
-  const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<{
+    kind: "ok" | "err";
+    text: string;
+  } | null>(null);
 
   const query = useWorkspaceAccounts(accessToken, {
     limit: PAGE_SIZE,
-    offset,
-    search: search || undefined,
-    status: typeFilter || undefined,
+    offset: filters.offset,
+    search: filters.search || undefined,
+    status: filters.status || undefined,
   });
 
   const createMutation = useCreateWorkspaceAccountMutation(accessToken);
@@ -93,26 +107,37 @@ export default function AccountsPage() {
         accessorKey: "code",
         header: "Code",
         cell: ({ row }) => (
-          <span className="font-mono text-xs font-semibold text-[#16261e]">{row.original.code}</span>
+          <span className="font-mono text-xs font-semibold text-[#16261e]">
+            {row.original.code}
+          </span>
         ),
       },
       { accessorKey: "name", header: "Account name" },
       {
         accessorKey: "type",
         header: "Type",
-        cell: ({ row }) => <span className="capitalize text-[#4a5c53]">{row.original.type}</span>,
+        cell: ({ row }) => (
+          <span className="capitalize text-[#4a5c53]">{row.original.type}</span>
+        ),
       },
       {
         accessorKey: "opening_balance",
         header: "Opening balance",
+        align: "right",
         cell: ({ row }) => (
-          <span className="font-mono text-xs">{formatLKR(row.original.opening_balance)}</span>
+          <span className="font-mono text-xs">
+            {financialValue(row.original.opening_balance)}
+          </span>
         ),
       },
       {
         accessorKey: "is_active",
         header: "Status",
-        cell: ({ row }) => <StatusBadge status={row.original.is_active ? "active" : "inactive"} />,
+        cell: ({ row }) => (
+          <StatusBadge
+            status={row.original.is_active ? "active" : "inactive"}
+          />
+        ),
       },
       ...(canWrite
         ? [
@@ -123,6 +148,10 @@ export default function AccountsPage() {
                 <button
                   type="button"
                   disabled={updateMutation.isPending}
+                  aria-label={
+                    (row.original.is_active ? "Deactivate " : "Activate ") +
+                    row.original.code
+                  }
                   onClick={() => handleToggleActive(row.original)}
                   className="rounded-lg border border-[#d6e2dc] px-2.5 py-1 text-xs font-medium text-[#16261e] hover:bg-[#f5f8f6] disabled:opacity-50"
                 >
@@ -133,19 +162,25 @@ export default function AccountsPage() {
           ]
         : []),
     ],
-    [canWrite, updateMutation.isPending]
+    [canWrite, updateMutation.isPending],
   );
 
   const pagination = query.data?.pagination;
 
   return (
-    <div className="space-y-5">
+    <div className="mx-auto min-w-0 max-w-screen-2xl space-y-5 [overflow-wrap:anywhere]">
       <PageHeader
         title="Chart of accounts"
         subtitle="Manage branch posting accounts used by journal entries and financial reports."
         actions={
           canWrite ? (
-            <Button variant="primary" onClick={() => setDrawerOpen(true)}>
+            <Button
+              variant="primary"
+              onClick={() => {
+                setFeedback(null);
+                setDrawerOpen(true);
+              }}
+            >
               <Plus className="mr-1.5 h-4 w-4" />
               New account
             </Button>
@@ -153,8 +188,9 @@ export default function AccountsPage() {
         }
       />
 
-      {feedback && (
+      {feedback && !drawerOpen && (
         <Card
+          role={feedback.kind === "ok" ? "status" : "alert"}
           className={
             feedback.kind === "ok"
               ? "border-[#ccebd9] bg-[#e9f6ef] py-2.5 text-xs font-medium text-[#056b4b]"
@@ -165,27 +201,26 @@ export default function AccountsPage() {
         </Card>
       )}
 
-      <Card>
-        <div className="mb-4 flex flex-wrap items-center gap-3">
-          <div className="relative min-w-[220px] flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#829089]" />
-            <Input
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setOffset(0);
-              }}
-              placeholder="Search by account code or name..."
-              className="pl-9"
-            />
-          </div>
-          <div className="w-[180px]">
+      <Card className="min-w-0">
+        <LedgerFilters
+          filters={filters}
+          statusLabel="Account status"
+          label="Search by account code or name"
+          options={[
+            { value: "", label: "All statuses" },
+            { value: "active", label: "Active" },
+            { value: "inactive", label: "Inactive" },
+          ]}
+          extraActive={!!typeFilter}
+          onClear={() => setTypeFilter("")}
+        >
+          <div className="min-w-0 flex-[1_1_12rem] space-y-1.5">
+            <span className="block">Type on this page</span>
             <CustomSelect
+              variant="form"
+              ariaLabel="Type on this page"
               value={typeFilter}
-              onChange={(val) => {
-                setTypeFilter(val);
-                setOffset(0);
-              }}
+              onChange={setTypeFilter}
               options={[
                 { value: "", label: "All types" },
                 { value: "asset", label: "Asset" },
@@ -197,23 +232,21 @@ export default function AccountsPage() {
               ]}
             />
           </div>
-        </div>
-
-        <DataTable
+        </LedgerFilters>
+        <LedgerRecords
+          amount={(row) => row.opening_balance}
           columns={columns}
-          data={query.data?.accounts ?? []}
-          loading={query.isLoading}
-          emptyTitle="No accounts found"
-          serverPagination={
-            pagination
-              ? {
-                  total: pagination.total,
-                  limit: pagination.limit,
-                  offset: pagination.offset,
-                  onPageChange: setOffset,
-                }
-              : undefined
-          }
+          rows={(query.data?.accounts ?? []).filter(
+            (account) => !typeFilter || account.type === typeFilter,
+          )}
+          label="accounts"
+          loading={query.isLoading || filters.search !== filters.text}
+          error={query.error}
+          retry={() => void query.refetch()}
+          filtered={Boolean(filters.search || filters.status || typeFilter)}
+          page={pagination}
+          onPage={filters.setOffset}
+          pageFilter={!!typeFilter}
         />
       </Card>
 
@@ -224,9 +257,20 @@ export default function AccountsPage() {
         subtitle="Add an account to your chart of accounts."
       >
         <form onSubmit={handleCreate} className="space-y-4">
+          {feedback?.kind === "err" && (
+            <p role="alert" className="text-sm [overflow-wrap:anywhere]">
+              {feedback.text}
+            </p>
+          )}
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">Account code</label>
+            <label
+              htmlFor="code"
+              className="mb-1 block text-xs font-semibold text-[#4a5c53]"
+            >
+              Account code
+            </label>
             <Input
+              id="code"
               required
               value={code}
               onChange={(e) => setCode(e.target.value)}
@@ -234,8 +278,14 @@ export default function AccountsPage() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">Account name</label>
+            <label
+              htmlFor="name"
+              className="mb-1 block text-xs font-semibold text-[#4a5c53]"
+            >
+              Account name
+            </label>
             <Input
+              id="name"
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -243,10 +293,16 @@ export default function AccountsPage() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">Account type</label>
+            <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">
+              Account type
+            </label>
             <CustomSelect
+              ariaLabel="Account type"
+              variant="form"
               value={accountType}
-              onChange={(val) => setAccountType(val as CreateAccountPayload["type"])}
+              onChange={(val) =>
+                setAccountType(val as CreateAccountPayload["type"])
+              }
               options={[
                 { value: "asset", label: "Asset" },
                 { value: "liability", label: "Liability" },
@@ -258,10 +314,14 @@ export default function AccountsPage() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">
+            <label
+              htmlFor="openingBalance"
+              className="mb-1 block text-xs font-semibold text-[#4a5c53]"
+            >
               Opening balance (LKR)
             </label>
             <Input
+              id="openingBalance"
               type="number"
               step="0.01"
               value={openingBalance}
@@ -277,7 +337,11 @@ export default function AccountsPage() {
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={createMutation.isPending} className="h-11 sm:h-auto">
+            <Button
+              type="submit"
+              disabled={createMutation.isPending}
+              className="h-11 sm:h-auto"
+            >
               {createMutation.isPending ? "Saving..." : "Create account"}
             </Button>
           </div>

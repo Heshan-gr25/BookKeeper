@@ -1,8 +1,13 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { X } from "lucide-react";
-import { getWorkspaceJournalById, listWorkspaceTenants } from "@/lib/api/workspace";
+import { LedgerRecords } from "@/components/branch/ledger-records";
+import { approvalPage } from "@/features/workspace/ledger-view";
+import { financialValue } from "@/features/workspace/branch-books";
+import {
+  getWorkspaceJournalById,
+  listWorkspaceTenants,
+} from "@/lib/api/workspace";
 import { CustomSelect } from "@/components/ui/custom-select";
 import { useMemo, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
@@ -17,10 +22,19 @@ import {
   useWorkspaceSubscription,
 } from "@/hooks/use-workspace-queries";
 import type { ApprovalRequestItem } from "@/lib/api/types";
-import { getWorkspaceAccessMessage, getWorkspaceAccessState } from "@/lib/subscription-access";
-import { Button, Card, PageHeader, StatusBadge } from "@/components/ui/primitives";
+import {
+  getWorkspaceAccessMessage,
+  getWorkspaceAccessState,
+} from "@/lib/subscription-access";
+import {
+  Button,
+  Card,
+  Input,
+  PageHeader,
+  StatusBadge,
+} from "@/components/ui/primitives";
 import { Drawer } from "@/components/ui/drawer";
-import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
+import type { DataTableColumn } from "@/components/ui/data-table";
 
 const SELF_APPROVAL_ROLES = ["product_owner", "firm_admin", "branch_admin"];
 
@@ -31,22 +45,39 @@ function errorMessage(error: Error | null | undefined): string | null {
 export default function ApprovalsPage() {
   const { accessToken, user } = useWorkspaceSession();
   const canApprove = user?.permissions?.includes("journal:approve") ?? false;
-  const manager = user?.role === "firm_admin" || user?.role === "business_owner";
+  const manager =
+    user?.role === "firm_admin" || user?.role === "business_owner";
+  const [search, setSearch] = useState("");
+  const [offset, setOffset] = useState(0);
   const [selection, select] = useState("");
   const [stateTab, setStateTab] = useState<string>("all");
-  const [inspectingJournalId, setInspectingJournalId] = useState<string | null>(null);
+  const [inspectingJournalId, setInspectingJournalId] = useState<string | null>(
+    null,
+  );
   const tree = useQuery({
-    queryKey: ["workspace","approval-branches",user?.tenant_id,user?.id],
+    queryKey: ["workspace", "approval-branches", user?.tenant_id, user?.id],
     queryFn: () => listWorkspaceTenants(accessToken!),
     enabled: manager && Boolean(accessToken),
   });
-  const branches = (tree.data?.tenants ?? []).filter(t => t.type === "branch" && t.status === "active");
-  const branchId = manager ? branches.find(t => t.id === selection)?.id : undefined;
-  const approvalsQuery = useWorkspaceApprovals(accessToken, canApprove && (!manager || !!branchId), branchId);
-  const accountsQuery = useWorkspaceAccounts(accessToken, { limit: 200, offset: 0 });
+  const branches = (tree.data?.tenants ?? []).filter(
+    (t) => t.type === "branch" && t.status === "active",
+  );
+  const branchId = manager
+    ? branches.find((t) => t.id === selection)?.id
+    : undefined;
+  const approvalsQuery = useWorkspaceApprovals(
+    accessToken,
+    canApprove && (!manager || !!branchId),
+    branchId,
+  );
+  const accountsQuery = useWorkspaceAccounts(accessToken, {
+    limit: 200,
+    offset: 0,
+  });
   const journalDetailQuery = useQuery({
     queryKey: ["workspace", "journal-detail", inspectingJournalId, branchId],
-    queryFn: () => getWorkspaceJournalById(accessToken!, inspectingJournalId!, branchId),
+    queryFn: () =>
+      getWorkspaceJournalById(accessToken!, inspectingJournalId!, branchId),
     enabled: Boolean(accessToken) && Boolean(inspectingJournalId),
   });
   const subscriptionQuery = useWorkspaceSubscription(accessToken, branchId);
@@ -74,17 +105,14 @@ export default function ApprovalsPage() {
   ];
   const mutationError = mutationErrors.find((error) => error !== null);
   const accessMutationErrors = mutationErrors.filter((error) => {
-    if (!error || typeof error !== "object" || !("status" in error)) return false;
+    if (!error || typeof error !== "object" || !("status" in error))
+      return false;
     return error.status === 402 || error.status === 403;
   });
   const accessState = getWorkspaceAccessState(
     subscriptionQuery.data,
-    [
-      subscriptionQuery.error,
-      approvalsQuery.error,
-      ...accessMutationErrors,
-    ],
-    subscriptionQuery.isLoading || !accessToken
+    [subscriptionQuery.error, approvalsQuery.error, ...accessMutationErrors],
+    subscriptionQuery.isLoading || !accessToken,
   );
   const accessMessage = getWorkspaceAccessMessage(accessState);
 
@@ -96,6 +124,7 @@ export default function ApprovalsPage() {
         cell: ({ row }) => (
           <button
             type="button"
+            aria-label={`Inspect journal ${row.original.entity_id.slice(0, 8)}`}
             onClick={() => setInspectingJournalId(row.original.entity_id)}
             className="font-mono text-xs font-semibold text-[#07865e] hover:underline"
           >
@@ -120,8 +149,11 @@ export default function ApprovalsPage() {
       {
         accessorKey: "amount_lkr",
         header: "Amount",
+        align: "right",
         cell: ({ row }) => (
-          <span className="font-mono text-xs">LKR {row.original.amount_lkr}</span>
+          <span className="font-mono text-xs">
+            {financialValue(row.original.amount_lkr)}
+          </span>
         ),
       },
       {
@@ -147,7 +179,8 @@ export default function ApprovalsPage() {
           const item = row.original;
           const state = item.state.toLowerCase();
           const isSubmitter = item.submitted_by === user?.id;
-          const canApproveItem = canApprove && (!isSubmitter || isPrivilegedSubmitter);
+          const canApproveItem =
+            canApprove && (!isSubmitter || isPrivilegedSubmitter);
           const actions = [];
 
           if (state === "pending_approval" && canApprove) {
@@ -157,11 +190,13 @@ export default function ApprovalsPage() {
                   key="approve"
                   size="sm"
                   variant="primary"
-                  disabled={mutationPending || !accessState.canUseApprovalWorkflow}
+                  disabled={
+                    mutationPending || !accessState.canUseApprovalWorkflow
+                  }
                   onClick={() => approve.mutate(item.id)}
                 >
                   Approve
-                </Button>
+                </Button>,
               );
             }
             actions.push(
@@ -169,14 +204,22 @@ export default function ApprovalsPage() {
                 key="reject"
                 size="sm"
                 variant="danger"
-                disabled={mutationPending || !accessState.canUseApprovalWorkflow}
+                disabled={
+                  mutationPending || !accessState.canUseApprovalWorkflow
+                }
                 onClick={() => {
-                  const reason = window.prompt("Why are you rejecting this journal?");
-                  if (reason?.trim()) reject.mutate({ approvalId: item.id, reason: reason.trim() });
+                  const reason = window.prompt(
+                    "Why are you rejecting this journal?",
+                  );
+                  if (reason?.trim())
+                    reject.mutate({
+                      approvalId: item.id,
+                      reason: reason.trim(),
+                    });
                 }}
               >
                 Reject
-              </Button>
+              </Button>,
             );
           }
 
@@ -186,11 +229,13 @@ export default function ApprovalsPage() {
                 key="post"
                 size="sm"
                 variant="primary"
-                disabled={mutationPending || !accessState.canUseApprovalWorkflow}
+                disabled={
+                  mutationPending || !accessState.canUseApprovalWorkflow
+                }
                 onClick={() => post.mutate(item.id)}
               >
                 Post
-              </Button>
+              </Button>,
             );
           }
 
@@ -204,11 +249,13 @@ export default function ApprovalsPage() {
                 key="cancel"
                 size="sm"
                 variant="secondary"
-                disabled={mutationPending || !accessState.canUseApprovalWorkflow}
+                disabled={
+                  mutationPending || !accessState.canUseApprovalWorkflow
+                }
                 onClick={() => cancel.mutate(item.id)}
               >
                 Cancel
-              </Button>
+              </Button>,
             );
           }
 
@@ -218,16 +265,26 @@ export default function ApprovalsPage() {
                 key="resubmit"
                 size="sm"
                 variant="primary"
-                disabled={mutationPending || !accessState.canUseApprovalWorkflow}
+                disabled={
+                  mutationPending || !accessState.canUseApprovalWorkflow
+                }
                 onClick={() => resubmit.mutate(item.id)}
               >
                 Resubmit
-              </Button>
+              </Button>,
             );
           }
 
-          if (actions.length === 0 && state === "pending_approval" && isSubmitter) {
-            return <span className="text-xs text-[#6b7d73]">Awaiting another reviewer</span>;
+          if (
+            actions.length === 0 &&
+            state === "pending_approval" &&
+            isSubmitter
+          ) {
+            return (
+              <span className="text-xs text-[#6b7d73]">
+                Awaiting another reviewer
+              </span>
+            );
           }
 
           return actions.length > 0 ? (
@@ -251,16 +308,22 @@ export default function ApprovalsPage() {
       reject,
       resubmit,
       user?.id,
-    ]
+    ],
   );
 
+  const { rows, page, filtered } = approvalPage(
+    approvalsQuery.data?.approvals ?? [],
+    stateTab,
+    search,
+    offset,
+  );
   const queryError = errorMessage(approvalsQuery.error);
   const actionError = errorMessage(mutationError);
   const visibleError = accessMessage ?? actionError ?? queryError;
 
   if (!canApprove) {
     return (
-      <div className="space-y-5">
+      <div className="mx-auto min-w-0 max-w-screen-2xl space-y-5 [overflow-wrap:anywhere]">
         <PageHeader title="Approval queue" />
         <Card className="border-[#fecaca] bg-[#fef2f2] py-3" role="alert">
           <p className="text-sm text-[#b91c1c]">
@@ -272,67 +335,148 @@ export default function ApprovalsPage() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="mx-auto min-w-0 max-w-screen-2xl space-y-5 [overflow-wrap:anywhere]">
       <PageHeader
         title="Approval queue"
         subtitle="Review journal entries before they are posted to the ledger."
       />
-      {manager && <CustomSelect ariaLabel="Approval branch" variant="form" value={branchId ?? ""} disabled={mutationPending}
-        placeholder={tree.isError ? "Could not load branches" : tree.isLoading ? "Loading branches…" : branches.length ? "Select a branch" : "No active branches"}
-        onChange={select} options={branches.map(t => ({value:t.id,label:t.name}))} />}
+      {manager && (
+        <CustomSelect
+          className="[&_.bk-select-menu]:min-w-full! [&_.bk-select-menu]:w-full! [&_.bk-select-option-label]:whitespace-normal! [&_.bk-select-option-label]:[overflow-wrap:anywhere]" ariaLabel="Approval branch"
+          variant="form"
+          value={branchId ?? ""}
+          disabled={mutationPending}
+          placeholder={
+            tree.isError
+              ? "Could not load branches"
+              : tree.isLoading
+                ? "Loading branches…"
+                : branches.length
+                  ? "Select a branch"
+                  : "No active branches"
+          }
+          onChange={(id) => {
+            select(id);
+            setOffset(0);
+            setSearch("");
+          }}
+          options={branches.map((t) => ({ value: t.id, label: t.name }))}
+        />
+      )}
       <Card className="border-[#ccebd9] bg-[#f6fbf8] py-3">
         <p className="text-xs leading-5 text-[#4a5c53]">
-          Only posted entries affect the general ledger. Rejected entries return to draft; posted
-          entries are immutable and must be corrected with a reversal.
+          Only posted entries affect the general ledger. Review the journal
+          lines before acting. Posted entries require a reversal to correct.
         </p>
       </Card>
       {visibleError && (
         <Card className="border-[#fecaca] bg-[#fef2f2] py-3" role="alert">
           <p className="text-sm text-[#b91c1c]">{visibleError}</p>
           {queryError && (
-            <Button className="mt-2" size="sm" onClick={() => void approvalsQuery.refetch()}>
+            <Button
+              className="mt-2"
+              size="sm"
+              onClick={() => void approvalsQuery.refetch()}
+            >
               Try again
             </Button>
           )}
         </Card>
       )}
-      <div className="flex flex-wrap gap-2">
-        {(
-          [
-            ["all", "All"],
-            ["pending_approval", "Pending"],
-            ["approved", "Approved"],
-            ["rejected", "Rejected"],
-            ["posted", "Posted"],
-          ] as const
-        ).map(([val, label]) => (
-          <button
-            key={val}
-            type="button"
-            onClick={() => setStateTab(val)}
-            className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
-              stateTab === val
-                ? "bg-[#07865e] text-white"
-                : "border border-[#e2eae5] bg-white text-[#4a5c53] hover:bg-[#f5f8f6]"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      <Card>
-        {(!manager || branchId) && !approvalsQuery.isError && (
-          <DataTable
-            columns={columns}
-            data={(approvalsQuery.data?.approvals ?? []).filter(
-              (a) => stateTab === "all" || a.state === stateTab
-            )}
-            loading={approvalsQuery.isLoading}
-            emptyTitle="No journal approvals"
-            emptyDescription="Journal entries awaiting review will appear here."
-          />
-        )}
-      </Card>
+      {manager && !branchId ? (
+        <Card>
+          <p role="status">
+            {tree.isLoading
+              ? "Loading branches…"
+              : tree.isError
+                ? "Could not load branches."
+                : branches.length
+                  ? "Select a branch to review its approval requests."
+                  : "No active branches available."}
+          </p>
+          {tree.isError && (
+            <Button variant="secondary" onClick={() => void tree.refetch()}>
+              Retry branches
+            </Button>
+          )}
+        </Card>
+      ) : (
+        !approvalsQuery.isError && (
+          <Card className="min-w-0 space-y-4">
+            <div className="flex flex-wrap gap-3 items-end">
+              <label className="flex-auto min-w-0 space-y-1.5 text-xs font-semibold">
+                <span className="block">
+                  Search loaded requests by journal ID or description
+                </span>
+                <Input
+                  type="search"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setOffset(0);
+                  }}
+                  className="min-h-11"
+                />
+              </label>
+              {(search || stateTab !== "all") && (
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setSearch("");
+                    setStateTab("all");
+                    setOffset(0);
+                  }}
+                >
+                  Clear filters
+                </Button>
+              )}
+            </div>
+            <div
+              role="group"
+              aria-label="Approval status"
+              className="flex flex-wrap gap-2"
+            >
+              {(
+                [
+                  ["all", "All"],
+                  ["pending_approval", "Pending"],
+                  ["approved", "Approved"],
+                  ["rejected", "Rejected"],
+                  ["posted", "Posted"],
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  aria-pressed={stateTab === val}
+                  onClick={() => {
+                    setStateTab(val);
+                    setOffset(0);
+                  }}
+                  className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
+                    stateTab === val
+                      ? "bg-[#07865e] text-white"
+                      : "border border-[#e2eae5] bg-white text-[#4a5c53] hover:bg-[#f5f8f6]"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <LedgerRecords
+              amount={(row) => row.amount_lkr}
+              loadedRows={filtered}
+              columns={columns}
+              rows={rows}
+              label="loaded approval requests"
+              loading={approvalsQuery.isLoading}
+              filtered={Boolean(search || stateTab !== "all")}
+              page={page}
+              onPage={setOffset}
+            />
+          </Card>
+        )
+      )}
 
       <Drawer
         open={Boolean(inspectingJournalId)}
@@ -341,7 +485,9 @@ export default function ApprovalsPage() {
         subtitle={inspectingJournalId ?? undefined}
       >
         {journalDetailQuery.isLoading ? (
-          <p className="text-sm text-[#6b7d73]">Loading journal lines...</p>
+          <p role="status" className="text-sm text-[#6b7d73]">
+            Loading journal lines...
+          </p>
         ) : journalDetailQuery.data ? (
           <div className="space-y-4">
             <div className="space-y-1 rounded-xl bg-[#f5f8f6] p-3.5 text-xs">
@@ -351,10 +497,13 @@ export default function ApprovalsPage() {
                   {journalDetailQuery.data.state.replace(/_/g, " ")}
                 </span>
               </p>
-              <p className="text-[#4a5c53]">{journalDetailQuery.data.description}</p>
+              <p className="text-[#4a5c53]">
+                {journalDetailQuery.data.description}
+              </p>
             </div>
-            <div className="overflow-x-auto rounded-xl border border-[#e8eeea]">
-              <table className="w-full text-left text-xs">
+            <div className="@container/lines overflow-x-auto rounded-xl border border-[#e8eeea]">
+              <h3 className="sr-only">Journal lines</h3>
+              <table className="w-full text-left text-xs tabular-nums @max-sm/lines:block @max-sm/lines:[&_thead]:sr-only @max-sm/lines:[&_tbody]:block @max-sm/lines:[&_tr]:grid @max-sm/lines:[&_tr]:grid-cols-1 @max-sm/lines:[&_td]:flex @max-sm/lines:[&_td]:justify-between @max-sm/lines:[&_td]:gap-2">
                 <thead className="bg-[#f5f8f6] font-semibold text-[#4a5c53]">
                   <tr>
                     <th className="px-3 py-2">Account</th>
@@ -365,18 +514,36 @@ export default function ApprovalsPage() {
                 <tbody className="divide-y divide-[#eef3f0]">
                   {(journalDetailQuery.data.line_items ?? []).map((line) => {
                     const acct = (accountsQuery.data?.accounts ?? []).find(
-                      (a) => a.id === line.account_id
+                      (a) => a.id === line.account_id,
                     );
                     return (
                       <tr key={line.id}>
                         <td className="px-3 py-2 text-[#16261e]">
-                          {acct ? `${acct.code} · ${acct.name}` : line.account_id.slice(0, 8)}
+                          {acct
+                            ? `${acct.code} · ${acct.name}`
+                            : line.account_id.slice(0, 8)}
                         </td>
                         <td className="px-3 py-2 text-right font-mono">
-                          {line.debit_credit === "debit" ? `LKR ${line.amount}` : "—"}
+                          <span
+                            aria-hidden="true"
+                            className="hidden @max-sm/lines:block"
+                          >
+                            Debit
+                          </span>
+                          {line.debit_credit === "debit"
+                            ? financialValue(line.amount)
+                            : "—"}
                         </td>
                         <td className="px-3 py-2 text-right font-mono">
-                          {line.debit_credit === "credit" ? `LKR ${line.amount}` : "—"}
+                          <span
+                            aria-hidden="true"
+                            className="hidden @max-sm/lines:block"
+                          >
+                            Credit
+                          </span>
+                          {line.debit_credit === "credit"
+                            ? financialValue(line.amount)
+                            : "—"}
                         </td>
                       </tr>
                     );
@@ -386,7 +553,17 @@ export default function ApprovalsPage() {
             </div>
           </div>
         ) : (
-          <p className="text-sm text-[#b91c1c]">Could not load journal details.</p>
+          <div role="alert">
+            <p className="text-sm text-[#b91c1c]">
+              Could not load journal details.
+            </p>
+            <Button
+              variant="secondary"
+              onClick={() => void journalDetailQuery.refetch()}
+            >
+              Retry details
+            </Button>
+          </div>
         )}
       </Drawer>
     </div>

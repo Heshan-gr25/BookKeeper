@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Plus, Search } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import {
@@ -14,32 +14,46 @@ import {
   useWorkspaceJournals,
 } from "@/hooks/use-workspace-queries";
 import type { WorkspaceJournalItem } from "@/lib/api/types";
-import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
-import { Button, Card, Input, PageHeader, StatusBadge } from "@/components/ui/primitives";
-import { CustomSelect } from "@/components/ui/custom-select";
-import { formatLKR } from "@/components/admin/admin-types";
+import {
+  LedgerFilters,
+  LedgerRecords,
+  useLedgerFilters,
+} from "@/components/branch/ledger-records";
+import type { DataTableColumn } from "@/components/ui/data-table";
+import {
+  Button,
+  Card,
+  PageHeader,
+  StatusBadge,
+} from "@/components/ui/primitives";
+
+import { financialValue } from "@/features/workspace/branch-books";
 
 const PAGE_SIZE = 25;
 
 export default function JournalsPage() {
   const { accessToken, user } = useWorkspaceSession();
   const canWrite = user?.permissions?.includes("journal:write") ?? false;
-  const canReverse = canWrite || (user?.permissions?.includes("journal:reverse") ?? false);
+  const canReverse =
+    canWrite || (user?.permissions?.includes("journal:reverse") ?? false);
   const canApprove = user?.permissions?.includes("journal:approve") ?? false;
   const canPost = user?.permissions?.includes("journal:post") ?? false;
 
-  const [search, setSearch] = useState(() =>
-    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("search") ?? "" : "",
+  const filters = useLedgerFilters(() =>
+    typeof window === "undefined"
+      ? ""
+      : (new URLSearchParams(window.location.search).get("search") ?? ""),
   );
-  const [stateFilter, setStateFilter] = useState("");
-  const [offset, setOffset] = useState(0);
-  const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<{
+    kind: "ok" | "err";
+    text: string;
+  } | null>(null);
 
   const query = useWorkspaceJournals(accessToken, {
     limit: PAGE_SIZE,
-    offset,
-    search: search || undefined,
-    status: stateFilter || undefined,
+    offset: filters.offset,
+    search: filters.search || undefined,
+    status: filters.status || undefined,
   });
 
   const submitMutation = useSubmitWorkspaceJournalMutation(accessToken);
@@ -99,7 +113,12 @@ export default function JournalsPage() {
       {
         accessorKey: "amount",
         header: "Amount",
-        cell: ({ row }) => <span className="font-mono text-xs">{formatLKR(row.original.amount)}</span>,
+        align: "right",
+        cell: ({ row }) => (
+          <span className="font-mono text-xs">
+            {financialValue(row.original.amount)}
+          </span>
+        ),
       },
       {
         accessorKey: "state",
@@ -120,7 +139,7 @@ export default function JournalsPage() {
                     disabled={busy}
                     onClick={() =>
                       runAction("Journal submitted for approval.", () =>
-                        submitMutation.mutateAsync(j.id)
+                        submitMutation.mutateAsync(j.id),
                       )
                     }
                     className="rounded-lg bg-[#07865e] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#056b4b] disabled:opacity-50"
@@ -132,8 +151,9 @@ export default function JournalsPage() {
                       type="button"
                       disabled={busy}
                       onClick={() =>
-                        runAction("Journal posted directly to general ledger.", () =>
-                          postMutation.mutateAsync(j.id)
+                        runAction(
+                          "Journal posted directly to general ledger.",
+                          () => postMutation.mutateAsync(j.id),
                         )
                       }
                       className="rounded-lg bg-[#16261e] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#243b30] disabled:opacity-50"
@@ -145,7 +165,9 @@ export default function JournalsPage() {
                     type="button"
                     disabled={busy}
                     onClick={() =>
-                      runAction("Journal cancelled.", () => cancelMutation.mutateAsync(j.id))
+                      runAction("Journal cancelled.", () =>
+                        cancelMutation.mutateAsync(j.id),
+                      )
                     }
                     className="rounded-lg border border-[#d6e2dc] px-2.5 py-1 text-xs font-medium text-[#4a5c53] hover:bg-[#f5f8f6] disabled:opacity-50"
                   >
@@ -159,7 +181,9 @@ export default function JournalsPage() {
                     type="button"
                     disabled={busy}
                     onClick={() =>
-                      runAction("Journal approved.", () => approveMutation.mutateAsync(j.id))
+                      runAction("Journal approved.", () =>
+                        approveMutation.mutateAsync(j.id),
+                      )
                     }
                     className="rounded-lg bg-[#07865e] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#056b4b] disabled:opacity-50"
                   >
@@ -172,7 +196,10 @@ export default function JournalsPage() {
                       const reason = window.prompt("Rejection reason:");
                       if (reason && reason.trim()) {
                         runAction("Journal rejected.", () =>
-                          rejectMutation.mutateAsync({ journalId: j.id, reason: reason.trim() })
+                          rejectMutation.mutateAsync({
+                            journalId: j.id,
+                            reason: reason.trim(),
+                          }),
                         );
                       }
                     }}
@@ -188,7 +215,7 @@ export default function JournalsPage() {
                   disabled={busy}
                   onClick={() =>
                     runAction("Journal posted to general ledger.", () =>
-                      postMutation.mutateAsync(j.id)
+                      postMutation.mutateAsync(j.id),
                     )
                   }
                   className="rounded-lg bg-[#16261e] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#243b30] disabled:opacity-50"
@@ -202,7 +229,7 @@ export default function JournalsPage() {
                   disabled={busy}
                   onClick={() =>
                     runAction("Draft reversing entry created.", () =>
-                      reverseMutation.mutateAsync(j.id)
+                      reverseMutation.mutateAsync(j.id),
                     )
                   }
                   className="rounded-lg border border-[#d6e2dc] px-2.5 py-1 text-xs font-medium text-[#16261e] hover:bg-[#f5f8f6] disabled:opacity-50"
@@ -215,13 +242,13 @@ export default function JournalsPage() {
         },
       },
     ],
-    [busy, canApprove, canPost, canWrite]
+    [busy, canApprove, canPost, canWrite, canReverse],
   );
 
   const pagination = query.data?.pagination;
 
   return (
-    <div className="space-y-5">
+    <div className="mx-auto min-w-0 max-w-screen-2xl space-y-5 [overflow-wrap:anywhere]">
       <PageHeader
         title="Journal entries"
         subtitle="Create, submit, approve, post, and reverse double-entry ledger entries."
@@ -239,6 +266,7 @@ export default function JournalsPage() {
 
       {feedback && (
         <Card
+          role={feedback.kind === "ok" ? "status" : "alert"}
           className={
             feedback.kind === "ok"
               ? "border-[#ccebd9] bg-[#e9f6ef] py-2.5 text-xs font-medium text-[#056b4b]"
@@ -249,54 +277,31 @@ export default function JournalsPage() {
         </Card>
       )}
 
-      <Card>
-        <div className="mb-4 flex flex-wrap items-center gap-3">
-          <div className="relative min-w-[220px] flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#829089]" />
-            <Input
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setOffset(0);
-              }}
-              placeholder="Search by reference or description..."
-              className="pl-9"
-            />
-          </div>
-          <div className="w-[190px]">
-            <CustomSelect
-              value={stateFilter}
-              onChange={(val) => {
-                setStateFilter(val);
-                setOffset(0);
-              }}
-              options={[
-                { value: "", label: "All states" },
-                { value: "draft", label: "Draft" },
-                { value: "pending_approval", label: "Pending approval" },
-                { value: "approved", label: "Approved" },
-                { value: "posted", label: "Posted" },
-                { value: "cancelled", label: "Cancelled" },
-              ]}
-            />
-          </div>
-        </div>
-
-        <DataTable
+      <Card className="min-w-0">
+        <LedgerFilters
+          filters={filters}
+          statusLabel="Journal state"
+          label="Search by reference or description"
+          options={[
+            { value: "", label: "All states" },
+            { value: "draft", label: "Draft" },
+            { value: "pending_approval", label: "Pending approval" },
+            { value: "approved", label: "Approved" },
+            { value: "posted", label: "Posted" },
+            { value: "cancelled", label: "Cancelled" },
+          ]}
+        />
+        <LedgerRecords
+          amount={(row) => row.amount}
           columns={columns}
-          data={query.data?.journals ?? []}
-          loading={query.isLoading}
-          emptyTitle="No journal entries found"
-          serverPagination={
-            pagination
-              ? {
-                  total: pagination.total,
-                  limit: pagination.limit,
-                  offset: pagination.offset,
-                  onPageChange: setOffset,
-                }
-              : undefined
-          }
+          rows={query.data?.journals ?? []}
+          label="journal entries"
+          loading={query.isLoading || filters.search !== filters.text}
+          error={query.error}
+          retry={() => void query.refetch()}
+          filtered={Boolean(filters.search || filters.status)}
+          page={pagination}
+          onPage={filters.setOffset}
         />
       </Card>
     </div>
