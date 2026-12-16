@@ -363,7 +363,6 @@ func (r *InvoiceRepository) FindByID(ctx context.Context, tenantID, id uuid.UUID
 	return &invoice, nil
 }
 
-
 // settleReceiptJournalTx applies or releases a linked payment reservation on the
 // only approved journal transition path. Ordinary journals have no linked request.
 func settleReceiptJournalTx(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, to models.JournalState) error {
