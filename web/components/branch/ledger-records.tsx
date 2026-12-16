@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
-import { Button, Input } from "@/components/ui/primitives";
+import { Button, EmptyState, Input, LoadError } from "@/components/ui/primitives";
 import { CustomSelect } from "@/components/ui/custom-select";
 import { rankLedgerRows } from "@/features/workspace/ledger-view";
 import type { PageMeta } from "@/lib/api/types";
@@ -111,6 +111,7 @@ export function LedgerRecords<T extends { id: string }>({
   pageFilter,
   loadedRows,
   amount,
+  emptyAction,
 }: {
   columns: DataTableColumn<T>[];
   rows: T[];
@@ -124,23 +125,20 @@ export function LedgerRecords<T extends { id: string }>({
   pageFilter?: boolean;
   loadedRows?: T[];
   amount: (row: T) => string;
+  emptyAction?: React.ReactNode;
 }) {
   if (error)
     return (
-      <div role="alert" className="space-y-3 py-4 text-sm">
-        <p>
-          Could not load {label}. {error.message}
-        </p>
-        <Button variant="secondary" onClick={retry}>
-          Retry
-        </Button>
-      </div>
+      <LoadError resource={label} retry={retry ?? (() => undefined)} />
     );
   if (loading)
     return (
-      <p role="status" className="py-6 text-sm">
-        Loading {label}…
-      </p>
+      <div role="status" className="space-y-2 py-4">
+        <span className="sr-only">Loading {label}</span>
+        {Array.from({ length: 5 }).map((_, index) => (
+          <div key={index} className="h-11 animate-pulse rounded-md bg-[#eff4f1]" />
+        ))}
+      </div>
     );
   const desktop = rankLedgerRows(loadedRows ?? rows, amount);
   const { offset = 0, limit = 25, total = rows.length } = page ?? {};
@@ -162,13 +160,23 @@ export function LedgerRecords<T extends { id: string }>({
         )}
       </div>
       {!rows.length ? (
-        <p className="py-6 text-center text-sm">
-          {offset >= total && offset > 0
-            ? "No records left on this page."
-            : filtered
-              ? `No matching ${label}${pageFilter ? " on this page" : ""}. Try changing the filters.`
-              : `No ${label} yet.`}
-        </p>
+        <EmptyState
+          title={
+            offset >= total && offset > 0
+              ? "No records left on this page"
+              : filtered
+                ? `No matching ${label}`
+                : `No ${label} yet`
+          }
+          description={
+            offset >= total && offset > 0
+              ? "Return to the previous page to continue."
+              : filtered
+                ? "Try changing or clearing the active filters."
+                : "There are no records to show in the current branch scope."
+          }
+          action={emptyAction}
+        />
       ) : (
         <>
           <div className="hidden @4xl/ledger:block [&_td]:max-w-64">

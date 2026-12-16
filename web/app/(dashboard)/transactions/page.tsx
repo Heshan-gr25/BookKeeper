@@ -259,8 +259,23 @@ function Register({
         ) : !entries.length ? (
           <EmptyState
             title={filtered ? "No matching transactions" : "No transactions yet"}
-            description={filtered ? "Change the search or status." : label}
-            action={filtered && <Button onClick={clear}>Clear filters</Button>}
+            description={
+              filtered
+                ? "Change the search or status to find a transaction."
+                : "Record your first transaction to start tracking financial activity for this branch."
+            }
+            action={
+              filtered ? (
+                <Button onClick={clear}>Clear filters</Button>
+              ) : canRecord ? (
+                <Button
+                  variant="primary"
+                  onClick={() => router.push("/transactions/new" + (book ? "?book=" + book : ""))}
+                >
+                  <Plus size={16} /> Record transaction
+                </Button>
+              ) : undefined
+            }
           />
         ) : (
           <>

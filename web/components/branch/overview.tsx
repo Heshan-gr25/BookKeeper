@@ -39,12 +39,14 @@ function Metric({
   label,
   value,
   note,
+  valueStatus,
 }: {
   icon: LucideIcon;
   tone: string;
   label: string;
   value: string;
   note: string;
+  valueStatus?: "loading" | "unavailable";
 }) {
   return (
     <article className="metric-card">
@@ -54,7 +56,20 @@ function Metric({
         </span>
       </div>
       <span className="metric-label">{label}</span>
-      <strong className="metric-amount whitespace-normal! overflow-visible!">{value}</strong>
+      {valueStatus ? (
+        <div className="mt-1 flex min-w-0 flex-col gap-0.5" role={valueStatus === "loading" ? "status" : undefined}>
+          <span className="text-sm font-semibold leading-5 text-[#829089]">
+            {value}
+          </span>
+          <span className="text-[11px] leading-4 text-[#829089]">
+            {valueStatus === "loading"
+              ? "Fetching the latest figure."
+              : "No figure available for this metric."}
+          </span>
+        </div>
+      ) : (
+        <strong className="metric-amount tabular-nums">{value}</strong>
+      )}
       <div className="metric-change">{note}</div>
     </article>
   );
@@ -214,8 +229,8 @@ export function BranchOverview({
   const canRecord = writable && accounts && writableBooks(user).length > 0;
   const open = () => router.push(register);
   const count = (value?: number) =>
-    loading ? "Loading…" : (value?.toLocaleString("en-LK") ?? "Unavailable");
-  const unavailable = "Unavailable";
+    loading ? "Loading…" : (value?.toLocaleString("en-LK") ?? "Data unavailable");
+  const unavailable = loading ? "Loading…" : "Data unavailable";
   const cash = { label: "Cash & bank", note: "Current balance", icon: Wallet, tone: "mint" };
   const petty = { label: "Petty cash", note: "Current balance", icon: Activity, tone: "rose" };
   const receivables = {
@@ -243,10 +258,23 @@ export function BranchOverview({
               note: "Issued · All dates",
               icon: Activity,
               tone: "rose",
-              value: count(snapshot?.issuedCount),
+              value: snapshot ? count(snapshot.issuedCount) : unavailable,
             },
           ]
-        : [cash, receivables, billed, petty];
+        : [
+            { ...cash, value: unavailable },
+            {
+              ...receivables,
+              value: snapshot ? count(snapshot.invoiceCount) : unavailable,
+            },
+            {
+              ...billed,
+              value: snapshot ? count(snapshot.transactionCount) : unavailable,
+              label: "Recorded transactions",
+              note: "All books · All dates",
+            },
+            { ...petty, value: unavailable },
+          ];
   const assets = snapshot?.accounts?.filter((item) => item.type.toLowerCase() === "asset");
   const preview = (action: WorkflowAction | ActionKind, label: string, permission: string) =>
     writable &&
@@ -292,28 +320,46 @@ export function BranchOverview({
         aria-label="Branch summary"
         className="grid grid-cols-1 gap-4 @lg/overview:grid-cols-2 @4xl/overview:grid-cols-4"
       >
-        {metrics.map((metric) => (
-          <Metric key={metric.label} {...metric} value={"value" in metric ? metric.value : unavailable} />
-        ))}
+        {metrics.map((metric) => {
+          const value = "value" in metric ? metric.value : unavailable;
+          const valueStatus =
+            value === "Data unavailable"
+              ? "unavailable"
+              : value === "Loading…"
+                ? "loading"
+                : undefined;
+          return (
+            <Metric
+              key={metric.label}
+              {...metric}
+              value={value}
+              valueStatus={valueStatus}
+            />
+          );
+        })}
       </section>
-      <p className="text-sm">
-        Unavailable figures require branch totals or register status that the current reports do not provide.
-      </p>
-      <div className="flex flex-wrap gap-4 text-sm">
+      <div className="flex flex-wrap gap-4 text-xs text-[#6b7d73]">
         <span>
-          {book ? bookLabel(book) : "Transactions"} · {count(snapshot?.transactionCount)} across all dates
+          {book ? bookLabel(book) : "Transactions"} · {snapshot ? count(snapshot.transactionCount) : unavailable} across all dates
         </span>
-        {sales && <span>Invoices · {count(snapshot?.invoiceCount)} across all dates and statuses</span>}
+        {sales && <span>Invoices · {snapshot ? count(snapshot.invoiceCount) : unavailable} across all dates and statuses</span>}
       </div>
       {approvals &&
         (pending.isError ? (
           <LoadError resource="pending journal count" retry={() => void pending.refetch()} />
         ) : (
           <Card className="flex flex-wrap items-center justify-between gap-3 text-sm">
-            <strong>
-              Journals pending approval ·{" "}
-              {pending.isPending ? "Loading…" : (pending.data?.pagination?.total ?? "Unavailable")}
-            </strong>
+            <div>
+              <strong>
+                Journals pending approval ·{" "}
+                {pending.isPending ? "Loading…" : (pending.data?.pagination?.total ?? "Unavailable")}
+              </strong>
+              <p className="mt-1 text-xs text-[#6b7d73]">
+                {pending.data?.pagination?.total === 0
+                  ? "You’re all caught up."
+                  : "Review entries before they are posted to the ledger."}
+              </p>
+            </div>
             <Button onClick={() => navigate("Approval queue")}>Approval queue</Button>
           </Card>
         ))}
@@ -357,8 +403,7 @@ export function BranchOverview({
             <Card className="min-w-0 space-y-4">
               <h2 className="font-semibold">Cash flow</h2>
               <p className="text-sm">
-                Cash receipts and payments are unavailable. The report includes both sides of each entry and
-                cannot establish cash movement.
+                This report includes all journal entries, so it can't show cash received or paid by itself.
               </p>
               <h3 className="font-semibold">Posted journal amounts by book</h3>
               <CustomSelect

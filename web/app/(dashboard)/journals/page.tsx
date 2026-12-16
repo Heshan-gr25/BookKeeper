@@ -299,6 +299,16 @@ export default function JournalsPage() {
           filtered={Boolean(filters.search || filters.status)}
           page={pagination}
           onPage={filters.setOffset}
+          emptyAction={
+            !filters.search && !filters.status && canWrite ? (
+              <Link href="/journals/new">
+                <Button variant="primary">
+                  <Plus className="mr-1.5 h-4 w-4" />
+                  New journal entry
+                </Button>
+              </Link>
+            ) : undefined
+          }
         />
       </Card>
       <BranchDialog

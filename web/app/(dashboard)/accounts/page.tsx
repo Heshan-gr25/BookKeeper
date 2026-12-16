@@ -247,6 +247,19 @@ export default function AccountsPage() {
           page={pagination}
           onPage={filters.setOffset}
           pageFilter={!!typeFilter}
+          emptyAction={
+            !filters.search && !filters.status && !typeFilter && canWrite ? (
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setFeedback(null);
+                  setDrawerOpen(true);
+                }}
+              >
+                <Plus className="h-4 w-4" /> New account
+              </Button>
+            ) : undefined
+          }
         />
       </Card>
 

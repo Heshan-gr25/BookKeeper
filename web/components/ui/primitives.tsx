@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
+import { AlertCircle, ArrowLeft, Inbox, type LucideIcon } from "lucide-react";
 import type { ButtonHTMLAttributes, HTMLAttributes, InputHTMLAttributes, ReactNode } from "react";
 
 function cx(...classes: Array<string | false | null | undefined>): string {
@@ -134,7 +134,7 @@ export function PageHeader({
   backLabel?: string;
 }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
         {kicker && (
           <div className="mb-1.5 inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.08em] text-[#5c6f64]">
@@ -153,7 +153,7 @@ export function PageHeader({
               <ArrowLeft className="h-4 w-4" />
             </Link>
           )}
-          <h1 className="text-[24px] font-bold leading-[1.15] tracking-[-0.03em] text-[#16261e] md:text-[26px]">
+          <h1 className="text-[26px] font-bold leading-[1.15] tracking-[-0.03em] text-[#16261e] md:text-[28px]">
             {title}
           </h1>
         </div>
@@ -168,24 +168,39 @@ export function EmptyState({
   title,
   description,
   action,
+  secondaryAction,
+  icon: Icon = Inbox,
 }: {
   title: string;
   description?: string;
   action?: ReactNode;
+  secondaryAction?: ReactNode;
+  icon?: LucideIcon;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-md border border-dashed border-[#dce5e0] bg-[#fbfcfb] px-6 py-10 text-center">
-      <p className="text-sm font-semibold text-[#16261e]">{title}</p>
-      {description && <p className="mt-1 max-w-md text-xs text-[#6b7d73]">{description}</p>}
-      {action && <div className="mt-4">{action}</div>}
+    <div className="flex min-h-36 flex-col items-center justify-center rounded-md border border-dashed border-[#dce5e0] bg-[#fbfcfb] px-5 py-8 text-center">
+      <span className="mb-3 grid h-9 w-9 place-items-center rounded-md border border-[#e1e9e4] bg-white text-[#6b7d73]">
+        <Icon className="h-4.5 w-4.5" aria-hidden="true" />
+      </span>
+      <p className="text-[13.5px] font-semibold text-[#16261e]">{title}</p>
+      {description && <p className="mt-1 max-w-md text-xs leading-5 text-[#6b7d73]">{description}</p>}
+      {(action || secondaryAction) && (
+        <div className="mt-4 flex flex-wrap justify-center gap-2">
+          {action}
+          {secondaryAction}
+        </div>
+      )}
     </div>
   );
 }
 
 export function LoadError({ resource, retry }: { resource: string; retry: () => void }) {
   return (
-    <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900">
-      Could not load {resource}.
+    <div role="alert" className="flex min-h-24 flex-wrap items-center justify-between gap-3 rounded-md border border-[#f3c6cc] bg-[#fdf2f4] px-4 py-3 text-sm text-[#a32035]">
+      <span className="flex items-center gap-2">
+        <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+        Could not load {resource}. Check your connection and try again.
+      </span>
       <Button variant="secondary" size="sm" onClick={retry}>Retry</Button>
     </div>
   );
