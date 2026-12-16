@@ -25,7 +25,7 @@ import {
 } from "@/components/ui/primitives";
 import { formatLKR } from "@/components/admin/admin-types";
 
-type ModuleTab = "accounting" | "cash_bank" | "sales" | "reports_admin";
+type ModuleTab = "accounting" | "cash_bank" | "sales" | "suppliers_ap" | "reports_admin";
 
 const ROLE_COLUMNS = [
   { key: "branch_admin", label: "Branch Admin" },
@@ -91,9 +91,21 @@ const MODULE_TABS: {
       },
       {
         key: "bank:reconcile",
-        label: "Allow Bank Book & Reconciliation",
+        label: "Allow Bank Book & Reconciliation Matching",
         description:
-          "Record bank deposits, withdrawals, and bank statement matching.",
+          "Record bank deposits, withdrawals, and match statement lines against the Bank Book.",
+      },
+      {
+        key: "bank:statement_import",
+        label: "Allow Bank Statement CSV Import",
+        description:
+          "Upload bank statement CSV files or add manual statement lines for reconciliation.",
+      },
+      {
+        key: "bank:cheque_issue",
+        label: "Allow Cheque Issuance & Recording",
+        description:
+          "Record outgoing and incoming cheque entries in the Bank Book.",
       },
     ],
   },
@@ -102,10 +114,22 @@ const MODULE_TABS: {
     label: "Customer & Sales",
     capabilities: [
       {
-        key: "sales:write",
-        label: "Allow Customers, Invoices & Sales Book",
+        key: "customers:manage",
+        label: "Allow Customer Profile Management",
         description:
-          "Create customers, issue invoices, send invoices, and record sales.",
+          "Create, edit, and activate/deactivate branch customer profiles.",
+      },
+      {
+        key: "customers:credit_limit",
+        label: "Allow Customer Credit Limit Changes",
+        description:
+          "Set or adjust customer credit limits for receivables risk control.",
+      },
+      {
+        key: "sales:write",
+        label: "Allow Invoicing & Sales Book",
+        description:
+          "Create draft invoices, send invoices to customers, and record sales.",
       },
       {
         key: "invoices:payment",
@@ -121,6 +145,30 @@ const MODULE_TABS: {
     ],
   },
   {
+    id: "suppliers_ap",
+    label: "Suppliers & AP",
+    capabilities: [
+      {
+        key: "suppliers:manage",
+        label: "Allow Supplier Profile Management",
+        description:
+          "Create, edit, and activate/deactivate branch vendor profiles.",
+      },
+      {
+        key: "bills:write",
+        label: "Allow Supplier Bills & Expenses",
+        description:
+          "Record incoming supplier bills and operating expense payables.",
+      },
+      {
+        key: "bills:pay",
+        label: "Allow Supplier Bill Payments",
+        description:
+          "Record outgoing cash or bank payments against open supplier bills.",
+      },
+    ],
+  },
+  {
     id: "reports_admin",
     label: "Reports & Administration",
     capabilities: [
@@ -128,7 +176,19 @@ const MODULE_TABS: {
         key: "reports:view",
         label: "Allow Financial Reports View",
         description:
-          "View Trial Balance, Profit & Loss, Balance Sheet, and Cash Flow.",
+          "View Trial Balance, Profit & Loss, Balance Sheet, Cash Flow, and AR Aging.",
+      },
+      {
+        key: "reports:export",
+        label: "Allow Financial Report CSV Export & Print",
+        description:
+          "Download CSV exports and print formal branch financial statements.",
+      },
+      {
+        key: "period:close",
+        label: "Allow Period Close & Lock Management",
+        description:
+          "Lock accounting periods during month-end close to prevent backdated edits.",
       },
       {
         key: "audit:view",
@@ -141,6 +201,12 @@ const MODULE_TABS: {
         label: "Allow Branch User Management",
         description:
           "Invite, activate, and manage staff accounts in this branch.",
+      },
+      {
+        key: "settings:manage",
+        label: "Allow Branch Settings & Governance",
+        description:
+          "Configure branch preferences and submit governance limit change requests.",
       },
     ],
   },

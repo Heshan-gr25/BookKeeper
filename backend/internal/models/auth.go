@@ -48,6 +48,15 @@ const (
 	PermAuditView         = "audit:view"
 	PermSettingsManage    = "settings:manage"
 	PermSubscriptionAdmin = "subscription:manage"
+	PermSuppliersManage   = "suppliers:manage"
+	PermBillsWrite        = "bills:write"
+	PermBillsPay          = "bills:pay"
+	PermCustomersManage   = "customers:manage"
+	PermCustomersCredit   = "customers:credit_limit"
+	PermBankChequeIssue   = "bank:cheque_issue"
+	PermBankStmtImport    = "bank:statement_import"
+	PermPeriodClose       = "period:close"
+	PermReportsExport     = "reports:export"
 )
 
 var roleRank = map[string]int{
@@ -65,34 +74,45 @@ var rolePermissions = map[string][]string{
 	RoleProductOwner: {
 		PermPlatformAudit, PermFirmsManage, PermBusinessesManage, PermBranchesManage, PermUsersManage,
 		PermJournalWrite, PermJournalApprove, PermJournalPost, PermJournalReverse, PermAccountsManage,
-		PermInvoicesCancel, PermInvoicesPayment,
-		PermReportsView, PermAuditView, PermSettingsManage, PermSubscriptionAdmin,
+		PermCashBookWrite, PermSalesWrite, PermCustomersManage, PermCustomersCredit,
+		PermSuppliersManage, PermBillsWrite, PermBillsPay,
+		PermInvoicesCancel, PermInvoicesPayment, PermBankReconcile, PermBankChequeIssue, PermBankStmtImport,
+		PermPettyCashManage, PermReportsView, PermReportsExport, PermPeriodClose,
+		PermAuditView, PermSettingsManage, PermSubscriptionAdmin,
 	},
 	RoleFirmAdmin: {
 		PermBusinessesManage, PermBranchesManage, PermUsersManage,
 		PermJournalWrite, PermJournalApprove, PermJournalPost, PermJournalReverse, PermAccountsManage,
-		PermInvoicesCancel, PermInvoicesPayment,
-		PermReportsView, PermAuditView, PermSubscriptionAdmin,
+		PermCashBookWrite, PermSalesWrite, PermCustomersManage, PermCustomersCredit,
+		PermSuppliersManage, PermBillsWrite, PermBillsPay,
+		PermInvoicesCancel, PermInvoicesPayment, PermBankReconcile, PermBankChequeIssue, PermBankStmtImport,
+		PermPettyCashManage, PermReportsView, PermReportsExport, PermPeriodClose,
+		PermAuditView, PermSettingsManage, PermSubscriptionAdmin,
 	},
 	RoleBusinessOwner: {
-		PermBranchesManage, PermUsersManage, PermJournalApprove,
-		PermReportsView, PermAuditView,
+		PermBranchesManage, PermUsersManage, PermJournalApprove, PermCustomersCredit,
+		PermReportsView, PermReportsExport, PermPeriodClose, PermAuditView, PermSettingsManage,
 	},
 	RoleBranchAdmin: {
 		PermUsersManage, PermJournalWrite, PermJournalApprove, PermJournalPost, PermJournalReverse, PermAccountsManage,
-		PermCashBookWrite, PermSalesWrite, PermInvoicesCancel, PermInvoicesPayment, PermBankReconcile, PermPettyCashManage,
-		PermReportsView, PermAuditView, PermSettingsManage,
+		PermCashBookWrite, PermSalesWrite, PermCustomersManage, PermCustomersCredit,
+		PermSuppliersManage, PermBillsWrite, PermBillsPay,
+		PermInvoicesCancel, PermInvoicesPayment, PermBankReconcile, PermBankChequeIssue, PermBankStmtImport,
+		PermPettyCashManage, PermReportsView, PermReportsExport, PermPeriodClose,
+		PermAuditView, PermSettingsManage,
 	},
 	RoleAccountant: {
 		PermJournalWrite, PermJournalApprove, PermJournalReverse, PermAccountsManage,
-		PermCashBookWrite, PermSalesWrite, PermInvoicesCancel, PermInvoicesPayment,
-		PermBankReconcile, PermPettyCashManage, PermReportsView, PermAuditView,
+		PermCashBookWrite, PermSalesWrite, PermCustomersManage,
+		PermSuppliersManage, PermBillsWrite, PermBillsPay,
+		PermInvoicesCancel, PermInvoicesPayment, PermBankReconcile, PermBankStmtImport,
+		PermPettyCashManage, PermReportsView, PermReportsExport, PermAuditView,
 	},
 	RoleCashier: {
-		PermCashBookWrite, PermInvoicesPayment,
+		PermCashBookWrite, PermInvoicesPayment, PermPettyCashManage,
 	},
 	RoleSalesperson: {
-		PermSalesWrite, PermInvoicesPayment,
+		PermSalesWrite, PermCustomersManage, PermInvoicesPayment,
 	},
 	RoleViewer: {
 		PermReportsView, PermAuditView,

@@ -279,11 +279,11 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 							Get("/accounts", deps.WorkspaceHandler.ListAccounts)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite, models.PermJournalApprove)).
 							Get("/journals", deps.WorkspaceHandler.ListJournals)
-						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite)).
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermCustomersManage, models.PermJournalWrite)).
 							Get("/customers", deps.WorkspaceHandler.ListCustomers)
-						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite)).
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSuppliersManage, models.PermJournalWrite)).
 							Get("/suppliers", deps.WorkspaceHandler.ListSuppliers)
-						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite)).
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermBillsWrite, models.PermBillsPay, models.PermJournalWrite)).
 							Get("/bills", deps.WorkspaceHandler.ListBills)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite)).
 							Get("/invoices", deps.WorkspaceHandler.ListInvoices)
@@ -341,9 +341,9 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 								models.PermPettyCashManage,
 								models.PermBankReconcile,
 							)).Post("/transactions", deps.WorkspaceHandler.CreateTransaction)
-							r.With(middleware.RequireAnyPermission(models.PermSalesWrite, models.PermJournalWrite)).
+							r.With(middleware.RequireAnyPermission(models.PermSalesWrite, models.PermCustomersManage, models.PermJournalWrite)).
 								Post("/customers", deps.WorkspaceHandler.CreateCustomer)
-							r.With(middleware.RequireAnyPermission(models.PermSalesWrite, models.PermJournalWrite)).
+							r.With(middleware.RequireAnyPermission(models.PermSalesWrite, models.PermCustomersManage, models.PermCustomersCredit, models.PermJournalWrite)).
 								Patch("/customers/{id}", deps.WorkspaceHandler.UpdateCustomer)
 							r.With(middleware.RequireAnyPermission(models.PermSalesWrite, models.PermJournalWrite)).
 								Post("/invoices", deps.WorkspaceHandler.CreateInvoice)
@@ -353,15 +353,15 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 								Post("/invoices/{id}/cancel", deps.WorkspaceHandler.CancelInvoice)
 							r.With(middleware.RequireAnyPermission(models.PermInvoicesPayment, models.PermSalesWrite, models.PermCashBookWrite, models.PermJournalWrite)).
 								Post("/invoices/{id}/payments", deps.WorkspaceHandler.RecordInvoicePayment)
-							r.With(middleware.RequirePermission(models.PermJournalWrite)).
+							r.With(middleware.RequireAnyPermission(models.PermSuppliersManage, models.PermJournalWrite)).
 								Post("/suppliers", deps.WorkspaceHandler.CreateSupplier)
-							r.With(middleware.RequirePermission(models.PermJournalWrite)).
+							r.With(middleware.RequireAnyPermission(models.PermSuppliersManage, models.PermJournalWrite)).
 								Patch("/suppliers/{id}", deps.WorkspaceHandler.UpdateSupplier)
-							r.With(middleware.RequirePermission(models.PermJournalWrite)).
+							r.With(middleware.RequireAnyPermission(models.PermBillsWrite, models.PermJournalWrite)).
 								Post("/bills", deps.WorkspaceHandler.CreateBill)
-							r.With(middleware.RequireAnyPermission(models.PermJournalWrite, models.PermCashBookWrite)).
+							r.With(middleware.RequireAnyPermission(models.PermBillsPay, models.PermJournalWrite, models.PermCashBookWrite)).
 								Post("/bills/{id}/payments", deps.WorkspaceHandler.RecordBillPayment)
-							r.With(middleware.RequirePermission(models.PermBankReconcile)).
+							r.With(middleware.RequireAnyPermission(models.PermBankStmtImport, models.PermBankReconcile)).
 								Post("/bank/reconciliation/lines", deps.WorkspaceHandler.CreateBankStatementLines)
 							r.With(middleware.RequirePermission(models.PermBankReconcile)).
 								Post("/bank/reconciliation/lines/{id}/match", deps.WorkspaceHandler.MatchBankStatementLine(true))
