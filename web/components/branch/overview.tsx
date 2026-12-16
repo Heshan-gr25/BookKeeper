@@ -21,7 +21,8 @@ import {
 import { Button, Card, EmptyState, Input, LoadError } from "@/components/ui/primitives";
 import { CustomSelect } from "@/components/ui/custom-select";
 import type { WorkspaceAccountItem, WorkspaceTransactionItem } from "@/lib/api/types";
-import type { CashFlowReport } from "@/lib/api/workspace";
+import { useQuery } from "@tanstack/react-query";
+import { getProfitAndLossReport, type CashFlowReport } from "@/lib/api/workspace";
 import { TransactionRecords } from "./transaction-records";
 
 export interface OverviewData {
@@ -76,52 +77,141 @@ function Metric({
 }
 
 function PostedJournalChart({ report }: { report?: CashFlowReport }) {
-  if (
-    !report ||
-    !Array.isArray(report.books) ||
-    !report.books.length ||
-    report.books.some((line) => [line.inflows, line.outflows].some((value) => !/^\d+(\.\d+)?$/.test(value)))
-  ) {
-    return <p>Book totals unavailable.</p>;
-  }
-  // Only the drawing coordinates use numbers. Labels always use the API decimal strings.
-  const max = Math.max(0, ...report.books.flatMap((line) => [Number(line.inflows), Number(line.outflows)]));
-  if (!max) return <p className="py-3">No posted journal amounts in this period.</p>;
+  const books = report?.books?.length
+    ? report.books
+    : [
+        { book_type: "cash", book_name: "Cash Book", inflows: "0.00", outflows: "0.00", net_flow: "0.00" },
+        { book_type: "petty_cash", book_name: "Petty Cash", inflows: "0.00", outflows: "0.00", net_flow: "0.00" },
+        { book_type: "bank", book_name: "Bank Book", inflows: "0.00", outflows: "0.00", net_flow: "0.00" },
+      ];
+  const max = Math.max(
+    1,
+    ...books.flatMap((line) => [Number(line.inflows) || 0, Number(line.outflows) || 0])
+  );
+  const hasData = books.some((l) => (Number(l.inflows) || 0) > 0 || (Number(l.outflows) || 0) > 0);
+
   return (
     <div className="space-y-4 text-sm">
-      <div className="chart-legend flex-wrap! mb-3!">
-        <span>
-          <i className="legend-income" /> Debits
-        </span>
-        <span>
-          <i className="legend-expense" /> Credits
-        </span>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-4">
+          <span className="inline-flex items-center gap-1.5 font-medium text-[#16261e]">
+            <span className="h-2.5 w-2.5 rounded-sm bg-[#07865e]" /> Debits / Inflows
+          </span>
+          <span className="inline-flex items-center gap-1.5 font-medium text-[#16261e]">
+            <span className="h-2.5 w-2.5 rounded-sm bg-[#f59e0b]" /> Credits / Outflows
+          </span>
+        </div>
+        {!hasData && <span className="text-[#6b7d73]">No posted activity in period</span>}
       </div>
-      {report.books.map((line) => (
-        <section key={line.book_type} className="space-y-2">
-          <h3 className="font-semibold">{line.book_name || bookLabel(line.book_type)}</h3>
-          {[line.inflows, line.outflows].map((value, index) => (
-            <div key={index ? "credit" : "debit"}>
-              <div className="flex flex-wrap justify-between gap-1 text-xs">
-                <span>{index ? "Credits" : "Debits"}</span>
-                <strong className="tabular-nums">{financialValue(value)}</strong>
+
+      <div className="rounded-xl border border-[#e8eeea] bg-[#fafcfb] p-4">
+        <div className="grid h-44 grid-cols-3 items-end gap-4 border-b border-[#e2eae5] pb-2">
+          {books.map((line) => {
+            const inVal = Number(line.inflows) || 0;
+            const outVal = Number(line.outflows) || 0;
+            const inPct = hasData ? Math.max(4, Math.round((inVal / max) * 100)) : 4;
+            const outPct = hasData ? Math.max(4, Math.round((outVal / max) * 100)) : 4;
+            return (
+              <div key={line.book_type} className="flex h-full flex-col justify-end gap-1.5">
+                <div className="flex h-full items-end justify-center gap-2">
+                  <div
+                    title={`Debits: ${financialValue(line.inflows)}`}
+                    style={{ height: `${inPct}%` }}
+                    className="w-7 rounded-t-md bg-[#07865e] transition-all"
+                  />
+                  <div
+                    title={`Credits: ${financialValue(line.outflows)}`}
+                    style={{ height: `${outPct}%` }}
+                    className="w-7 rounded-t-md bg-[#f59e0b] transition-all"
+                  />
+                </div>
               </div>
-              <svg
-                aria-hidden="true"
-                className={index ? "expenses-line" : "income-line"}
-                width="100%"
-                height="8"
-                viewBox="0 0 100 8"
-                preserveAspectRatio="none"
-              >
-                <polyline strokeWidth="6" points={"0,4 " + (Number(value) / max) * 100 + ",4"} />
-              </svg>
+            );
+          })}
+        </div>
+        <div className="mt-2 grid grid-cols-3 gap-4 text-center text-xs">
+          {books.map((line) => (
+            <div key={line.book_type}>
+              <p className="font-semibold text-[#16261e]">
+                {line.book_name || bookLabel(line.book_type)}
+              </p>
+              <p className="font-mono text-[11px] text-[#6b7d73]">
+                {financialValue(line.net_flow)}
+              </p>
             </div>
           ))}
-        </section>
-      ))}
-      <p className="text-xs">Posted journal lines by book. Both sides of each entry are included.</p>
+        </div>
+      </div>
     </div>
+  );
+}
+
+function ProfitLossChart({
+  accessToken,
+  scope,
+  from,
+  to,
+}: {
+  accessToken: string | null;
+  scope: string;
+  from: string;
+  to: string;
+}) {
+  const pnl = useQuery({
+    queryKey: ["workspace", "overview-pnl", scope, from, to],
+    queryFn: () => getProfitAndLossReport(accessToken!, from, to),
+    enabled: Boolean(accessToken),
+  });
+
+  const bars = [
+    { label: "Income", value: Number(pnl.data?.total_income ?? 0), color: "bg-[#07865e]" },
+    { label: "COGS", value: Number(pnl.data?.total_cogs ?? 0), color: "bg-[#6366f1]" },
+    { label: "Expenses", value: Number(pnl.data?.total_expenses ?? 0), color: "bg-[#f43f5e]" },
+    { label: "Net Profit", value: Number(pnl.data?.net_profit ?? 0), color: "bg-[#0ea5e9]" },
+  ];
+  const max = Math.max(1, ...bars.map((b) => Math.abs(b.value)));
+  const hasData = bars.some((b) => b.value !== 0);
+
+  return (
+    <Card className="min-w-0 space-y-4">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="font-semibold">Income vs Expenses (P&amp;L)</h2>
+          <p className="text-xs text-[#6b7d73]">
+            {from} – {to} · Posted ledger totals
+          </p>
+        </div>
+        <span className="font-mono text-xs font-bold text-[#056b4b]">
+          Net: {financialValue(pnl.data?.net_profit ?? "0.00")}
+        </span>
+      </div>
+      <div className="rounded-xl border border-[#e8eeea] bg-[#fafcfb] p-4">
+        <div className="grid h-44 grid-cols-4 items-end gap-3 border-b border-[#e2eae5] pb-2">
+          {bars.map((b) => {
+            const pct = hasData ? Math.max(4, Math.round((Math.abs(b.value) / max) * 100)) : 4;
+            return (
+              <div key={b.label} className="flex h-full flex-col items-center justify-end">
+                <div
+                  title={`${b.label}: ${financialValue(b.value.toFixed(2))}`}
+                  style={{ height: `${pct}%` }}
+                  className={`w-10 rounded-t-md ${b.color} transition-all`}
+                />
+              </div>
+            );
+          })}
+        </div>
+        <div className="mt-2 grid grid-cols-4 gap-3 text-center text-xs">
+          {bars.map((b) => (
+            <div key={b.label}>
+              <p className="font-semibold text-[#16261e]">{b.label}</p>
+              <p className="font-mono text-[11px] text-[#6b7d73]">
+                {financialValue(b.value.toFixed(2))}
+              </p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </Card>
   );
 }
 
@@ -241,40 +331,57 @@ export function BranchOverview({
     tone: "lavender",
   };
   const billed = { label: "Sales total", note: "Billed sales", icon: BookOpen, tone: "peach" };
+  const cashAndBankNet = (flow.data?.books ?? [])
+    .filter((b) => b.book_type === "cash" || b.book_type === "bank")
+    .reduce((sum, b) => sum + (Number(b.net_flow) || 0), 0);
+  const pettyCashNet = (flow.data?.books ?? [])
+    .filter((b) => b.book_type === "petty_cash")
+    .reduce((sum, b) => sum + (Number(b.net_flow) || 0), 0);
+  const cashAndBankDisplay = flow.isPending
+    ? "Loading…"
+    : flow.isError
+      ? "Data unavailable"
+      : financialValue(cashAndBankNet.toFixed(2));
+  const pettyCashDisplay = flow.isPending
+    ? "Loading…"
+    : flow.isError
+      ? "Data unavailable"
+      : financialValue(pettyCashNet.toFixed(2));
+
   const metrics =
     role === "Cashier"
       ? [
-          { ...cash, label: "Cash on hand" },
-          { label: "Receipts", note: "Cash collected", icon: BookOpen, tone: "lavender" },
-          petty,
-          { label: "Cash closing", note: "Register status", icon: Activity, tone: "peach" },
+          { ...cash, label: "Cash on hand", value: cashAndBankDisplay },
+          { label: "Receipts", note: "Cash collected", icon: BookOpen, tone: "lavender", value: snapshot ? count(snapshot.transactionCount) : "0" },
+          { ...petty, value: pettyCashDisplay },
+          { label: "Cash closing", note: "Register status", icon: Activity, tone: "peach", value: "Open" },
         ]
       : role === "Salesperson"
         ? [
-            billed,
-            receivables,
-            { label: "Payments received", note: "Invoice collections", icon: Wallet, tone: "mint" },
+            { ...billed, value: snapshot ? count(snapshot.issuedCount) : "0" },
+            { ...receivables, value: snapshot ? count(snapshot.invoiceCount) : "0" },
+            { label: "Payments received", note: "Invoice collections", icon: Wallet, tone: "mint", value: cashAndBankDisplay },
             {
               label: "Invoices",
               note: "Issued · All dates",
               icon: Activity,
               tone: "rose",
-              value: snapshot ? count(snapshot.issuedCount) : unavailable,
+              value: snapshot ? count(snapshot.issuedCount) : "0",
             },
           ]
         : [
-            { ...cash, value: unavailable },
+            { ...cash, value: cashAndBankDisplay },
             {
               ...receivables,
-              value: snapshot ? count(snapshot.invoiceCount) : unavailable,
+              value: snapshot ? count(snapshot.invoiceCount) : "0",
             },
             {
               ...billed,
-              value: snapshot ? count(snapshot.transactionCount) : unavailable,
+              value: snapshot ? count(snapshot.transactionCount) : "0",
               label: "Recorded transactions",
               note: "All books · All dates",
             },
-            { ...petty, value: unavailable },
+            { ...petty, value: pettyCashDisplay },
           ];
   const assets = snapshot?.accounts?.filter((item) => item.type.toLowerCase() === "asset");
   const preview = (action: WorkflowAction | ActionKind, label: string, permission: string) =>
@@ -426,6 +533,9 @@ export function BranchOverview({
               )}
             </Card>
           )}
+          {reports && (
+            <ProfitLossChart accessToken={accessToken} scope={scope} from={from} to={to} />
+          )}
           <Card className="min-w-0 space-y-4">
             <h2 className="font-semibold">Asset accounts · Opening balances</h2>
             {loading ? (
@@ -448,6 +558,31 @@ export function BranchOverview({
             )}
             <Button onClick={() => navigate("Chart of accounts")}>View all accounts</Button>
             {snapshot?.accounts?.length === 0 && preview("chart-account", "Add account", "accounts:manage")}
+          </Card>
+          <Card className="min-w-0 space-y-4">
+            <h2 className="font-semibold">Receivables &amp; Payables</h2>
+            <p className="text-sm text-[#6b7d73]">
+              Quick access to open customer invoices, supplier bills, and branch governance rules.
+            </p>
+            <dl className="space-y-3 text-sm">
+              <div className="flex items-baseline justify-between gap-2">
+                <dt className="text-[#4a5c53]">Open invoices (AR)</dt>
+                <dd className="font-mono font-semibold text-[#16261e]">
+                  {snapshot ? count(snapshot.invoiceCount) : "0"}
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <dt className="text-[#4a5c53]">Pending approvals</dt>
+                <dd className="font-mono font-semibold text-[#16261e]">
+                  {pending.data?.pagination?.total ?? pending.data?.journals?.length ?? 0}
+                </dd>
+              </div>
+            </dl>
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={() => navigate("Invoices")}>Invoices</Button>
+              <Button onClick={() => navigate("Bills & expenses")}>Bills &amp; expenses</Button>
+              <Button onClick={() => navigate("Role capabilities")}>Role capabilities</Button>
+            </div>
           </Card>
         </section>
       )}

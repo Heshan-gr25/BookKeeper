@@ -3,12 +3,15 @@
 import {
   Activity,
   AlertTriangle,
+  ArrowDownLeft,
   ArrowDownRight,
   ArrowRight,
+  ArrowUpRight,
   Banknote,
   Bell,
   BookOpen,
   Building2,
+  CalendarDays,
   Check,
   ClipboardList,
   ChevronDown,
@@ -18,17 +21,20 @@ import {
   Download,
   Eye,
   EyeOff,
+  FileBarChart,
   FileText,
   LayoutDashboard,
   LockKeyhole,
   LogOut,
   Mail,
   Menu,
+  MoreHorizontal,
   Plus,
   Printer,
   Search,
   Settings2,
   ShieldCheck,
+  ShoppingBag,
   SlidersHorizontal,
   Sparkles,
   UsersRound,
@@ -36,7 +42,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createWorkspaceTenant, submitBranchPayment, setWorkspaceTenantStatus } from "@/lib/api/workspace";
 import { signOutAfterRevocation } from "@/lib/api/auth";
@@ -71,7 +77,6 @@ import { ForcePasswordChangeModal } from "./auth/force-password-change-modal";
 import { TrendIndicator } from "./ui/trend-indicator";
 import { CustomSelect } from "./ui/custom-select";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
-import { BranchOverview, type OverviewData } from "./branch/overview";
 import { FirmUsersPanel } from "./workspace/firm-users-panel";
 
 import { LoginScreen } from "@/features/auth/login-screen";
@@ -81,10 +86,13 @@ import {
   type CashFlowRecord,
   canUseAction,
   buildCashFlowChartData,
+  defaultAccounts,
+  formatDashboardDate,
   getCashFlowExpenseRecords,
   getPageActions,
   getReportDateRange,
   getRouteForNavLabel,
+  initialActivity,
   initialsFromEmail,
   mapApiRoleToUserRole,
   moduleRows,
@@ -100,8 +108,6 @@ import {
   type WorkflowAction,
   workflowSpecs,
 } from "@/features/workspace/dashboard-config";
-const bookPanelLayout = "max-h-[90dvh]! max-w-full! overflow-y-auto! [overflow-wrap:anywhere] [&_.modal-actions]:flex-wrap! max-sm:[&_.workflow-fields]:grid-cols-1! max-sm:[&_.form-row]:grid-cols-1! [&_.form-field]:min-w-0 [&_.bk-select-menu]:min-w-full! [&_.bk-select-menu]:max-h-[40dvh]!";
-
 export default function AppDashboard() {
   const router = useRouter();
   const { user: authUser, tenant: authTenant, accessToken } = useWorkspaceSession();
@@ -109,18 +115,15 @@ export default function AppDashboard() {
   const signedIn = authUser !== null;
   const role: UserRole = authUser ? mapApiRoleToUserRole(authUser.role) : "Viewer";
   const [activePage, setActivePage] = useState("Dashboard");
-  const previewScope = authUser?.tenant_id + ":" + authUser?.id + ":" + role;
-  const [previews, setPreviews] = useState<{scope: string; records: ActivityItem[]}>({scope: "", records: []});
-  function recordPreview(item: ActivityItem) {
-    setPreviews(previous => ({
-      scope: previewScope,
-      records: [item, ...(previous.scope === previewScope ? previous.records : [])].slice(0, 5),
-    }));
-  }
-  const [overview, setOverview] = useState<OverviewData>();
+  const [activity, setActivity] = useState(initialActivity);
+  const [accounts, setAccounts] = useState(defaultAccounts);
   const [previewModules, setPreviewModules] = useState(moduleRows);
   const [previewCashFlowExpenses, setPreviewCashFlowExpenses] = useState<CashFlowRecord[]>([]);
   const [pettyCashBalance, setPettyCashBalance] = useState(0);
+  const [cashOnHand, setCashOnHand] = useState(0);
+  const [salesTotal, setSalesTotal] = useState(0);
+  const [outstandingTotal, setOutstandingTotal] = useState(0);
+  const [invoiceCount, setInvoiceCount] = useState(0);
   const [refreshVersion, refreshWorkspace] = useState(0);
   const [liveTenants, setLiveTenants] = useState<AuthTenant[]>([]);
   const [liveUsers, setLiveUsers] = useState<AuthUser[]>([]);
@@ -128,12 +131,18 @@ export default function AppDashboard() {
   const [liveSubscriptionError, setLiveSubscriptionError] = useState<unknown>(null);
   const [liveDataError, setLiveDataError] = useState("");
   const [liveLoading, setLiveLoading] = useState(true);
+  const [cashFlowTooltip, setCashFlowTooltip] = useState<{
+    key: string;
+    label: string;
+    incomeAmount: string | null;
+    expensesAmount: string | null;
+  } | null>(null);
+
   useEffect(() => {
     if (!signedIn || !accessToken) return;
     const requestToken = accessToken;
     let active = true;
     setLiveLoading(true);
-    setOverview(undefined);
     setLiveSubscription(null);
     setLiveSubscriptionError(null);
     setLiveDataError("");
@@ -154,11 +163,11 @@ export default function AppDashboard() {
           return request.catch(() => { partial = true; return fallback; });
         }
         const workspaceRequest = Promise.all([
-          ledger ? optional(listWorkspaceAccounts(requestToken), { accounts: [], pagination: undefined, unavailable: true }) : { accounts: [], pagination: undefined, unavailable: true },
+          ledger ? optional(listWorkspaceAccounts(requestToken), { accounts: [] }) : { accounts: [] },
           ledger || can("journal:approve") ? optional(listWorkspaceJournals(requestToken), { journals: [] }) : { journals: [] },
           sales ? optional(listWorkspaceCustomers(requestToken), { customers: [] }) : { customers: [] },
-          sales ? optional(listWorkspaceInvoices(requestToken), { invoices: [], pagination: undefined, unavailable: true }) : { invoices: [], pagination: undefined, unavailable: true },
-          optional(listWorkspaceTransactions(requestToken), { transactions: [], pagination: undefined, unavailable: true }),
+          sales ? optional(listWorkspaceInvoices(requestToken), { invoices: [] }) : { invoices: [] },
+          optional(listWorkspaceTransactions(requestToken), { transactions: [] }),
           optional(listWorkspaceTenants(requestToken), { tenants: [] }),
           optional(usersRequest, { users: [] }),
           optional(auditRequest, { audit_logs: [] }),
@@ -211,19 +220,45 @@ export default function AppDashboard() {
         setLiveTenants(fetchedTenants);
         setLiveUsers(fetchedUsers);
 
+        const cashAcc = liveAccounts.find((a) => a.code === "1000" || /cash on hand|cash book/i.test(a.name));
         const pettyAcc = liveAccounts.find((a) => a.code === "1030" || /petty/i.test(a.name));
+        setCashOnHand(cashAcc ? Number(cashAcc.opening_balance) || 0 : 0);
         setPettyCashBalance(pettyAcc ? Number(pettyAcc.opening_balance) || 0 : 0);
 
-        setOverview({
-          scope: authUser?.tenant_id + ":" + authUser?.id,
-          accounts: "unavailable" in accountsRes ? undefined : liveAccounts,
-          invoiceCount: invoicesRes.pagination?.total,
-          issuedCount: invoicesRes.pagination?.offset === 0 && invoicesRes.pagination.total === liveInvoices.length
-            ? liveInvoices.filter(invoice => ["sent", "partial", "paid"].includes(invoice.status)).length
-            : undefined,
-          transactionCount: txRes.pagination?.total,
-          transactions: "unavailable" in txRes ? undefined : liveTx,
-        });
+        const preferredCodes = ["1000", "1010", "1020", "1030"];
+        const assetAccounts = liveAccounts.filter((a) => a.type?.toLowerCase() === "asset");
+        const preferredAssets = assetAccounts.filter((a) => preferredCodes.includes(a.code));
+        const fallbackAssets = assetAccounts.filter((a) => !preferredCodes.includes(a.code));
+        const candidateAccounts =
+          assetAccounts.length > 0 ? [...preferredAssets, ...fallbackAssets] : liveAccounts;
+        const cardAccounts = candidateAccounts
+          .slice(0, 4)
+          .map((a, idx) => ({
+            name: a.name,
+            number: a.code,
+            balance: Number(a.opening_balance) || 0,
+            tone: idx === 0 ? "featured" : "plain",
+            icon: a.code === "1030" || /petty|cash/i.test(a.name) ? Wallet : Building2,
+          }));
+        setAccounts(cardAccounts);
+
+        setInvoiceCount(liveInvoices.length);
+        setSalesTotal(liveInvoices.reduce((sum, inv) => sum + (Number(inv.total_amount) || 0), 0));
+        setOutstandingTotal(liveInvoices.reduce((sum, inv) => sum + (Number(inv.outstanding) || 0), 0));
+
+        setActivity(
+          liveTx.map((tx) => ({
+            id: tx.reference || tx.id.slice(0, 8),
+            title: tx.description || "Transaction",
+            detail: `${tx.book_type.replace(/_/g, " ")} · ${tx.reference || tx.id.slice(0, 8)}`,
+            category: tx.book_type.replace(/_/g, " "),
+            date: tx.transaction_date,
+            amount: Number(tx.amount) || 0,
+            direction: tx.book_type === "sales" ? "in" : "out",
+            status: tx.state.replace(/_/g, " "),
+            kind: tx.book_type === "sales" ? "Invoice" : tx.book_type === "bank" ? "Transfer" : "Payment",
+          })),
+        );
 
         setPreviewModules((prev) => ({
           ...prev,
@@ -354,7 +389,10 @@ export default function AppDashboard() {
     return () => {
       active = false;
     };
-  }, [refreshVersion, signedIn, accessToken, authTenant?.name, authUser?.id, authUser?.tenant_id, authUser?.permissions, authUser?.role]);
+  }, [refreshVersion, signedIn, accessToken, authTenant?.name, authUser?.permissions, authUser?.role]);
+  const [search, setSearch] = useState("");
+  const [period, setPeriod] = useState("Last 6 months");
+  const [activityStatusFilter, setActivityStatusFilter] = useState("All activity");
   const [dialog, setDialog] = useState<ActionKind | null>(null);
   const [workflowDialog, setWorkflowDialog] = useState<WorkflowAction | null>(null);
   const [workflowInitialValues, setWorkflowInitialValues] = useState<Record<string, string>>({});
@@ -362,7 +400,8 @@ export default function AppDashboard() {
   const [billPaymentKey, setBillPaymentKey] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const previewPanel = useRef<HTMLElement>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [toast, setToastText] = useState("");
   const [toastRevision, setToastRevision] = useState(0);
   const [toastExiting, setToastExiting] = useState(false);
@@ -393,42 +432,122 @@ export default function AppDashboard() {
     return () => window.clearTimeout(timer);
   }, [toast, toastExiting]);
 
-  const profile = roleProfiles[role];
-  const rolePages = roleNavigation[role].flatMap((section) => section.items.map((item) => item.label));
-  const isPlatformRole = role === "Product Owner" || role === "Firm Administrator" || role === "Business Owner";
-  const bookPreview = !isPlatformRole && activePage === "Dashboard" &&
-    (dialog === "expense" || ["cash-sale", "cash-receipt", "cash-payment", "credit-sale"].includes(workflowDialog ?? ""));
   useEffect(() => {
-    const panel = previewPanel.current;
-    if (!bookPreview || !panel) return;
-    const previous = document.activeElement;
-    panel.querySelector<HTMLElement>("input, textarea, .bk-select-trigger")?.focus();
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape" && !panel?.querySelector(".bk-select.is-open")) {
-        setDialog(null);
-        setWorkflowDialog(null);
-      }
-      if (event.key !== "Tab" || !panel) return;
-      const focusable = panel.querySelectorAll<HTMLElement>("button:not(:disabled):not([tabindex='-1']), input, textarea");
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (document.activeElement === (event.shiftKey ? first : last)) {
+    if (!signedIn) return;
+
+    function handleSearchShortcut(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        (event.shiftKey ? last : first)?.focus();
+        searchInputRef.current?.focus();
+        setSearchOpen(true);
       }
     }
-    panel.addEventListener("keydown", onKey);
-    return () => {
-      panel.removeEventListener("keydown", onKey);
-      if (previous instanceof HTMLElement) previous.focus();
-    };
-  }, [bookPreview]);
+
+    window.addEventListener("keydown", handleSearchShortcut);
+    return () => window.removeEventListener("keydown", handleSearchShortcut);
+  }, [signedIn]);
+
+  const filteredActivity = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (!query) return activity;
+    return activity.filter((item) =>
+      [item.title, item.detail, item.category, item.id, item.status]
+        .join(" ")
+        .toLowerCase()
+        .includes(query),
+    );
+  }, [activity, search]);
+
+  const profile = roleProfiles[role];
+  const rolePages = roleNavigation[role].flatMap((section) => section.items.map((item) => item.label));
+  const searchResults = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (!query) return [];
+    return Object.entries(previewModules)
+      .filter(([page]) => rolePages.includes(page))
+      .flatMap(([page, data]) => data.rows
+        .flatMap((row, rowIndex) => row.join(" ").toLowerCase().includes(query)
+          ? [{ page, row, rowIndex }]
+          : []))
+      .slice(0, 6);
+  }, [previewModules, rolePages, search]);
+  const isPlatformRole = role === "Product Owner" || role === "Firm Administrator" || role === "Business Owner";
+  const isCashier = role === "Cashier";
+  const isSalesperson = role === "Salesperson";
   const workspaceAccessState = getWorkspaceAccessState(
     liveSubscription,
     liveSubscriptionError,
     liveLoading
   );
   const workspaceAccessMessage = getWorkspaceAccessMessage(workspaceAccessState);
+  const isViewer = role === "Viewer";
+  const roleActivity = useMemo(() => {
+    let items = filteredActivity;
+    if (role === "Cashier") items = items.filter((item) => item.kind === "Payment" || item.category === "Cash book");
+    if (role === "Salesperson") items = items.filter((item) => item.category === "Sales" || item.kind === "Invoice");
+    if (activityStatusFilter === "Completed") items = items.filter((item) => item.status.toLowerCase().includes("completed") || item.status.toLowerCase().includes("paid"));
+    if (activityStatusFilter === "Needs attention") items = items.filter((item) => /pending|review|awaiting|overdue|draft/i.test(item.status));
+    return items;
+  }, [activityStatusFilter, filteredActivity, role]);
+
+  const activeTitle = activePage === "Dashboard" ? "Overview" : activePage;
+  const { chartData, chartMax, totalExpenses } = useMemo(() => {
+    const now = new Date();
+    const buckets: Array<{ key: string; label: string; incomeRaw: number; expenseRaw: number }> = [];
+
+    if (period === "This month") {
+      for (let w = 1; w <= 4; w += 1) {
+        buckets.push({ key: `W${w}`, label: `Week ${w}`, incomeRaw: 0, expenseRaw: 0 });
+      }
+      for (const item of activity) {
+        const d = new Date(item.date);
+        if (Number.isNaN(d.getTime())) continue;
+        if (d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()) {
+          const weekIdx = Math.min(Math.floor((d.getDate() - 1) / 7), 3);
+          if (item.direction === "in") buckets[weekIdx].incomeRaw += item.amount;
+          else buckets[weekIdx].expenseRaw += item.amount;
+        }
+      }
+    } else {
+      const monthCount = period === "This year" ? 12 : 6;
+      for (let i = monthCount - 1; i >= 0; i -= 1) {
+        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+        const label = d.toLocaleDateString("en-US", { month: "short" });
+        buckets.push({ key, label, incomeRaw: 0, expenseRaw: 0 });
+      }
+      for (const item of activity) {
+        const d = new Date(item.date);
+        if (Number.isNaN(d.getTime())) continue;
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+        const bucket = buckets.find((b) => b.key === key);
+        if (bucket) {
+          if (item.direction === "in") bucket.incomeRaw += item.amount;
+          else bucket.expenseRaw += item.amount;
+        }
+      }
+    }
+
+    const expSum = activity
+      .filter((item) => item.direction === "out")
+      .reduce((sum, item) => sum + item.amount, 0);
+    const maxRaw = Math.max(
+      1,
+      ...buckets.map((b) => Math.max(b.incomeRaw, b.expenseRaw)),
+    );
+    const normalized = buckets.map((b) => ({
+      label: b.label,
+      income: Math.round((b.incomeRaw / maxRaw) * 100),
+      expenses: Math.round((b.expenseRaw / maxRaw) * 100),
+    }));
+    return { chartData: normalized, chartMax: maxRaw, totalExpenses: expSum };
+  }, [activity, period]);
+
+  const formatAxisTick = (value: number) => {
+    if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}m`;
+    if (value >= 1_000) return `${Math.round(value / 1_000)}k`;
+    return String(Math.round(value));
+  };
   const invoiceVatRate = getVatRatePercent() ?? 18;
   const invoiceSubtotal = Math.max(Number(amount) * Number(quantity) - Number(discount), 0);
   const invoiceVat = Math.round((invoiceSubtotal * invoiceVatRate / 100 + Number.EPSILON) * 100) / 100;
@@ -581,7 +700,7 @@ export default function AppDashboard() {
         status: `${status} · preview`,
         kind: spec.activityKind,
       };
-      recordPreview(activityItem);
+      setActivity((current) => [activityItem, ...current]);
     }
   }
 
@@ -1188,7 +1307,7 @@ export default function AppDashboard() {
       status: isInvoice && invoiceType === "Cash" ? "Paid · preview only" : "Draft · preview only",
       kind: isInvoice ? "Invoice" : isSale ? "Payment" : "Expense",
     };
-    recordPreview(newItem);
+    setActivity((current) => [newItem, ...current]);
     if (isInvoice) {
       const invoiceStatus = invoiceType === "Cash" ? "Paid" : "Draft";
       const paidAmount = invoiceType === "Cash" ? numericAmount : 0;
@@ -1269,7 +1388,7 @@ export default function AppDashboard() {
               role="alert"
               className="mb-4 flex items-center justify-between gap-4 rounded-xl border border-[#fecaca] bg-[#fef2f2] px-4 py-3 text-sm text-[#b91c1c]"
             >
-              <span>{activePage === "Dashboard" && !isPlatformRole ? "Some workspace data is unavailable." : liveDataError}</span>
+              <span>{liveDataError}</span>
               <button
                 type="button"
                 className="shrink-0 font-semibold underline underline-offset-2"
@@ -1290,16 +1409,330 @@ export default function AppDashboard() {
               onNavigate={showPage}
             />
           ) : activePage === "Dashboard" ? (
-            <BranchOverview
-              role={role}
-              loading={liveLoading}
-              data={overview}
-              previews={previews.scope === previewScope ? previews.records : []}
-              writable={workspaceAccessState.canWrite}
-              navigate={showPage}
-              workflow={startWorkflow}
-              retry={() => refreshWorkspace(current => current + 1)}
-            />
+            <>
+              <section className="page-heading">
+                <div>
+                  <div className="eyebrow"><span className="live-dot" /> {formatDashboardDate()}</div>
+                  <h1>
+                    Good morning,{" "}
+                    {(() => {
+                      const localPart = authUser?.email?.split("@")[0]?.trim();
+                      const firstToken = localPart?.split(/[._-]+/).find(Boolean);
+                      return firstToken
+                        ? firstToken.charAt(0).toUpperCase() + firstToken.slice(1).toLowerCase()
+                        : profile.name.split(" ")[0];
+                    })()}{" "}
+                    <span className="wave">✦</span>
+                  </h1>
+                  <p>{isCashier
+                    ? "Keep today’s receipts, payments and cash closing in view."
+                    : isSalesperson
+                      ? "Stay on top of customer invoices and sales today."
+                      : isViewer
+                        ? "A clear view of branch performance, without edit controls."
+                        : role === "Accountant"
+                          ? "Review journals, reconciliations and branch balances."
+                          : "Here’s what’s happening with your business today."}</p>
+                </div>
+                <div className="heading-actions">
+                  <span className="branch-context"><Building2 size={16} /> {profile.scope}</span>
+                  {(role === "Branch Admin" || isSalesperson) && (
+                    <button className="button button-primary" type="button" onClick={() => openAction("invoice")}>
+                      <Plus size={17} /> New invoice
+                    </button>
+                  )}
+                  {role === "Accountant" && (
+                    <button className="button button-primary" type="button" onClick={() => showPage("Journal entries")}>
+                      <BookOpen size={16} /> Journal queue
+                    </button>
+                  )}
+                  {isCashier && (
+                    <button className="button button-primary" type="button" onClick={() => startWorkflow("cash-receipt")}>
+                      <Plus size={17} /> Record receipt
+                    </button>
+                  )}
+                </div>
+              </section>
+
+              <section className="metrics-grid" aria-label="Business summary">
+                {isCashier ? (
+                  <>
+                    <MetricCard label="Cash on hand" amount={money(cashOnHand)} change="Main cash book" icon={Wallet} iconTone="mint" />
+                    <MetricCard label="Receipts" amount={money(salesTotal - outstandingTotal)} change="Collected total" icon={ArrowDownLeft} iconTone="lavender" />
+                    <MetricCard label="Petty cash" amount={money(pettyCashBalance)} change="Branch petty fund" icon={ArrowUpRight} iconTone="peach" />
+                    <MetricCard label="Cash closing" amount="Open" change="Current cash register" icon={Check} iconTone="rose" />
+                  </>
+                ) : isSalesperson ? (
+                  <>
+                    <MetricCard label="Sales total" amount={money(salesTotal)} change={`${invoiceCount} invoices issued`} icon={ShoppingBag} iconTone="mint" comparison={{ currentValue: salesTotal }} />
+                    <MetricCard label="Outstanding invoices" amount={money(outstandingTotal)} change="Open receivables" icon={FileText} iconTone="lavender" />
+                    <MetricCard label="Payments received" amount={money(Math.max(0, salesTotal - outstandingTotal))} change="Collected from invoices" icon={ArrowDownLeft} iconTone="peach" />
+                    <MetricCard label="Invoices" amount={String(invoiceCount)} change="Issued invoices" icon={Activity} iconTone="rose" />
+                  </>
+                ) : (
+                  <>
+                    <MetricCard label="Cash & bank" amount={money(cashOnHand + accounts.reduce((s, a) => s + a.balance, 0))} change={`Across ${accounts.length + (cashOnHand > 0 ? 1 : 0)} accounts`} icon={Wallet} iconTone="mint" comparison={{ currentValue: cashOnHand + accounts.reduce((s, a) => s + a.balance, 0) }} />
+                    <MetricCard label="Outstanding invoices" amount={money(outstandingTotal)} change={`${invoiceCount} total invoices`} icon={FileText} iconTone="lavender" />
+                    <MetricCard label="Sales total" amount={money(salesTotal)} change="Billed revenue" icon={CreditCard} iconTone="peach" />
+                    <MetricCard label="Petty cash" amount={money(pettyCashBalance)} change="Branch petty fund" icon={Activity} iconTone="rose" />
+                  </>
+                )}
+              </section>
+
+              {!isViewer && (
+                <section className="quick-actions" aria-label="Quick actions">
+                  <span className="quick-label">Quick actions</span>
+                  {role === "Branch Admin" && (
+                    <>
+                      <button type="button" className="quick-action" onClick={() => startWorkflow("cash-sale")}>
+                        <span className="quick-icon green"><ArrowDownLeft size={17} /></span>
+                        <span>Record a sale</span>
+                      </button>
+                      <button type="button" className="quick-action" onClick={() => openAction("expense")}>
+                        <span className="quick-icon orange"><ArrowUpRight size={17} /></span>
+                        <span>Add an expense</span>
+                      </button>
+                      <button type="button" className="quick-action quick-report" onClick={() => showPage("Reports")}>
+                        <span className="quick-icon violet"><FileBarChart size={17} /></span>
+                        <span>View reports</span>
+                      </button>
+                    </>
+                  )}
+                  {role === "Accountant" && (
+                    <>
+                      <button type="button" className="quick-action" onClick={() => startWorkflow("journal-entry")}>
+                        <span className="quick-icon green"><BookOpen size={17} /></span>
+                        <span>Create journal entry</span>
+                      </button>
+                      <button type="button" className="quick-action" onClick={() => showPage("Bank reconciliation")}>
+                        <span className="quick-icon blue"><Building2 size={17} /></span>
+                        <span>Reconcile bank</span>
+                      </button>
+                      <button type="button" className="quick-action quick-report" onClick={() => showPage("Reports")}>
+                        <span className="quick-icon violet"><FileBarChart size={17} /></span>
+                        <span>View reports</span>
+                      </button>
+                    </>
+                  )}
+                  {isCashier && (
+                    <>
+                      <button type="button" className="quick-action" onClick={() => startWorkflow("cash-sale")}>
+                        <span className="quick-icon blue"><ShoppingBag size={17} /></span>
+                        <span>Record cash sale</span>
+                      </button>
+                      <button type="button" className="quick-action" onClick={() => startWorkflow("cash-receipt")}>
+                        <span className="quick-icon green"><ArrowDownLeft size={17} /></span>
+                        <span>Record cash receipt</span>
+                      </button>
+                      <button type="button" className="quick-action" onClick={() => startWorkflow("cash-payment")}>
+                        <span className="quick-icon orange"><ArrowUpRight size={17} /></span>
+                        <span>Record cash payment</span>
+                      </button>
+                    </>
+                  )}
+                  {isSalesperson && (
+                    <>
+                      <button type="button" className="quick-action" onClick={() => openAction("invoice")}>
+                        <span className="quick-icon blue"><FileText size={17} /></span>
+                        <span>Create invoice</span>
+                      </button>
+                      <button type="button" className="quick-action" onClick={() => startWorkflow("credit-sale")}>
+                        <span className="quick-icon green"><ArrowDownLeft size={17} /></span>
+                        <span>Record a sale</span>
+                      </button>
+                      <button type="button" className="quick-action quick-report" onClick={() => showPage("Customers")}>
+                        <span className="quick-icon violet"><UsersRound size={17} /></span>
+                        <span>Customer statements</span>
+                      </button>
+                    </>
+                  )}
+                </section>
+              )}
+
+              {(isCashier || isSalesperson) && (
+                <RoleFocusPanel role={role} onOpen={() => showPage(isCashier ? "Cash book" : "Sales journal")} />
+              )}
+
+              {!isCashier && !isSalesperson && <section className="dashboard-grid">
+                <article className="card cashflow-card">
+                  <div className="card-heading">
+                    <div>
+                      <span className="section-kicker">CASH FLOW</span>
+                      <h2>Income & expenses</h2>
+                    </div>
+                    <CustomSelect
+                      ariaLabel="Select chart period"
+                      value={period}
+                      options={["This month", "Last 6 months", "This year"]}
+                      onChange={(nextPeriod) => {
+                        setPeriod(nextPeriod);
+                        setCashFlowTooltip(null);
+                      }}
+                      icon={<CalendarDays size={15} />}
+                      align="right"
+                      variant="toolbar"
+                    />
+                  </div>
+                  <div className="chart-summary">
+                    <div>
+                      <span className="summary-label">Income</span>
+                      <strong>{money(salesTotal)}</strong>
+                      <span className="neutral-change"><span>{period}</span></span>
+                    </div>
+                    <div>
+                      <span className="summary-label">Expenses</span>
+                      <strong>{money(totalExpenses)}</strong>
+                      <span className="neutral-change"><span>{activity.length} recorded transactions</span></span>
+                    </div>
+                    <div className="chart-legend">
+                      <span><i className="legend-income" /> Income</span>
+                      <span><i className="legend-expense" /> Expenses</span>
+                    </div>
+                  </div>
+                  <div className="chart" role="img" aria-label={`Income and expenses for ${period.toLowerCase()}`}>
+                    <div className="chart-axis">
+                      <span>{formatAxisTick(chartMax)}</span>
+                      <span>{formatAxisTick(chartMax * 0.75)}</span>
+                      <span>{formatAxisTick(chartMax * 0.5)}</span>
+                      <span>{formatAxisTick(chartMax * 0.25)}</span>
+                      <span>0</span>
+                    </div>
+                    <div className="chart-plot">
+                      <div className="chart-grid-lines"><i /><i /><i /><i /><i /></div>
+                      <div className="chart-bars">
+                        {chartData.map((month) => (
+                          <div className="bar-column" key={month.label}>
+                            <div className="bar-pair">
+                              <span className="bar income-bar" style={{ height: `${month.income}%` }} />
+                              <span className="bar expense-bar" style={{ height: `${month.expenses}%` }} />
+                            </div>
+                            <span className="bar-label">{month.label}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </article>
+
+                <article className="card accounts-card">
+                  <div className="card-heading">
+                    <div>
+                      <span className="section-kicker">YOUR MONEY</span>
+                      <h2>Accounts & balances</h2>
+                    </div>
+                    <button className="icon-button subtle-button" type="button" aria-label="Open chart of accounts" onClick={() => showPage("Chart of accounts")}>
+                      <MoreHorizontal size={19} />
+                    </button>
+                  </div>
+                  {liveLoading && accounts.length === 0 ? (
+                    <div className="account-list account-skeleton-list" aria-label="Loading accounts">
+                      {[0, 1, 2].map((idx) => (
+                        <div className="account-skeleton-item" key={idx}>
+                          <span className="account-skeleton-icon" />
+                          <div className="account-skeleton-copy">
+                            <span className="account-skeleton-line wide" />
+                            <span className="account-skeleton-line narrow" />
+                          </div>
+                          <span className="account-skeleton-amount" />
+                        </div>
+                      ))}
+                    </div>
+                  ) : accounts.length > 0 ? (
+                    <div className="account-list">
+                      {accounts.map(({ name, number, balance, tone, icon: Icon }) => (
+                        <div className={`account-item ${tone}`} key={`${number}-${name}`}>
+                          <div className="account-icon"><Icon size={18} /></div>
+                          <div className="account-copy">
+                            <strong>{name}</strong>
+                            <span>{number}</span>
+                          </div>
+                          <div className="account-balance">
+                            <strong>{money(balance)}</strong>
+                            <span>Available balance</span>
+                          </div>
+                          <button className="account-menu" type="button" aria-label={`Open ${name} details`} onClick={() => showPage(name.toLowerCase().includes("petty") ? "Petty cash" : "Bank book")}>
+                            <MoreHorizontal size={16} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="accounts-empty">
+                      <div className="accounts-empty-icon">
+                        <Wallet size={20} />
+                      </div>
+                      <strong>No accounts yet</strong>
+                      <p>Add your cash, bank, or petty cash accounts to track balances here.</p>
+                      {canUseAction(role, "chart-account") && (
+                        <button
+                          className="button button-primary accounts-empty-cta"
+                          type="button"
+                          onClick={() => startWorkflow("chart-account")}
+                        >
+                          <Plus size={14} /> Add account
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <div className="accounts-footer">
+                    <button className="text-link account-link" type="button" onClick={() => showPage("Chart of accounts")}>
+                      View all accounts <ArrowRight size={15} />
+                    </button>
+                    {accounts.length > 0 && (
+                      <span className="accounts-count">
+                        {accounts.length} {accounts.length === 1 ? "account" : "accounts"}
+                      </span>
+                    )}
+                  </div>
+                </article>
+              </section>}
+
+              <section className="card activity-card">
+                <div className="activity-heading">
+                  <div>
+                    <span className="section-kicker">{isCashier ? "CASH BOOK" : isSalesperson ? "SALES JOURNAL" : "YOUR BOOKS, UP TO DATE"}</span>
+                    <h2>{isCashier ? "Cash activity" : isSalesperson ? "Sales activity" : "Recent activity"}</h2>
+                  </div>
+                  <div className="activity-tools">
+                    <label className="table-search">
+                      <Search size={15} />
+                      <input
+                        type="search"
+                        value={search}
+                        onChange={(event) => setSearch(event.target.value)}
+                        placeholder="Filter activity"
+                        aria-label="Filter recent activity"
+                      />
+                    </label>
+                    <CustomSelect
+                      ariaLabel="Filter activity by status"
+                      value={activityStatusFilter}
+                      options={["All activity", "Completed", "Needs attention"]}
+                      onChange={setActivityStatusFilter}
+                      icon={<SlidersHorizontal size={14} />}
+                      align="right"
+                      variant="toolbar"
+                    />
+                    <button className="button button-quiet" type="button" onClick={() => showPage(isCashier ? "Cash book" : isSalesperson ? "Sales journal" : "Journal entries")}>
+                      See all <ArrowRight size={15} />
+                    </button>
+                  </div>
+                </div>
+                <ActivityTable items={roleActivity.slice(0, 5)} />
+                {roleActivity.length === 0 && (
+                  <div className="empty-search">
+                    <Search size={19} />
+                    <strong>No matching activity</strong>
+                    <span>Try another name, reference or status.</span>
+                  </div>
+                )}
+              </section>
+
+              <footer className="page-footer">
+                <span><ShieldCheck size={14} /> Your financial records stay private to this branch</span>
+                <span>Book-Keeper · {profile.title} preview</span>
+              </footer>
+            </>
           ) : activePage === "Users" && authUser && getStoredTokens().accessToken ? (
             <FirmUsersPanel
               accessToken={getStoredTokens().accessToken ?? ""}
@@ -1312,7 +1745,6 @@ export default function AppDashboard() {
             <ReportsPage role={role} dataByModule={previewModules} onExport={exportPreview} />
           ) : (
             <ModulePage
-              branchView={!isPlatformRole}
               title={activePage}
               description={pageDescriptions[activePage] ?? "Manage your branch workspace and team."}
               data={pageData}
@@ -1330,7 +1762,7 @@ export default function AppDashboard() {
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
           if (event.target === event.currentTarget) setDialog(null);
         }}>
-          <section ref={bookPreview ? previewPanel : undefined} className={bookPreview ? "modal " + bookPanelLayout : "modal"} role="dialog" aria-modal="true" aria-labelledby="modal-title">
+          <section className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
             <div className="modal-heading">
               <div>
                 <span className="section-kicker">{dialog === "expense" ? "BRANCH OPERATIONS" : "SALES"}</span>
@@ -1393,7 +1825,7 @@ export default function AppDashboard() {
                   value={description}
                   onChange={(event) => setDescription(event.target.value)}
                   placeholder={dialog === "invoice" ? "e.g. Monthly service" : dialog === "sale" ? "e.g. Counter sale" : "e.g. Office supplies"}
-                  autoFocus={!bookPreview && dialog !== "invoice"}
+                  autoFocus={dialog !== "invoice"}
                 />
               </label>
               <div className="form-row">
@@ -1452,7 +1884,6 @@ export default function AppDashboard() {
 
       {workflowDialog && (
         <WorkflowDialog
-          bookPanel={bookPreview ? previewPanel : undefined}
           action={workflowDialog}
           tenants={liveTenants}
           initialValues={workflowInitialValues}
@@ -1485,6 +1916,45 @@ export default function AppDashboard() {
         </div>
       )}
     </>
+  );
+}
+
+function RoleFocusPanel({ role, onOpen }: { role: UserRole; onOpen: () => void }) {
+  const isCashier = role === "Cashier";
+  const highlights = isCashier
+    ? [
+        { label: "Cash receipts", value: "LKR 125,000.00", status: "6 received" },
+        { label: "Cash payments", value: "LKR 18,750.00", status: "3 recorded" },
+        { label: "End-of-day count", value: "Not started", status: "Needs attention" },
+      ]
+    : [
+        { label: "Open invoices", value: "12", status: "Across 8 customers" },
+        { label: "Part-paid invoices", value: "4", status: "Follow-up due" },
+        { label: "Sales this month", value: "LKR 1,842,300.00", status: "126 invoices" },
+      ];
+
+  return (
+    <section className="card role-focus-panel">
+      <div className="role-focus-heading">
+        <span className="section-kicker">{isCashier ? "CASH BOOK · TODAY" : "SALES JOURNAL · THIS MONTH"}</span>
+        <h2>{isCashier ? "Your cash at a glance" : "Your customer pipeline"}</h2>
+        <p>{isCashier
+          ? "See the cash activity assigned to you and the next step for closing."
+          : "Keep invoices and customer follow-ups moving from one focused view."}</p>
+        <button type="button" className="button button-secondary" onClick={onOpen}>
+          {isCashier ? "Open cash book" : "Open sales journal"} <ArrowRight size={15} />
+        </button>
+      </div>
+      <div className="role-focus-highlights">
+        {highlights.map((item) => (
+          <div className="role-focus-highlight" key={item.label}>
+            <span>{item.label}</span>
+            <strong>{item.value}</strong>
+            <small>{item.status}</small>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -1870,6 +2340,42 @@ function MetricCard({
   );
 }
 
+function ActivityTable({ items }: { items: ActivityItem[] }) {
+  return (
+    <div className="table-scroll">
+      <table className="activity-table">
+        <thead>
+          <tr>
+            <th scope="col">Activity</th>
+            <th scope="col">Category</th>
+            <th scope="col">Date</th>
+            <th scope="col">Status</th>
+            <th scope="col" className="amount-heading">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((item) => (
+            <tr key={item.id}>
+              <td>
+                <div className="activity-name">
+                  <span className={`activity-kind ${item.direction}`}>
+                    {item.direction === "in" ? <ArrowDownLeft size={16} /> : <ArrowUpRight size={16} />}
+                  </span>
+                  <span><strong>{item.title}</strong><small>{item.detail}</small></span>
+                </div>
+              </td>
+              <td><span className="category-text">{item.category}</span></td>
+              <td className="date-cell">{item.date}</td>
+              <td><StatusBadge status={item.status} /></td>
+              <td className={`amount-cell ${item.direction}`}>{item.direction === "in" ? "+" : "−"}{money(item.amount)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function StatusBadge({ status }: { status: string }) {
   const normalized = status.toLowerCase();
   const state = normalized.includes("completed") || normalized.includes("paid") || normalized.includes("matched") || normalized.includes("posted")
@@ -1883,14 +2389,12 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 function WorkflowDialog({
-  bookPanel,
   tenants,
   action,
   initialValues,
   onClose,
   onSubmit,
 }: {
-  bookPanel?: React.RefObject<HTMLElement | null>;
   tenants: AuthTenant[];
   action: WorkflowAction;
   initialValues?: Record<string, string>;
@@ -1968,7 +2472,7 @@ function WorkflowDialog({
     <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
     }}>
-        <section ref={bookPanel} className={bookPanel ? "modal workflow-modal " + bookPanelLayout : "modal workflow-modal"} role="dialog" aria-modal="true" aria-labelledby="workflow-title">
+        <section className="modal workflow-modal" role="dialog" aria-modal="true" aria-labelledby="workflow-title">
           <div className="modal-heading">
             <div>
               <span className="section-kicker">{live ? "WORKSPACE" : "LOCAL MVP PREVIEW"}</span>
@@ -2009,7 +2513,6 @@ function WorkflowDialog({
                   ) : field.type === "file" ? (
                     <input
                       type="file"
-                      className={action === "bank-statement-import" || action === "opening-import" ? "w-full min-w-0 max-w-full" : undefined}
                       accept={field.accept}
                       required={field.required}
                       onChange={(event) => setFile(event.target.files?.[0] ?? null)}
@@ -2028,14 +2531,6 @@ function WorkflowDialog({
                 </label>
               ))}
             </div>
-            {!live && (action === "bank-statement-import" || action === "opening-import") && (
-              <div role="status" className="space-y-1 text-xs [overflow-wrap:anywhere]">
-                <p>{file ? file.name : "Choose a local file"} · Maximum 5 MB</p>
-                {action === "bank-statement-import" && <p>Include date, description and amount columns. Add a reference for matching.</p>}
-                {action === "opening-import" && <p>Include code, account and balance columns.</p>}
-                {saving && <p>Reading file…</p>}
-              </div>
-            )}
             {error && <p className="form-error" role="alert">{error}</p>}
             <div className="preview-warning">
               <ShieldCheck size={16} />
@@ -2082,7 +2577,6 @@ function isNumericModuleColumn(column: string) {
 }
 
 function ModulePage({
-  branchView,
   title,
   description,
   data,
@@ -2093,7 +2587,6 @@ function ModulePage({
   onRowAction,
   onExport,
 }: {
-  branchView: boolean;
   title: string;
   description: string;
   data?: { columns: string[]; rows: string[][] };
@@ -2205,15 +2698,10 @@ function ModulePage({
     "Bank reconciliation",
     "Invoices",
   ].includes(title);
-  const statement = title === "Customer statements" || title === "Supplier statements";
-  const bank = title === "Bank reconciliation";
-  const closing = title === "Month-end close";
-  const preview = branchView && (statement || bank || closing || ["Branch settings", "Sales returns", "Daily summary", "Sales reports"].includes(title));
-  const filtered = query || statusFilter !== "All statuses" || actorFilter !== "All users";
   const ledgerHeading = title === "Sales journal" ? "Sales journal entries" : title;
 
   return (
-    <section className={`${branchView ? "min-w-0 [overflow-wrap:anywhere] [&_.module-heading]:flex-wrap! [&_.heading-actions]:flex-wrap! [&_.module-tools]:flex-wrap! [&_.table-search]:min-w-0! [&_.module-cell-text]:whitespace-normal! [&_.module-cell-text]:overflow-visible! [&_.module-cell-text]:max-w-none! [&_.module-table-card]:min-w-0 [&_.table-scroll]:overflow-x-auto! [&_.module-table]:w-full [&_.module-table]:min-w-[40rem] [&_.module-table_td]:tabular-nums" : ""} module-page module-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}${usesLedgerCardLayout ? " module-ledger" : ""}`}>
+    <section className={`module-page module-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}${usesLedgerCardLayout ? " module-ledger" : ""}`}>
       <div className="page-heading module-heading">
         <div>
           <div className="eyebrow"><span className="live-dot" /> {workspaceName.toUpperCase()}</div>
@@ -2230,15 +2718,6 @@ function ModulePage({
           ))}
         </div>
       </div>
-      {preview && (
-        <div className="card space-y-1 p-4 text-sm">
-          <h2 className="font-semibold">{statement ? "Statement preview" : "Browser preview"}</h2>
-          {statement ? <p>Official statements are unavailable. The preview has no verified reporting period or transaction history. Print and CSV use the filtered sample rows.</p>
-            : bank ? <p>CSV matching is local to this view. Reviewing a match does not reconcile a bank account.</p>
-            : closing ? <p>{rows.length ? "Complete every checklist item before confirming the preview." : "No checklist items are loaded. Closing readiness is unknown."} This preview cannot close a ledger period.</p>
-            : <p>Changes stay in this browser view. Printed and exported records are for review only.</p>}
-        </div>
-      )}
       <div className="module-summary-grid">
         {summary.map((item, index) => {
           const summaryIcon = usesLedgerCardLayout ? moduleSummaryIcons[item.label] : undefined;
@@ -2267,14 +2746,13 @@ function ModulePage({
           <div>
             {!usesLedgerCardLayout && <span className="section-kicker">{workspaceName.toUpperCase()}</span>}
             <h2>{ledgerHeading}</h2>
-            <p className="table-result-count" role={branchView?"status":undefined}>Showing {filteredRows.length} of {rows.length} records</p>
+            <p className="table-result-count">Showing {filteredRows.length} of {rows.length} records</p>
           </div>
           <div className="module-tools">
             <label className="table-search">
               <Search size={15} />
               <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Search ${title.toLowerCase()}`} aria-label={`Search ${title}`} />
             </label>
-            {branchView && filtered && <button className="button button-secondary" type="button" onClick={() => {setQuery(""); setStatusFilter("All statuses"); setActorFilter("All users");}}>Clear filters</button>}
             {(statuses.length > 0 || usesLedgerCardLayout) && statusIndex >= 0 && (
               <CustomSelect
                 ariaLabel={`Filter ${title} by status`}
@@ -2300,14 +2778,14 @@ function ModulePage({
           </div>
         </div>
         {data ? (
-          <div className="table-scroll" {...(branchView?{tabIndex:0,role:"region","aria-label":`${title} records`}:{})}>
+          <div className="table-scroll">
             <table className="module-table has-row-actions">
               <thead>
                 <tr>
                   {data.columns.map((column, index) => (
                     <th
                       key={column}
-                      className={(usesLedgerCardLayout || (branchView && statement)) && isNumericModuleColumn(column) ? "module-numeric-heading" : undefined}
+                      className={usesLedgerCardLayout && isNumericModuleColumn(column) ? "module-numeric-heading" : undefined}
                       scope="col"
                       aria-sort={sortColumn === index ? (sortAscending ? "ascending" : "descending") : "none"}
                     >
@@ -2330,7 +2808,6 @@ function ModulePage({
                       const cellClassName = [
                         isStatus && "module-status-cell",
                         usesLedgerCardLayout && isNumeric && "module-numeric-cell",
-                        branchView && statement && index > 0 && "text-right! tabular-nums whitespace-nowrap!",
                       ].filter(Boolean).join(" ");
                       return (
                         <td className={cellClassName || undefined} key={`${row[0]}-${index}`}>
@@ -2343,7 +2820,7 @@ function ModulePage({
                 ))}
               </tbody>
             </table>
-            {filteredRows.length === 0 && <div className="empty-search"><Search size={19} /><strong>{branchView && !rows.length ? (statement ? "No statement preview available" : "No records available") : "No matching records"}</strong><span>{branchView && !rows.length ? (bank ? "Import a CSV to review rows locally." : "There are no rows to display.") : "Adjust your search or status filter."}</span></div>}
+            {filteredRows.length === 0 && <div className="empty-search"><Search size={19} /><strong>No matching records</strong><span>Adjust your search or status filter.</span></div>}
           </div>
         ) : (
           <div className="module-placeholder"><span className="module-placeholder-icon"><Settings2 size={21} /></span><h3>{title} workspace</h3><p>No sample records are available for this screen yet.</p></div>
