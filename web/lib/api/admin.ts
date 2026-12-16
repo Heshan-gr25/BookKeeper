@@ -93,6 +93,26 @@ export function adminCreateFirm(
   });
 }
 
+export function adminUpdateFirmQuotas(
+  accessToken: string,
+  firmId: string,
+  quotas: { maxBusinesses?: number | null; maxBranches?: number | null; maxUsers?: number | null }
+): Promise<{ status: string }> {
+  return apiFetch<{ status: string }>(
+    `/api/v1/admin/firms/${encodeURIComponent(firmId)}/quotas`,
+    {
+      method: "PATCH",
+      accessToken,
+      authScope: "admin",
+      body: JSON.stringify({
+        max_businesses: quotas.maxBusinesses ?? null,
+        max_branches: quotas.maxBranches ?? null,
+        max_users: quotas.maxUsers ?? null,
+      }),
+    }
+  );
+}
+
 export function adminListUsers(accessToken: string): Promise<{ users: AuthUser[] }> {
   return apiFetch<{ users: AuthUser[] }>("/api/v1/admin/users", {
     accessToken,
