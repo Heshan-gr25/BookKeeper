@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertCircle, ArrowLeft, ArrowRightLeft, CheckCircle2, Info } from "lucide-react";
+import { AlertCircle, ArrowLeft, ArrowRightLeft, CheckCircle2, Info, Landmark } from "lucide-react";
 import { useRef, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import {
@@ -191,30 +191,42 @@ export default function NewTransactionPage() {
       ) : activeAccounts.length < 2 ? (
         <Card
           role="status"
-          className="flex flex-wrap items-center justify-between gap-3 border-[#fde68a] bg-[#fffbeb] py-3.5"
+          className="mx-auto flex max-w-lg flex-col items-center py-12 text-center"
         >
-          <div className="flex items-center gap-2.5 text-xs font-medium text-[#92400e]">
-            <AlertCircle className="h-4 w-4 shrink-0 text-[#d97706]" />
-            <span>Two active accounts are required to record a double-entry transaction draft.</span>
+          <div className="mb-4 grid h-12 w-12 place-items-center rounded-2xl bg-[#eaf6ef] text-[#07865e]">
+            <Landmark className="h-6 w-6" />
           </div>
-          <Link
-            href="/accounts"
-            className="inline-flex items-center rounded-lg bg-[#16261e] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#243b30]"
-          >
-            Open Chart of accounts →
-          </Link>
+          <h2 className="text-base font-bold text-[#16261e]">
+            Set up at least two accounts first
+          </h2>
+          <p className="mt-1.5 max-w-sm text-xs leading-5 text-[#6b7d73]">
+            Double-entry transactions require a debit account and a credit account (for example,
+            Cash and Sales Revenue) before you can record a draft.
+          </p>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+            <Link
+              href="/accounts"
+              className="inline-flex min-h-10 items-center rounded-xl bg-[#07865e] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#056b4b]"
+            >
+              Open Chart of accounts →
+            </Link>
+            <Button className="min-h-10" onClick={() => router.push(backHref)}>
+              Back to Transactions
+            </Button>
+          </div>
         </Card>
-      ) : null}
-      {accountsQuery.data?.pagination?.has_more && (
-        <p role="status">
-          Account choices are limited to active accounts in the first {accountsQuery.data.pagination.limit}{" "}
-          records.
-        </p>
-      )}
-      <form
-        onSubmit={handleSubmit}
-        className="grid min-w-0 grid-cols-1 gap-6 @4xl/draft:grid-cols-[minmax(0,1fr)_360px]"
-      >
+      ) : (
+        <>
+          {accountsQuery.data?.pagination?.has_more && (
+            <p role="status">
+              Account choices are limited to active accounts in the first{" "}
+              {accountsQuery.data.pagination.limit} records.
+            </p>
+          )}
+          <form
+            onSubmit={handleSubmit}
+            className="grid min-w-0 grid-cols-1 gap-6 @4xl/draft:grid-cols-[minmax(0,1fr)_360px]"
+          >
         <Card className="min-w-0 space-y-6">
           <fieldset className="min-w-0 space-y-6" disabled={createMutation.isPending}>
             <div className="space-y-4">
@@ -423,6 +435,8 @@ export default function NewTransactionPage() {
           </div>
         </Card>
       </form>
+        </>
+      )}
     </div>
   );
 }
