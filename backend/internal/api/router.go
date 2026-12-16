@@ -244,6 +244,7 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 				// Core Accounting Journals (wired to Heshan's JournalService; enforces RBAC + active subscription)
 				if deps.JournalHandler != nil {
 					r.Group(func(r chi.Router) {
+						r.Use(deps.AuthHandler.ApprovalBranch)
 						if deps.SubscriptionChecker != nil {
 							r.Use(middleware.RequireActiveSubscription(deps.SubscriptionChecker))
 						}
@@ -267,16 +268,19 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 
 				// Workspace Read Endpoints (tenant-scoped & role-permission-gated live PostgreSQL datasets)
 				if deps.WorkspaceHandler != nil {
-					r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite)).
-						Get("/accounts", deps.WorkspaceHandler.ListAccounts)
-					r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite, models.PermJournalApprove)).
-						Get("/journals", deps.WorkspaceHandler.ListJournals)
-					r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite)).
-						Get("/customers", deps.WorkspaceHandler.ListCustomers)
-					r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite)).
-						Get("/invoices", deps.WorkspaceHandler.ListInvoices)
-					r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermCashBookWrite, models.PermJournalWrite, models.PermSalesWrite)).
-						Get("/transactions", deps.WorkspaceHandler.ListTransactions)
+					r.Group(func(r chi.Router) {
+						r.Use(deps.AuthHandler.ApprovalBranch)
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite)).
+							Get("/accounts", deps.WorkspaceHandler.ListAccounts)
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite, models.PermJournalApprove)).
+							Get("/journals", deps.WorkspaceHandler.ListJournals)
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite)).
+							Get("/customers", deps.WorkspaceHandler.ListCustomers)
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite)).
+							Get("/invoices", deps.WorkspaceHandler.ListInvoices)
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermCashBookWrite, models.PermJournalWrite, models.PermSalesWrite)).
+							Get("/transactions", deps.WorkspaceHandler.ListTransactions)
+					})
 				}
 
 				if deps.InvoiceHandler != nil {
