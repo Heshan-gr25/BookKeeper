@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -170,20 +171,39 @@ export default function NewTransactionPage() {
     router.push(backHref);
   });
 
+  const displayAmount = financialValue(parsedAmount ?? "0.00");
+
   return (
-    <div className="@container/draft mx-auto min-w-0 max-w-5xl space-y-5 pb-8 [overflow-wrap:anywhere] [&_input]:min-h-11 [&_.bk-select-trigger]:min-h-11 [&_.bk-select-menu]:max-w-full! [&_.bk-select-menu]:min-w-full! [&_.bk-select-menu]:max-h-[45dvh]! [&_.bk-select-option]:h-auto! [&_.bk-select-option]:min-h-11 [&_.bk-select-option-label]:whitespace-normal!">
+    <div className="@container/draft mx-auto min-w-0 max-w-screen-2xl space-y-5 pb-8 [overflow-wrap:anywhere] [&_input]:min-h-11 [&_.bk-select-trigger]:min-h-11 [&_.bk-select-menu]:max-w-full! [&_.bk-select-menu]:min-w-full! [&_.bk-select-menu]:max-h-[45dvh]! [&_.bk-select-option]:h-auto! [&_.bk-select-option]:min-h-11 [&_.bk-select-option-label]:whitespace-normal!">
       {back}
       {error && (
         <div ref={alertRef} role="alert" tabIndex={-1}>
-          <Card>{error}</Card>
+          <Card className="flex items-center gap-2.5 border-[#f3c6cc] bg-[#fdf2f4] py-3 text-xs font-medium text-[#a32035]">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{error}</span>
+          </Card>
         </div>
       )}
       {accountsQuery.isPending ? (
-        <p role="status">Loading accounts…</p>
+        <p role="status" className="text-xs text-[#6b7d73]">Loading accounts…</p>
       ) : accountsQuery.isError ? (
         <LoadError resource="accounts" retry={() => void accountsQuery.refetch()} variant="workspace" />
       ) : activeAccounts.length < 2 ? (
-        <Card role="status">Two active accounts are required to record a draft.</Card>
+        <Card
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 border-[#fde68a] bg-[#fffbeb] py-3.5"
+        >
+          <div className="flex items-center gap-2.5 text-xs font-medium text-[#92400e]">
+            <AlertCircle className="h-4 w-4 shrink-0 text-[#d97706]" />
+            <span>Two active accounts are required to record a double-entry transaction draft.</span>
+          </div>
+          <Link
+            href="/accounts"
+            className="inline-flex items-center rounded-lg bg-[#16261e] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#243b30]"
+          >
+            Open Chart of accounts →
+          </Link>
+        </Card>
       ) : null}
       {accountsQuery.data?.pagination?.has_more && (
         <p role="status">
@@ -193,7 +213,7 @@ export default function NewTransactionPage() {
       )}
       <form
         onSubmit={handleSubmit}
-        className="grid min-w-0 grid-cols-1 gap-5 @4xl/draft:grid-cols-[minmax(0,1fr)_320px]"
+        className="grid min-w-0 grid-cols-1 gap-6 @4xl/draft:grid-cols-[minmax(0,1fr)_360px]"
       >
         <Card className="min-w-0 space-y-6">
           <fieldset className="min-w-0 space-y-6" disabled={createMutation.isPending}>
@@ -311,18 +331,18 @@ export default function NewTransactionPage() {
         </Card>
 
         {/* Live Double-Entry Summary */}
-        <Card className="min-w-0 h-fit space-y-4 bg-[#fafcfb]">
+        <Card className="sticky top-20 h-fit min-w-0 space-y-4 bg-[#fafcfb]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#5c6f64]">
               <ArrowRightLeft className="h-3.5 w-3.5 text-[#07865e]" />
               Entry summary
             </div>
-            <span className="rounded-md bg-[#eaf6ef] px-2 py-0.5 text-[10px] font-semibold text-[#056b4b]">
+            <span className="rounded-md bg-[#eaf6ef] px-2.5 py-0.5 text-[11px] font-semibold text-[#056b4b]">
               {selected?.label ?? "Choose a book"}
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e8efeb] bg-white px-3 py-2 text-[11px] text-[#5c6f64]">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e8efeb] bg-white px-3.5 py-2.5 text-xs text-[#5c6f64]">
             <span>{formattedDate}</span>
             <span className={reference.trim() ? "font-mono font-semibold text-[#16261e]" : "text-[#9aa59f]"}>
               {reference.trim() || "No reference"}
@@ -330,74 +350,78 @@ export default function NewTransactionPage() {
           </div>
 
           <div className="space-y-3 text-xs">
-            <div className="rounded-lg border border-[#e4ebe7] border-l-[3px] border-l-[#07865e] bg-white p-3">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-[#7c8982]">
-                Debit (Dr)
+            <div className="rounded-xl border border-[#e4ebe7] border-l-[3px] border-l-[#07865e] bg-white p-3.5 shadow-[0_1px_2px_rgba(22,38,30,0.03)]">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-[#7c8982]">
+                  Debit (Dr)
+                </span>
+                <span className="font-mono text-sm font-bold tabular-nums text-[#056b4b]">
+                  {displayAmount}
+                </span>
               </div>
-              <div className={`mt-1 font-semibold ${debitAccount ? "text-[#16261e]" : "text-[#829089]"}`}>
+              <div className={`mt-1.5 font-semibold ${debitAccount ? "text-[#16261e]" : "text-[#829089]"}`}>
                 {debitAccount ? `${debitAccount.code} · ${debitAccount.name}` : "Not selected"}
               </div>
-              <div className="mt-1 font-mono text-sm font-bold tabular-nums text-[#056b4b]">
-                {financialValue(parsedAmount)}
-              </div>
             </div>
-            <div className="rounded-lg border border-[#e4ebe7] border-l-[3px] border-l-[#4a5c53] bg-white p-3">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-[#7c8982]">
-                Credit (Cr)
+            <div className="rounded-xl border border-[#e4ebe7] border-l-[3px] border-l-[#4a5c53] bg-white p-3.5 shadow-[0_1px_2px_rgba(22,38,30,0.03)]">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-[#7c8982]">
+                  Credit (Cr)
+                </span>
+                <span className="font-mono text-sm font-bold tabular-nums text-[#16261e]">
+                  {displayAmount}
+                </span>
               </div>
-              <div className={`mt-1 font-semibold ${creditAccount ? "text-[#16261e]" : "text-[#829089]"}`}>
+              <div className={`mt-1.5 font-semibold ${creditAccount ? "text-[#16261e]" : "text-[#829089]"}`}>
                 {creditAccount ? `${creditAccount.code} · ${creditAccount.name}` : "Not selected"}
-              </div>
-              <div className="mt-1 font-mono text-sm font-bold tabular-nums text-[#16261e]">
-                {financialValue(parsedAmount)}
               </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e8efeb] pt-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e8efeb] pt-3.5 text-xs">
             <span className="font-semibold text-[#5c6f64]">Total Dr / Cr</span>
-            <span className="font-mono font-bold tabular-nums text-[#16261e]">
-              {financialValue(parsedAmount)}
+            <span className="font-mono text-sm font-bold tabular-nums text-[#16261e]">
+              {displayAmount}
             </span>
           </div>
 
           {hasDuplicateAccounts ? (
-            <div className="flex items-center gap-2 rounded-lg border border-[#f3c6cc] bg-[#fdf2f4] px-3 py-2 text-xs font-medium text-[#a32035]">
+            <div className="flex items-center gap-2 rounded-xl border border-[#f3c6cc] bg-[#fdf2f4] px-3 py-2.5 text-xs font-medium text-[#a32035]">
               <AlertCircle className="h-4 w-4 shrink-0" />
               Debit and credit accounts must be different.
             </div>
           ) : isEntryReady ? (
-            <div className="flex items-center gap-2 rounded-lg bg-[#e9f6ef] px-3 py-2 text-xs font-medium text-[#056b4b]">
+            <div className="flex items-center gap-2 rounded-xl bg-[#e9f6ef] px-3 py-2.5 text-xs font-medium text-[#056b4b]">
               <CheckCircle2 className="h-4 w-4 shrink-0" />
-              Ready — will save as a balanced draft journal entry.
+              Balanced — ready to save as a draft journal entry.
             </div>
           ) : (
-            <div className="flex items-center gap-2 rounded-lg border border-[#e4ebe7] bg-[#f4f7f5] px-3 py-2 text-xs font-medium text-[#5c6f64]">
+            <div className="flex items-center gap-2 rounded-xl border border-[#e4ebe7] bg-[#f4f7f5] px-3 py-2.5 text-xs font-medium text-[#5c6f64]">
               <Info className="h-4 w-4 shrink-0 text-[#7c8982]" />
               Enter a description, date, two accounts and a positive amount.
             </div>
           )}
-        </Card>
 
-        <div className="flex flex-col-reverse gap-3 @md/draft:flex-row @md/draft:justify-end @4xl/draft:col-span-2">
-          <Button
-            className="min-h-11"
-            disabled={createMutation.isPending}
-            onClick={() => router.push(backHref)}
-          >
-            Cancel
-          </Button>
-          <Button
-            className="min-h-11"
-            type="submit"
-            variant="primary"
-            disabled={
-              !bookType || createMutation.isPending || accountsQuery.isError || activeAccounts.length < 2
-            }
-          >
-            {createMutation.isPending ? "Recording…" : "Record transaction"}
-          </Button>
-        </div>
+          <div className="flex flex-col gap-2 border-t border-[#e8efeb] pt-4">
+            <Button
+              className="min-h-11 w-full justify-center"
+              type="submit"
+              variant="primary"
+              disabled={
+                !bookType || createMutation.isPending || accountsQuery.isError || activeAccounts.length < 2
+              }
+            >
+              {createMutation.isPending ? "Recording…" : "Record transaction"}
+            </Button>
+            <Button
+              className="min-h-10 w-full justify-center"
+              disabled={createMutation.isPending}
+              onClick={() => router.push(backHref)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </Card>
       </form>
     </div>
   );
