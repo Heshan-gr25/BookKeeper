@@ -319,7 +319,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
             </div>
           </header>
 
-          <main className="mx-auto max-w-[1280px] p-4 lg:p-7">{children}</main>
+          <main className="mx-auto max-w-[1280px] px-4 pt-[29px] pb-6 lg:px-7 lg:pt-[29px] lg:pb-8">{children}</main>
         </div>
 
         {user.must_change_password && (
