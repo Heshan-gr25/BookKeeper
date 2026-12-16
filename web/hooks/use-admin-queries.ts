@@ -71,8 +71,21 @@ export function useApiHealth(enabled = true) {
 export function useCreateFirmMutation(accessToken: string | null) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: { companyName: string; domain: string; email: string; password: string }) =>
-      adminCreateFirm(accessToken!, payload.companyName, payload.domain, payload.email, payload.password),
+    mutationFn: (payload: {
+      companyName: string;
+      domain: string;
+      email: string;
+      password: string;
+      businesses?: { name: string; branches: string[] }[];
+    }) =>
+      adminCreateFirm(
+        accessToken!,
+        payload.companyName,
+        payload.domain,
+        payload.email,
+        payload.password,
+        payload.businesses
+      ),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: adminKeys.firms() });
       void queryClient.invalidateQueries({ queryKey: adminKeys.users() });

@@ -62,18 +62,30 @@ export function adminUpdateTenantNodeStatus(
   );
 }
 
+export interface OnboardBusinessPayload {
+  name: string;
+  branches: string[];
+}
+
 export function adminCreateFirm(
   accessToken: string,
   companyName: string,
   domain: string,
   email: string,
-  password: string
+  password: string,
+  businesses?: OnboardBusinessPayload[]
 ): Promise<{ tenant: AuthTenant; user: AuthUser }> {
   return apiFetch<{ tenant: AuthTenant; user: AuthUser }>("/api/v1/admin/firms", {
     method: "POST",
     accessToken,
     authScope: "admin",
-    body: JSON.stringify({ company_name: companyName, domain, email, password }),
+    body: JSON.stringify({
+      company_name: companyName,
+      domain,
+      email,
+      password,
+      businesses: businesses?.length ? businesses : undefined,
+    }),
   });
 }
 

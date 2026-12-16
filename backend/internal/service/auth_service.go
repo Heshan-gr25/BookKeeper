@@ -32,11 +32,17 @@ var (
 	ErrPasswordUnchanged  = errors.New("new password must be different from your current password")
 )
 
+type OnboardBusinessInput struct {
+	Name     string   `json:"name"`
+	Branches []string `json:"branches,omitempty"`
+}
+
 type RegisterInput struct {
-	CompanyName string `json:"company_name"`
-	Domain      string `json:"domain"`
-	Email       string `json:"email"`
-	Password    string `json:"password"`
+	CompanyName string                 `json:"company_name"`
+	Domain      string                 `json:"domain"`
+	Email       string                 `json:"email"`
+	Password    string                 `json:"password"`
+	Businesses  []OnboardBusinessInput `json:"businesses,omitempty"`
 }
 
 type LoginInput struct {
@@ -1096,10 +1102,36 @@ func (s *AuthService) AdminCreateFirm(ctx context.Context, actorID uuid.UUID, ac
 			return err
 		}
 
+		businessCount := 0
+		branchCount := 0
+		for _, biz := range in.Businesses {
+			bizName := strings.TrimSpace(biz.Name)
+			if bizName == "" {
+				continue
+			}
+			bizTenant, err := s.repo.CreateChildTenant(ctx, tenant.ID, models.TenantTypeBusiness, bizName)
+			if err != nil {
+				return err
+			}
+			businessCount++
+			for _, rawBranch := range biz.Branches {
+				branchName := strings.TrimSpace(rawBranch)
+				if branchName == "" {
+					continue
+				}
+				if _, err := s.repo.CreateChildTenant(ctx, bizTenant.ID, models.TenantTypeBranch, branchName); err != nil {
+					return err
+				}
+				branchCount++
+			}
+		}
+
 		if err := s.logAudit(ctx, tenant.ID, &actorID, actorEmail, actorRole, "DATA.FIRM_CREATE", "tenants", tenant.ID.String(), "CREATE", "success", map[string]any{
-			"firm_name":   tenant.Name,
-			"domain":      in.Domain,
-			"admin_email": user.Email,
+			"firm_name":      tenant.Name,
+			"domain":         in.Domain,
+			"admin_email":    user.Email,
+			"business_count": businessCount,
+			"branch_count":   branchCount,
 		}); err != nil {
 			return err
 		}

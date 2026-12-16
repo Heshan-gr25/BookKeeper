@@ -61,6 +61,10 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "suspended">("all");
   const [showOnboard, setShowOnboard] = useState(false);
+  const [setupStructure, setSetupStructure] = useState(true);
+  const [businesses, setBusinesses] = useState<{ name: string; branches: string[] }[]>([
+    { name: "", branches: ["Main Branch"] },
+  ]);
   const [showPassword, setShowPassword] = useState(false);
   const [domainTouched, setDomainTouched] = useState(false);
   const [confirmSuspendId, setConfirmSuspendId] = useState<string | null>(null);
@@ -110,6 +114,8 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
     reset({ companyName: "", domain: "", email: "", password: "" });
     setDomainTouched(false);
     setShowPassword(false);
+    setSetupStructure(true);
+    setBusinesses([{ name: "", branches: ["Main Branch"] }]);
     setShowOnboard(true);
   }
 
@@ -126,8 +132,23 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
       return;
     }
     try {
-      const res = await createFirm.mutateAsync(parsed.data);
-      onNotify(`Onboarded ${res.tenant.name} (${res.tenant.domain}).`);
+      const cleanBusinesses = setupStructure
+        ? businesses
+            .map((b) => ({
+              name: b.name.trim(),
+              branches: b.branches.map((br) => br.trim()).filter(Boolean),
+            }))
+            .filter((b) => b.name.length > 0)
+        : [];
+      const res = await createFirm.mutateAsync({
+        ...parsed.data,
+        businesses: cleanBusinesses,
+      });
+      onNotify(
+        cleanBusinesses.length > 0
+          ? `Onboarded ${res.tenant.name} with ${cleanBusinesses.length} business(es).`
+          : `Onboarded ${res.tenant.name} (${res.tenant.domain}).`,
+      );
       reset();
       setShowOnboard(false);
     } catch (err) {
@@ -523,6 +544,138 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
                 )}
               </div>
             </div>
+          </div>
+
+          {/* Optional Initial Businesses & Branches Setup */}
+          <div className="space-y-3 rounded-xl border border-[#e3ece7] bg-[#f8fbf9] p-4">
+            <div className="flex items-center justify-between gap-2">
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-[#16261e]">
+                <input
+                  type="checkbox"
+                  checked={setupStructure}
+                  onChange={(e) => setSetupStructure(e.target.checked)}
+                  className="h-4 w-4 accent-[#07865e]"
+                />
+                Set up initial Business &amp; Branches now
+              </label>
+              {setupStructure && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBusinesses((prev) => [...prev, { name: "", branches: ["Main Branch"] }])
+                  }
+                  className="text-[11px] font-semibold text-[#056b4b] hover:underline"
+                >
+                  + Add business
+                </button>
+              )}
+            </div>
+            <p className="text-[11px] text-[#6b7d73]">
+              Optional — you can also add more businesses or branches anytime after onboarding.
+            </p>
+
+            {setupStructure && (
+              <div className="space-y-3 pt-1">
+                {businesses.map((biz, bIdx) => (
+                  <div
+                    key={bIdx}
+                    className="space-y-2.5 rounded-xl border border-[#dce6e0] bg-white p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wide text-[#5c6f64]">
+                        Business {bIdx + 1}
+                      </span>
+                      {businesses.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBusinesses((prev) => prev.filter((_, i) => i !== bIdx))
+                          }
+                          className="text-[11px] font-semibold text-[#a32035] hover:underline"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    <Input
+                      value={biz.name}
+                      onChange={(e) =>
+                        setBusinesses((prev) =>
+                          prev.map((item, i) =>
+                            i === bIdx ? { ...item, name: e.target.value } : item,
+                          ),
+                        )
+                      }
+                      placeholder="e.g. Serendib Retail (Pvt) Ltd"
+                    />
+                    <div className="space-y-1.5 pl-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-[#5c6f64]">
+                          Branches / Locations
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBusinesses((prev) =>
+                              prev.map((item, i) =>
+                                i === bIdx
+                                  ? { ...item, branches: [...item.branches, ""] }
+                                  : item,
+                              ),
+                            )
+                          }
+                          className="text-[11px] font-semibold text-[#056b4b] hover:underline"
+                        >
+                          + Add branch
+                        </button>
+                      </div>
+                      {biz.branches.map((br, brIdx) => (
+                        <div key={brIdx} className="flex items-center gap-2">
+                          <Input
+                            value={br}
+                            onChange={(e) =>
+                              setBusinesses((prev) =>
+                                prev.map((item, i) =>
+                                  i === bIdx
+                                    ? {
+                                        ...item,
+                                        branches: item.branches.map((bName, j) =>
+                                          j === brIdx ? e.target.value : bName,
+                                        ),
+                                      }
+                                    : item,
+                                ),
+                              )
+                            }
+                            placeholder="e.g. Colombo Main Branch"
+                          />
+                          {biz.branches.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setBusinesses((prev) =>
+                                  prev.map((item, i) =>
+                                    i === bIdx
+                                      ? {
+                                          ...item,
+                                          branches: item.branches.filter((_, j) => j !== brIdx),
+                                        }
+                                      : item,
+                                  ),
+                                )
+                              }
+                              className="shrink-0 text-xs font-semibold text-[#a32035] hover:underline"
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center justify-end gap-2 border-t border-[#eef3f0] pt-4">
