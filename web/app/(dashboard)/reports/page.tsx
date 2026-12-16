@@ -28,6 +28,7 @@ import {
   type ReportAccountLine,
 } from "@/lib/api/workspace";
 import { Button, Card, Input, PageHeader } from "@/components/ui/primitives";
+import { WorkspaceStatCard } from "@/components/branch/stat-card";
 import { financialValue } from "@/features/workspace/branch-books";
 import { csvLabel } from "@/features/workspace/report-display";
 
@@ -311,7 +312,7 @@ export default function ReportsPage() {
 
       {/* Standalone Report Tab Switcher + Contextual Presets */}
       <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
-        <div className="inline-flex flex-wrap rounded-xl bg-[#e7efe9] p-1">
+        <div className="flex flex-wrap items-center gap-2">
           {(
             [
               ["trial-balance", "Trial Balance"],
@@ -329,10 +330,10 @@ export default function ReportsPage() {
                 const nextIsRange = key === "pnl" || key === "cash-flow";
                 setActivePreset(nextIsRange ? "ytd" : "today");
               }}
-              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
+              className={`rounded-xl px-4 py-2 text-xs font-semibold transition-all ${
                 tab === key
-                  ? "bg-white text-[#056b4b] shadow-sm"
-                  : "text-[#5c6f64] hover:text-[#16261e]"
+                  ? "bg-[#07865e] text-white shadow-[0_1px_2px_rgba(7,134,94,0.25)]"
+                  : "border border-[#dfe8e3] bg-white text-[#4a5c53] hover:border-[#c4d6cc] hover:text-[#16261e]"
               }`}
             >
               {label}
@@ -357,7 +358,7 @@ export default function ReportsPage() {
                   className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
                     activePreset === preset
                       ? "border-[#07865e]/40 bg-[#eaf6ef] text-[#056b4b]"
-                      : "border-[#d6e2dc] bg-white text-[#4a5c53] hover:border-[#07865e] hover:text-[#056b4b]"
+                      : "border-[#dfe8e3] bg-white text-[#4a5c53] hover:border-[#07865e] hover:text-[#056b4b]"
                   }`}
                 >
                   {label}
@@ -377,7 +378,7 @@ export default function ReportsPage() {
                   className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
                     activePreset === preset
                       ? "border-[#07865e]/40 bg-[#eaf6ef] text-[#056b4b]"
-                      : "border-[#d6e2dc] bg-white text-[#4a5c53] hover:border-[#07865e] hover:text-[#056b4b]"
+                      : "border-[#dfe8e3] bg-white text-[#4a5c53] hover:border-[#07865e] hover:text-[#056b4b]"
                   }`}
                 >
                   {label}
@@ -389,220 +390,153 @@ export default function ReportsPage() {
       {/* Dynamic 3-Card KPI Stat Row */}
       {tab === "trial-balance" && tbQuery.data && (
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <Card className="flex items-start justify-between gap-3 p-4">
-            <div className="space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Total debits</p>
-              <p className="font-mono text-xl font-bold tracking-tight tabular-nums text-[#16261e]">
-                {financialValue(tbQuery.data.total_debits)}
-              </p>
-              <p className="text-[11px] text-[#7c8982]">As of {toDate}</p>
-            </div>
-            <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#eaf6ef] text-[#07865e]">
-              <ArrowDownLeft className="h-4 w-4" />
-            </div>
-          </Card>
-          <Card className="flex items-start justify-between gap-3 p-4">
-            <div className="space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Total credits</p>
-              <p className="font-mono text-xl font-bold tracking-tight tabular-nums text-[#16261e]">
-                {financialValue(tbQuery.data.total_credits)}
-              </p>
-              <p className="text-[11px] text-[#7c8982]">{(tbQuery.data.lines ?? []).length} active accounts</p>
-            </div>
-            <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#e9f0ec] text-[#16261e]">
-              <ArrowUpRight className="h-4 w-4" />
-            </div>
-          </Card>
-          <Card className="flex items-start justify-between gap-3 p-4">
-            <div className="space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Ledger check</p>
-              <p className={`text-lg font-bold ${tbQuery.data.balanced ? "text-[#056b4b]" : "text-[#a32035]"}`}>
-                {tbQuery.data.balanced ? "Balanced" : "Out of balance"}
-              </p>
-              <p className="text-[11px] text-[#7c8982]">Debits equal credits</p>
-            </div>
-            <div className={`grid h-9 w-9 place-items-center rounded-xl ${tbQuery.data.balanced ? "bg-[#eaf6ef] text-[#07865e]" : "bg-[#fdf2f4] text-[#a32035]"}`}>
-              <Scale className="h-4 w-4" />
-            </div>
-          </Card>
+          <WorkspaceStatCard
+            icon={ArrowDownLeft}
+            iconTone="emerald"
+            label="Total debits"
+            value={financialValue(tbQuery.data.total_debits)}
+            caption={`As of ${toDate}`}
+          />
+          <WorkspaceStatCard
+            icon={ArrowUpRight}
+            iconTone="slate"
+            label="Total credits"
+            value={financialValue(tbQuery.data.total_credits)}
+            caption={`${(tbQuery.data.lines ?? []).length} active accounts`}
+          />
+          <WorkspaceStatCard
+            icon={Scale}
+            iconTone={tbQuery.data.balanced ? "emerald" : "rose"}
+            valueTone={tbQuery.data.balanced ? "emerald" : "rose"}
+            mono={false}
+            label="Ledger check"
+            value={tbQuery.data.balanced ? "Balanced" : "Out of balance"}
+            caption="Debits equal credits"
+          />
         </section>
       )}
 
       {tab === "pnl" && pnlQuery.data && (
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <Card className="flex items-start justify-between gap-3 p-4">
-            <div className="space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Total income</p>
-              <p className="font-mono text-xl font-bold tracking-tight tabular-nums text-[#056b4b]">
-                {financialValue(pnlQuery.data.total_income)}
-              </p>
-              <p className="text-[11px] text-[#7c8982]">{fromDate} – {toDate}</p>
-            </div>
-            <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#eaf6ef] text-[#07865e]">
-              <TrendingUp className="h-4 w-4" />
-            </div>
-          </Card>
-          <Card className="flex items-start justify-between gap-3 p-4">
-            <div className="space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Total expenses</p>
-              <p className="font-mono text-xl font-bold tracking-tight tabular-nums text-[#16261e]">
-                {financialValue(pnlQuery.data.total_expenses)}
-              </p>
-              <p className="text-[11px] text-[#7c8982]">COGS: {financialValue(pnlQuery.data.total_cogs)}</p>
-            </div>
-            <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#fdf2f4] text-[#a32035]">
-              <TrendingDown className="h-4 w-4" />
-            </div>
-          </Card>
-          <Card className="flex items-start justify-between gap-3 p-4">
-            <div className="space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Net profit</p>
-              <p className={`font-mono text-xl font-bold tracking-tight tabular-nums ${Number(pnlQuery.data.net_profit) >= 0 ? "text-[#056b4b]" : "text-[#a32035]"}`}>
-                {financialValue(pnlQuery.data.net_profit)}
-              </p>
-              <p className="text-[11px] text-[#7c8982]">Gross profit: {financialValue(pnlQuery.data.gross_profit)}</p>
-            </div>
-            <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#e9f0ec] text-[#16261e]">
-              <FileBarChart2 className="h-4 w-4" />
-            </div>
-          </Card>
+          <WorkspaceStatCard
+            icon={TrendingUp}
+            iconTone="emerald"
+            valueTone="emerald"
+            label="Total income"
+            value={financialValue(pnlQuery.data.total_income)}
+            caption={`${fromDate} – ${toDate}`}
+          />
+          <WorkspaceStatCard
+            icon={TrendingDown}
+            iconTone="rose"
+            label="Total expenses"
+            value={financialValue(pnlQuery.data.total_expenses)}
+            caption={`COGS: ${financialValue(pnlQuery.data.total_cogs)}`}
+          />
+          <WorkspaceStatCard
+            icon={FileBarChart2}
+            iconTone="slate"
+            valueTone={Number(pnlQuery.data.net_profit) >= 0 ? "emerald" : "rose"}
+            label="Net profit"
+            value={financialValue(pnlQuery.data.net_profit)}
+            caption={`Gross profit: ${financialValue(pnlQuery.data.gross_profit)}`}
+          />
         </section>
       )}
 
       {tab === "balance-sheet" && bsQuery.data && (
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <Card className="flex items-start justify-between gap-3 p-4">
-            <div className="space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Total assets</p>
-              <p className="font-mono text-xl font-bold tracking-tight tabular-nums text-[#16261e]">
-                {financialValue(bsQuery.data.total_assets)}
-              </p>
-              <p className="text-[11px] text-[#7c8982]">As of {toDate}</p>
-            </div>
-            <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#eaf6ef] text-[#07865e]">
-              <Landmark className="h-4 w-4" />
-            </div>
-          </Card>
-          <Card className="flex items-start justify-between gap-3 p-4">
-            <div className="space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Liabilities &amp; equity</p>
-              <p className="font-mono text-xl font-bold tracking-tight tabular-nums text-[#16261e]">
-                {financialValue(
-                  (
-                    Number(bsQuery.data.total_liabilities || 0) +
-                    Number(bsQuery.data.total_equity || 0)
-                  ).toFixed(2),
-                )}
-              </p>
-              <p className="text-[11px] text-[#7c8982]">
-                Liab: {financialValue(bsQuery.data.total_liabilities)} · Eq: {financialValue(bsQuery.data.total_equity)}
-              </p>
-            </div>
-            <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#e9f0ec] text-[#16261e]">
-              <Scale className="h-4 w-4" />
-            </div>
-          </Card>
-          <Card className="flex items-start justify-between gap-3 p-4">
-            <div className="space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Equation check</p>
-              <p className={`text-lg font-bold ${bsQuery.data.balanced ? "text-[#056b4b]" : "text-[#a32035]"}`}>
-                {bsQuery.data.balanced ? "Balanced" : "Variance detected"}
-              </p>
-              <p className="text-[11px] text-[#7c8982]">Assets = Liabilities + Equity</p>
-            </div>
-            <div className={`grid h-9 w-9 place-items-center rounded-xl ${bsQuery.data.balanced ? "bg-[#eaf6ef] text-[#07865e]" : "bg-[#fdf2f4] text-[#a32035]"}`}>
-              <CheckCircle2 className="h-4 w-4" />
-            </div>
-          </Card>
+          <WorkspaceStatCard
+            icon={Landmark}
+            iconTone="emerald"
+            label="Total assets"
+            value={financialValue(bsQuery.data.total_assets)}
+            caption={`As of ${toDate}`}
+          />
+          <WorkspaceStatCard
+            icon={Scale}
+            iconTone="slate"
+            label="Liabilities & equity"
+            value={financialValue(
+              (
+                Number(bsQuery.data.total_liabilities || 0) +
+                Number(bsQuery.data.total_equity || 0)
+              ).toFixed(2),
+            )}
+            caption={`Liab: ${financialValue(bsQuery.data.total_liabilities)} · Eq: ${financialValue(bsQuery.data.total_equity)}`}
+          />
+          <WorkspaceStatCard
+            icon={CheckCircle2}
+            iconTone={bsQuery.data.balanced ? "emerald" : "rose"}
+            valueTone={bsQuery.data.balanced ? "emerald" : "rose"}
+            mono={false}
+            label="Equation check"
+            value={bsQuery.data.balanced ? "Balanced" : "Variance detected"}
+            caption="Assets = Liabilities + Equity"
+          />
         </section>
       )}
 
       {tab === "cash-flow" && cfQuery.data && (
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <Card className="flex items-start justify-between gap-3 p-4">
-            <div className="space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Total inflows</p>
-              <p className="font-mono text-xl font-bold tracking-tight tabular-nums text-[#056b4b]">
-                {financialValue(cfQuery.data.total_inflows)}
-              </p>
-              <p className="text-[11px] text-[#7c8982]">{fromDate} – {toDate}</p>
-            </div>
-            <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#eaf6ef] text-[#07865e]">
-              <ArrowDownLeft className="h-4 w-4" />
-            </div>
-          </Card>
-          <Card className="flex items-start justify-between gap-3 p-4">
-            <div className="space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Total outflows</p>
-              <p className="font-mono text-xl font-bold tracking-tight tabular-nums text-[#16261e]">
-                {financialValue(cfQuery.data.total_outflows)}
-              </p>
-              <p className="text-[11px] text-[#7c8982]">{(cfQuery.data.books ?? []).length} books</p>
-            </div>
-            <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#fdf2f4] text-[#a32035]">
-              <ArrowUpRight className="h-4 w-4" />
-            </div>
-          </Card>
-          <Card className="flex items-start justify-between gap-3 p-4">
-            <div className="space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Net cash movement</p>
-              <p className={`font-mono text-xl font-bold tracking-tight tabular-nums ${Number(cfQuery.data.net_cash_flow) >= 0 ? "text-[#056b4b]" : "text-[#a32035]"}`}>
-                {financialValue(cfQuery.data.net_cash_flow)}
-              </p>
-              <p className="text-[11px] text-[#7c8982]">Inflows minus outflows</p>
-            </div>
-            <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#e9f0ec] text-[#16261e]">
-              <Scale className="h-4 w-4" />
-            </div>
-          </Card>
+          <WorkspaceStatCard
+            icon={ArrowDownLeft}
+            iconTone="emerald"
+            valueTone="emerald"
+            label="Total inflows"
+            value={financialValue(cfQuery.data.total_inflows)}
+            caption={`${fromDate} – ${toDate}`}
+          />
+          <WorkspaceStatCard
+            icon={ArrowUpRight}
+            iconTone="rose"
+            label="Total outflows"
+            value={financialValue(cfQuery.data.total_outflows)}
+            caption={`${(cfQuery.data.books ?? []).length} books`}
+          />
+          <WorkspaceStatCard
+            icon={Scale}
+            iconTone="slate"
+            valueTone={Number(cfQuery.data.net_cash_flow) >= 0 ? "emerald" : "rose"}
+            label="Net cash movement"
+            value={financialValue(cfQuery.data.net_cash_flow)}
+            caption="Inflows minus outflows"
+          />
         </section>
       )}
 
       {tab === "ar-aging" && arQuery.data && (
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <Card className="flex items-start justify-between gap-3 p-4">
-            <div className="space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Total receivables</p>
-              <p className="font-mono text-xl font-bold tracking-tight tabular-nums text-[#16261e]">
-                {financialValue(arQuery.data.total_outstanding)}
-              </p>
-              <p className="text-[11px] text-[#7c8982]">{arQuery.data.customers.length} customers with open balance</p>
-            </div>
-            <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#e9f0ec] text-[#16261e]">
-              <Landmark className="h-4 w-4" />
-            </div>
-          </Card>
-          <Card className="flex items-start justify-between gap-3 p-4">
-            <div className="space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Current (not due)</p>
-              <p className="font-mono text-xl font-bold tracking-tight tabular-nums text-[#056b4b]">
-                {financialValue(arQuery.data.total_current)}
-              </p>
-              <p className="text-[11px] text-[#7c8982]">Within payment terms</p>
-            </div>
-            <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#eaf6ef] text-[#07865e]">
-              <Clock className="h-4 w-4" />
-            </div>
-          </Card>
-          <Card className="flex items-start justify-between gap-3 p-4">
-            <div className="space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">Overdue balance</p>
-              <p className={`font-mono text-xl font-bold tracking-tight tabular-nums ${Number(arQuery.data.total_overdue) > 0 ? "text-[#d97706]" : "text-[#056b4b]"}`}>
-                {financialValue(arQuery.data.total_overdue)}
-              </p>
-              <p className="text-[11px] text-[#7c8982]">Past due date as of {toDate}</p>
-            </div>
-            <div className={`grid h-9 w-9 place-items-center rounded-xl ${Number(arQuery.data.total_overdue) > 0 ? "bg-[#fef3c7] text-[#d97706]" : "bg-[#eaf6ef] text-[#07865e]"}`}>
-              <AlertTriangle className="h-4 w-4" />
-            </div>
-          </Card>
+          <WorkspaceStatCard
+            icon={Landmark}
+            iconTone="slate"
+            label="Total receivables"
+            value={financialValue(arQuery.data.total_outstanding)}
+            caption={`${arQuery.data.customers.length} customers with open balance`}
+          />
+          <WorkspaceStatCard
+            icon={Clock}
+            iconTone="emerald"
+            valueTone="emerald"
+            label="Current (not due)"
+            value={financialValue(arQuery.data.total_current)}
+            caption="Within payment terms"
+          />
+          <WorkspaceStatCard
+            icon={AlertTriangle}
+            iconTone={Number(arQuery.data.total_overdue) > 0 ? "amber" : "emerald"}
+            valueTone={Number(arQuery.data.total_overdue) > 0 ? "amber" : "emerald"}
+            label="Overdue balance"
+            value={financialValue(arQuery.data.total_overdue)}
+            caption={`Past due date as of ${toDate}`}
+          />
         </section>
       )}
 
       {/* Report Body */}
       <Card className="space-y-4">
-        {/* Statement Header & Compact Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#eef3f0] pb-4 print:hidden">
+        {/* Statement Header & Compact Single-Row Toolbar */}
+        <div className="flex flex-col gap-3 border-b border-[#eef3f0] pb-4 sm:flex-row sm:items-center sm:justify-between print:hidden">
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="text-sm font-bold text-[#16261e]">{reportTitle}</h2>
             <span className="rounded-full bg-[#f1f6f3] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#4a5c53]">
@@ -610,8 +544,8 @@ export default function ReportsPage() {
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-full sm:w-64">
+          <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+            <div className="relative w-full sm:w-56">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7c8982]" />
               <Input
                 value={searchQuery}
@@ -625,27 +559,29 @@ export default function ReportsPage() {
               />
             </div>
             {isRangeReport && (
+              <div className="w-36 shrink-0">
+                <Input
+                  type="date"
+                  aria-label="From date"
+                  value={fromDate}
+                  onChange={(e) => {
+                    setFromDate(e.target.value);
+                    setActivePreset("");
+                  }}
+                />
+              </div>
+            )}
+            <div className="w-36 shrink-0">
               <Input
                 type="date"
-                aria-label="From date"
-                value={fromDate}
+                aria-label={isRangeReport ? "To date" : "As of date"}
+                value={toDate}
                 onChange={(e) => {
-                  setFromDate(e.target.value);
+                  setToDate(e.target.value);
                   setActivePreset("");
                 }}
-                className="w-36"
               />
-            )}
-            <Input
-              type="date"
-              aria-label={isRangeReport ? "To date" : "As of date"}
-              value={toDate}
-              onChange={(e) => {
-                setToDate(e.target.value);
-                setActivePreset("");
-              }}
-              className="w-36"
-            />
+            </div>
           </div>
         </div>
         {current.isLoading ? (

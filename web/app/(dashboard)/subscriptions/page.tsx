@@ -19,6 +19,7 @@ import {
   submitBranchPayment,
 } from "@/lib/api/workspace";
 import { Button, Card, Input, PageHeader } from "@/components/ui/primitives";
+import { WorkspaceStatCard } from "@/components/branch/stat-card";
 import { CustomSelect } from "@/components/ui/custom-select";
 import { formatLKR } from "@/components/admin/admin-types";
 
@@ -141,60 +142,30 @@ export default function WorkspaceSubscriptionsPage() {
 
       {/* 3-Card KPI Stat Row */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <Card className="flex items-start justify-between gap-3 p-4">
-          <div className="space-y-1">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">
-              Current plan
-            </p>
-            <p className="text-lg font-bold capitalize text-[#16261e]">
-              {currentSub.isLoading ? "Loading…" : sub?.plan || "Standard"}
-            </p>
-            <p className={`text-[11px] font-semibold capitalize ${isActive ? "text-[#056b4b]" : "text-[#d97706]"}`}>
-              {sub?.status || "Active"}
-            </p>
-          </div>
-          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#eaf6ef] text-[#07865e]">
-            <CreditCard className="h-4 w-4" />
-          </div>
-        </Card>
-
-        <Card className="flex items-start justify-between gap-3 p-4">
-          <div className="space-y-1">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">
-              Renewal date
-            </p>
-            <p className="font-mono text-lg font-bold tabular-nums text-[#16261e]">
-              {sub?.current_period_end ? sub.current_period_end.slice(0, 10) : "—"}
-            </p>
-            <p className="text-[11px] text-[#7c8982]">
-              {sub?.read_only ? "Read-only mode active" : "Full workspace access"}
-            </p>
-          </div>
-          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#e9f0ec] text-[#16261e]">
-            <CalendarClock className="h-4 w-4" />
-          </div>
-        </Card>
-
-        <Card className="flex items-start justify-between gap-3 p-4">
-          <div className="space-y-1">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">
-              Pending verification
-            </p>
-            <p className="font-mono text-lg font-bold tabular-nums text-[#16261e]">
-              {pendingCount}
-            </p>
-            <p className="text-[11px] text-[#7c8982]">
-              {payments.length} total recorded payments
-            </p>
-          </div>
-          <div
-            className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${
-              pendingCount > 0 ? "bg-[#fef3c7] text-[#d97706]" : "bg-[#eaf6ef] text-[#07865e]"
-            }`}
-          >
-            {pendingCount > 0 ? <Clock className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}
-          </div>
-        </Card>
+        <WorkspaceStatCard
+          icon={CreditCard}
+          iconTone="emerald"
+          valueTone={isActive ? "slate" : "amber"}
+          mono={false}
+          label="Current plan"
+          value={currentSub.isLoading ? "Loading…" : (sub?.plan || "Standard")}
+          caption={sub?.status || "Active"}
+        />
+        <WorkspaceStatCard
+          icon={CalendarClock}
+          iconTone="slate"
+          label="Renewal date"
+          value={sub?.current_period_end ? sub.current_period_end.slice(0, 10) : "—"}
+          caption={sub?.read_only ? "Read-only mode active" : "Full workspace access"}
+        />
+        <WorkspaceStatCard
+          icon={pendingCount > 0 ? Clock : CheckCircle2}
+          iconTone={pendingCount > 0 ? "amber" : "emerald"}
+          valueTone={pendingCount > 0 ? "amber" : "slate"}
+          label="Pending verification"
+          value={pendingCount}
+          caption={`${payments.length} total recorded payments`}
+        />
       </section>
 
       {/* Available Plans */}

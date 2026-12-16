@@ -22,6 +22,7 @@ import {
   type BankStatementLineItem,
 } from "@/lib/api/workspace";
 import { Button, Card, Input, PageHeader } from "@/components/ui/primitives";
+import { WorkspaceStatCard } from "@/components/branch/stat-card";
 import { formatLKR } from "@/components/admin/admin-types";
 
 type ParsedStatementRow = {
@@ -208,67 +209,34 @@ export default function BankReconciliationPage() {
 
       {/* 3-Card KPI Stat Row */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <Card className="flex items-start justify-between gap-3 p-4">
-          <div className="space-y-1">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">
-              Statement balance
-            </p>
-            <p className="font-mono text-lg font-bold tabular-nums text-[#16261e]">
-              {formatLKR(query.data?.statement_balance ?? "0.00")}
-            </p>
-            <p className="text-[11px] text-[#7c8982]">{allLines.length} statement lines</p>
-          </div>
-          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#e9f0ec] text-[#16261e]">
-            <Landmark className="h-4 w-4" />
-          </div>
-        </Card>
-
-        <Card className="flex items-start justify-between gap-3 p-4">
-          <div className="space-y-1">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">
-              Cleared / matched
-            </p>
-            <p className="font-mono text-lg font-bold tabular-nums text-[#056b4b]">
-              {formatLKR(query.data?.cleared_balance ?? "0.00")}
-            </p>
-            <p className="text-[11px] text-[#7c8982]">
-              {query.data?.matched_count ?? 0} matched · {query.data?.unmatched_count ?? 0} unmatched
-            </p>
-          </div>
-          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#eaf6ef] text-[#07865e]">
-            <CheckCircle2 className="h-4 w-4" />
-          </div>
-        </Card>
-
-        <Card className="flex items-start justify-between gap-3 p-4">
-          <div className="space-y-1">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">
-              Difference
-            </p>
-            <p
-              className={`font-mono text-lg font-bold tabular-nums ${
-                isReconciled ? "text-[#056b4b]" : "text-[#d97706]"
-              }`}
-            >
-              {formatLKR(query.data?.difference ?? "0.00")}
-            </p>
-            <p className="text-[11px] text-[#7c8982]">
-              {isReconciled ? "Reconciled" : "Unmatched items remaining"}
-            </p>
-          </div>
-          <div
-            className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${
-              isReconciled ? "bg-[#eaf6ef] text-[#07865e]" : "bg-[#fef3c7] text-[#d97706]"
-            }`}
-          >
-            <Scale className="h-4 w-4" />
-          </div>
-        </Card>
+        <WorkspaceStatCard
+          icon={Landmark}
+          iconTone="slate"
+          label="Statement balance"
+          value={formatLKR(query.data?.statement_balance ?? "0.00")}
+          caption={`${allLines.length} statement lines`}
+        />
+        <WorkspaceStatCard
+          icon={CheckCircle2}
+          iconTone="emerald"
+          valueTone="emerald"
+          label="Cleared / matched"
+          value={formatLKR(query.data?.cleared_balance ?? "0.00")}
+          caption={`${query.data?.matched_count ?? 0} matched · ${query.data?.unmatched_count ?? 0} unmatched`}
+        />
+        <WorkspaceStatCard
+          icon={Scale}
+          iconTone={isReconciled ? "emerald" : "amber"}
+          valueTone={isReconciled ? "emerald" : "amber"}
+          label="Difference"
+          value={formatLKR(query.data?.difference ?? "0.00")}
+          caption={isReconciled ? "Reconciled" : "Unmatched items remaining"}
+        />
       </section>
 
       <Card className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex rounded-xl bg-[#edf3ef] p-1">
+          <div className="flex flex-wrap items-center gap-2">
             {(
               [
                 ["all", "All lines", allLines.length],
@@ -280,18 +248,18 @@ export default function BankReconciliationPage() {
                 key={val}
                 type="button"
                 onClick={() => setStatusFilter(val)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all ${
                   statusFilter === val
-                    ? "bg-white text-[#056b4b] shadow-sm"
-                    : "text-[#5c6f64] hover:text-[#16261e]"
+                    ? "bg-[#07865e] text-white shadow-[0_1px_2px_rgba(7,134,94,0.25)]"
+                    : "border border-[#dfe8e3] bg-white text-[#4a5c53] hover:border-[#c4d6cc] hover:text-[#16261e]"
                 }`}
               >
                 <span>{label}</span>
                 <span
                   className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
                     statusFilter === val
-                      ? "bg-[#e9f6ef] text-[#056b4b]"
-                      : "bg-[#e1ebe5] text-[#5c6f64]"
+                      ? "bg-white/20 text-white"
+                      : "bg-[#edf3ef] text-[#5c6f64]"
                   }`}
                 >
                   {count}
