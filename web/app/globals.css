@@ -299,9 +299,12 @@ select:focus-visible {
 .sidebar-bottom {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: 12px;
   margin-top: auto;
-  padding: 14px 2px 0;
+  padding: 12px 2px 0;
+  border-top: 1px solid #edf1ee;
+  background: #ffffff;
 }
 
 .help-card {

@@ -84,19 +84,12 @@ export default function NewJournalPage() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-5 pb-24 md:pb-8">
-      <div>
-        <Link
-          href="/journals"
-          className="mb-3 inline-flex items-center gap-1.5 text-xs font-semibold text-[#5c6f64] transition-colors hover:text-[#16261e]"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Back to Journal Entries
-        </Link>
-        <PageHeader
-          title="New journal entry"
-          subtitle="Record a balanced multi-line double-entry journal draft."
-        />
-      </div>
+      <PageHeader
+        title="New journal entry"
+        subtitle="Record a balanced multi-line double-entry journal draft."
+        backHref="/journals"
+        backLabel="Back to Journal Entries"
+      />
 
       {error && (
         <Card className="border-[#f3c6cc] bg-[#fdf2f4] py-2.5 text-xs font-medium text-[#a32035]">

@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
 import type { ButtonHTMLAttributes, HTMLAttributes, InputHTMLAttributes, ReactNode } from "react";
 
 function cx(...classes: Array<string | false | null | undefined>): string {
@@ -121,11 +123,15 @@ export function PageHeader({
   subtitle,
   kicker = "WORKSPACE",
   actions,
+  backHref,
+  backLabel = "Back",
 }: {
   title: string;
   subtitle?: string;
   kicker?: string | null;
   actions?: ReactNode;
+  backHref?: string;
+  backLabel?: string;
 }) {
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
@@ -136,9 +142,21 @@ export function PageHeader({
             {kicker}
           </div>
         )}
-        <h1 className="text-[24px] font-bold leading-[1.15] tracking-[-0.03em] text-[#16261e] md:text-[26px]">
-          {title}
-        </h1>
+        <div className="flex items-center gap-2.5">
+          {backHref && (
+            <Link
+              href={backHref}
+              aria-label={backLabel}
+              title={backLabel}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#dce5e0] bg-white text-[#4a5c53] shadow-[0_1px_2px_rgba(22,38,30,0.04)] transition-[background-color,border-color,color,transform] duration-150 hover:border-[#c3d3ca] hover:bg-[#f5f8f6] hover:text-[#16261e] active:scale-[0.96]"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </Link>
+          )}
+          <h1 className="text-[24px] font-bold leading-[1.15] tracking-[-0.03em] text-[#16261e] md:text-[26px]">
+            {title}
+          </h1>
+        </div>
         {subtitle && <p className="mt-1 text-[13.5px] leading-relaxed text-[#6b7d73]">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2.5">{actions}</div>}
