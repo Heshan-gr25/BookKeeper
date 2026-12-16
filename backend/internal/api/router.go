@@ -86,8 +86,8 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 			authRateLimit := middleware.RateLimit(deps.RateLimitStore, 20, time.Minute)
 			r.Route("/auth", func(r chi.Router) {
 				r.With(authRateLimit).Post("/login", deps.AuthHandler.Login)
-				r.Post("/refresh", deps.AuthHandler.Refresh)
-				r.Post("/logout", deps.AuthHandler.Logout)
+				r.With(authRateLimit).Post("/refresh", deps.AuthHandler.Refresh)
+				r.With(authRateLimit).Post("/logout", deps.AuthHandler.Logout)
 				r.With(authRateLimit).Post("/forgot-password", deps.AuthHandler.ForgotPassword)
 				r.With(authRateLimit).Post("/reset-password", deps.AuthHandler.ResetPassword)
 
@@ -130,6 +130,7 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 					r.With(middleware.RequirePermission(models.PermUsersManage)).
 						Post("/users", deps.AuthHandler.CreateUser)
 					r.With(middleware.RequirePermission(models.PermUsersManage)).Post("/users/{id}/invite", deps.AuthHandler.Invite)
+					r.With(middleware.RequirePermission(models.PermUsersManage)).Delete("/users/{id}/invite", deps.AuthHandler.CancelInvitation)
 					r.With(middleware.RequirePermission(models.PermUsersManage)).
 						Patch("/users/{id}/status", deps.AuthHandler.UpdateUserStatus)
 					r.With(middleware.RequirePermission(models.PermUsersManage)).

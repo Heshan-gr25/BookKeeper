@@ -712,6 +712,25 @@ func (h *AuthHandler) LogoutAll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "logged_out_all"})
 }
 
+// CancelInvitation handles DELETE /api/v1/users/{id}/invite.
+func (h *AuthHandler) CancelInvitation(w http.ResponseWriter, r *http.Request) {
+	claims, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	targetID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid user id"})
+		return
+	}
+	if err := h.authService.CancelInvitation(r.Context(), claims.UserID, claims.TenantID, claims.Email, claims.Role, targetID); err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "invitation_cancelled"})
+}
+
 // SetupMFA handles POST /api/v1/auth/mfa/setup.
 func (h *AuthHandler) SetupMFA(w http.ResponseWriter, r *http.Request) {
 	claims, ok := middleware.FromContext(r.Context())
@@ -719,7 +738,14 @@ func (h *AuthHandler) SetupMFA(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
-	secret, uri, err := h.authService.SetupMFA(r.Context(), claims.UserID, claims.Email)
+	var req struct {
+		CurrentPassword string `json:"current_password"`
+		Code            string `json:"code"`
+	}
+	if r.Body != nil && r.ContentLength != 0 {
+		_ = DecodeJSON(w, r, &req)
+	}
+	secret, uri, err := h.authService.SetupMFA(r.Context(), claims.TenantID, claims.UserID, claims.Email, req.CurrentPassword, req.Code)
 	if err != nil {
 		HandleServiceError(w, err)
 		return
@@ -748,7 +774,7 @@ func (h *AuthHandler) EnableMFA(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "mfa_enabled"})
 }
 
-// DisableMFA handles POST /api/v1/auth/mfa/disable (requires current_password verification).
+// DisableMFA handles POST /api/v1/auth/mfa/disable (requires current_password and TOTP code verification).
 func (h *AuthHandler) DisableMFA(w http.ResponseWriter, r *http.Request) {
 	claims, ok := middleware.FromContext(r.Context())
 	if !ok {
@@ -757,12 +783,13 @@ func (h *AuthHandler) DisableMFA(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		CurrentPassword string `json:"current_password"`
+		Code            string `json:"code"`
 	}
 	if err := DecodeJSON(w, r, &req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "current_password is required"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "current_password and code are required"})
 		return
 	}
-	if err := h.authService.DisableMFA(r.Context(), claims.TenantID, claims.UserID, claims.Email, claims.Role, req.CurrentPassword); err != nil {
+	if err := h.authService.DisableMFA(r.Context(), claims.TenantID, claims.UserID, claims.Email, claims.Role, req.CurrentPassword, req.Code); err != nil {
 		HandleServiceError(w, err)
 		return
 	}

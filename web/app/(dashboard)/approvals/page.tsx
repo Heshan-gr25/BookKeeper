@@ -134,20 +134,24 @@ export default function ApprovalsPage() {
           const item = row.original;
           const state = item.state.toLowerCase();
           const isSubmitter = item.submitted_by === user?.id;
-          const canReviewItem = canApprove && (!isSubmitter || isPrivilegedSubmitter);
+          const canApproveItem = canApprove && (!isSubmitter || isPrivilegedSubmitter);
           const actions = [];
 
-          if (state === "pending_approval" && canReviewItem) {
+          if (state === "pending_approval" && canApprove) {
+            if (canApproveItem) {
+              actions.push(
+                <Button
+                  key="approve"
+                  size="sm"
+                  variant="primary"
+                  disabled={mutationPending || !accessState.canUseApprovalWorkflow}
+                  onClick={() => approve.mutate(item.id)}
+                >
+                  Approve
+                </Button>
+              );
+            }
             actions.push(
-              <Button
-                key="approve"
-                size="sm"
-                variant="primary"
-                disabled={mutationPending || !accessState.canUseApprovalWorkflow}
-                onClick={() => approve.mutate(item.id)}
-              >
-                Approve
-              </Button>,
               <Button
                 key="reject"
                 size="sm"
@@ -177,7 +181,11 @@ export default function ApprovalsPage() {
             );
           }
 
-          if (["pending_approval", "approved", "rejected"].includes(state) && canWrite) {
+          const canCancelState =
+            state === "approved"
+              ? canApprove || canPost
+              : ["pending_approval", "rejected"].includes(state) && canWrite;
+          if (canCancelState) {
             actions.push(
               <Button
                 key="cancel"

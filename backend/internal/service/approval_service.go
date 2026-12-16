@@ -215,9 +215,22 @@ func (s *ApprovalService) transition(
 	if current.EntityType != "journal_entry" {
 		return nil, ErrUnsupportedApprovalEntity
 	}
-	if newState == models.ApprovalStateApproved &&
-		current.SubmittedBy == actorID && actorRole != models.RoleFirmAdmin && actorRole != models.RoleProductOwner {
-		return nil, ErrSelfApproval
+	if newState == models.ApprovalStateApproved && actorRole != models.RoleFirmAdmin && actorRole != models.RoleProductOwner {
+		if current.SubmittedBy == actorID {
+			return nil, ErrSelfApproval
+		}
+		if finder, ok := s.repo.(interface {
+			FindJournalCreator(ctx context.Context, tenantID, entryID uuid.UUID) (uuid.UUID, error)
+		}); ok {
+			if creatorID, cErr := finder.FindJournalCreator(ctx, tenantID, current.EntityID); cErr == nil && creatorID == actorID {
+				return nil, ErrSelfApproval
+			}
+		}
+	}
+	if newState == models.ApprovalStateCancelled && current.State == models.ApprovalStateApproved {
+		if !models.HasPermission(actorRole, models.PermJournalApprove) && !models.HasPermission(actorRole, models.PermJournalPost) {
+			return nil, ErrAccountingForbidden
+		}
 	}
 	if !models.CanTransitionApproval(current.State, newState) {
 		return nil, ErrInvalidTransition

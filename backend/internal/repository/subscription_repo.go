@@ -681,15 +681,46 @@ func (r *SubscriptionRepository) ListAllFirmSubscriptions(ctx context.Context) (
 	return result, rows.Err()
 }
 
+// RecordReceiptOwnership stores immutable tenant ownership for an uploaded receipt filename.
+func (r *SubscriptionRepository) RecordReceiptOwnership(ctx context.Context, filename string, tenantID, uploadedBy uuid.UUID) error {
+	return r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO subscription_receipts (filename, tenant_id, uploaded_by)
+			VALUES ($1, $2, $3)
+			ON CONFLICT (filename) DO NOTHING
+		`, filename, tenantID, uploadedBy)
+		return err
+	})
+}
+
 // FindReceiptOwnerTenant returns the tenant_id that owns a stored receipt filename.
+// Checks immutable subscription_receipts first, falling back to earliest legacy payment record.
 func (r *SubscriptionRepository) FindReceiptOwnerTenant(ctx context.Context, filename string) (uuid.UUID, error) {
+	tx, err := r.db.BeginIdentityTx(ctx)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	defer tx.Rollback(ctx)
+
 	var tenantID uuid.UUID
+	err = tx.QueryRow(ctx, `
+		SELECT tenant_id
+		FROM subscription_receipts
+		WHERE filename = $1
+	`, filename).Scan(&tenantID)
+	if err == nil {
+		return tenantID, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, err
+	}
+
 	pattern := "%/" + filename
-	err := r.db.Pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		SELECT tenant_id
 		FROM subscription_payments
 		WHERE receipt_url = $1 OR receipt_url LIKE $2
-		ORDER BY created_at DESC
+		ORDER BY created_at ASC
 		LIMIT 1
 	`, filename, pattern).Scan(&tenantID)
 	if errors.Is(err, pgx.ErrNoRows) {

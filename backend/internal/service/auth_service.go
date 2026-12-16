@@ -63,13 +63,23 @@ type AuthTokensResponse struct {
 	Tenant       *models.Tenant `json:"tenant"`
 }
 
+// SubscriptionWriteChecker verifies whether a destination tenant has an active write-allowed subscription.
+type SubscriptionWriteChecker interface {
+	IsWriteAllowed(ctx context.Context, tenantID uuid.UUID) (bool, error)
+}
+
 // AuthService coordinates authentication, token rotation, lockout, audit logging, and tenant/user management rules.
 type AuthService struct {
 	repo       *repository.AuthRepository
 	jwtMgr     *utils.JWTManager
 	audit      AuditLogger
+	subChecker SubscriptionWriteChecker
 	refreshTTL time.Duration
 	appEnv     string
+}
+
+func (s *AuthService) SetSubscriptionChecker(checker SubscriptionWriteChecker) {
+	s.subChecker = checker
 }
 
 func NewAuthService(repo *repository.AuthRepository, jwtMgr *utils.JWTManager, audit AuditLogger, refreshDays int, appEnv string) *AuthService {
@@ -140,7 +150,13 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*AuthTokensResp
 	if err != nil {
 		return nil, ErrInvalidCredentials
 	}
-	// Step 3: If the user belongs to a child branch, verify that branch is also active.
+	// Step 3: Verify bcrypt password first to avoid pre-authentication status/lockout enumeration.
+	if !utils.VerifyPassword(user.PasswordHash, in.Password) {
+		_ = s.repo.RecordFailedLogin(ctx, user.TenantID, user.ID, maxFailedLoginAttempts, loginLockoutDuration)
+		_ = s.logAudit(ctx, user.TenantID, &user.ID, user.Email, user.Role, "AUTH.LOGIN_FAILED", "users", user.ID.String(), "LOGIN", "failed", nil)
+		return nil, ErrInvalidCredentials
+	}
+	// Step 4: If the user belongs to a child branch, verify that branch and full ancestor chain are active.
 	userTenant := rootTenant
 	if user.TenantID != rootTenant.ID {
 		userTenant, err = s.repo.FindTenantByID(ctx, user.TenantID)
@@ -156,15 +172,9 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*AuthTokensResp
 	if user.Status != "active" {
 		return nil, ErrUserInactive
 	}
-	// Step 4: Reject login if the account is temporarily locked after 5 failed attempts.
+	// Step 5: Reject login if the account is temporarily locked after 5 failed attempts.
 	if user.LockedUntil != nil && user.LockedUntil.After(time.Now().UTC()) {
 		return nil, ErrAccountLocked
-	}
-	// Step 5: Verify bcrypt password; record failed attempt and audit log on mismatch to enforce lockout.
-	if !utils.VerifyPassword(user.PasswordHash, in.Password) {
-		_ = s.repo.RecordFailedLogin(ctx, user.TenantID, user.ID, maxFailedLoginAttempts, loginLockoutDuration)
-		_ = s.logAudit(ctx, user.TenantID, &user.ID, user.Email, user.Role, "AUTH.LOGIN_FAILED", "users", user.ID.String(), "LOGIN", "failed", nil)
-		return nil, ErrInvalidCredentials
 	}
 
 	// Step 5b: Enforce TOTP 2FA if enabled on the account.
@@ -209,6 +219,14 @@ func (s *AuthService) Refresh(ctx context.Context, rawRefreshToken string) (*Aut
 	user, err := s.repo.FindUserByID(ctx, rt.TenantID, rt.UserID)
 	if err != nil || user.Status != "active" {
 		return nil, ErrUserInactive
+	}
+	if user.LockedUntil != nil && user.LockedUntil.After(time.Now().UTC()) {
+		return nil, ErrAccountLocked
+	}
+	if user.Role != models.RoleProductOwner {
+		if err := s.validateAssignment(ctx, user.TenantID, user.Role); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := s.repo.VerifyAccessIdentity(ctx, user.ID, tenant.ID, user.Role); err != nil {
 		if errors.Is(err, models.ErrStaleAccessIdentity) {
@@ -334,6 +352,15 @@ func (s *AuthService) ResetPassword(ctx context.Context, rawToken, newPassword s
 			_ = s.logAudit(ctx, prt.TenantID, nil, "", "", "AUTH.PASSWORD_RESET_FAILED", "users", prt.UserID.String(), "UPDATE", "failed", nil)
 		}
 	}()
+	user, err := s.repo.FindUserByID(ctx, prt.TenantID, prt.UserID)
+	if err != nil || user == nil || user.Status != "active" {
+		return ErrUserInactive
+	}
+	if user.Role != models.RoleProductOwner {
+		if err := s.validateAssignment(ctx, user.TenantID, user.Role); err != nil {
+			return err
+		}
+	}
 	newHash, err := utils.HashPassword(newPassword)
 	if err != nil {
 		return err
@@ -342,12 +369,7 @@ func (s *AuthService) ResetPassword(ctx context.Context, rawToken, newPassword s
 		return err
 	}
 	completed = true
-	actorEmail, actorRole := "", ""
-	if user, uErr := s.repo.FindUserByID(ctx, prt.TenantID, prt.UserID); uErr == nil && user != nil {
-		actorEmail = user.Email
-		actorRole = user.Role
-	}
-	return s.logAudit(ctx, prt.TenantID, &prt.UserID, actorEmail, actorRole, "AUTH.PASSWORD_RESET", "users", prt.UserID.String(), "UPDATE", "success", nil)
+	return s.logAudit(ctx, prt.TenantID, &prt.UserID, user.Email, user.Role, "AUTH.PASSWORD_RESET", "users", prt.UserID.String(), "UPDATE", "success", nil)
 }
 
 // GetProfile loads the authenticated user and their tenant details for /api/v1/auth/me.
@@ -400,8 +422,8 @@ func (s *AuthService) CreateChildTenant(ctx context.Context, actorID uuid.UUID, 
 	if err != nil {
 		return nil, err
 	}
-	if parent.Status != "active" {
-		return nil, ErrTenantInactive
+	if err := s.validateTenantAncestorsActive(ctx, effectiveParent); err != nil {
+		return nil, err
 	}
 	if !models.CanCreateChildTenant(actorRole, parent.Type, tenantType) {
 		return nil, ErrForbiddenRole
@@ -499,6 +521,15 @@ func (s *AuthService) CreateUser(ctx context.Context, actorID uuid.UUID, actorEm
 	if err := s.validateAssignment(ctx, targetTenant, in.Role); err != nil {
 		return nil, err
 	}
+	if s.subChecker != nil && targetTenant != actorTenantID {
+		allowed, err := s.subChecker.IsWriteAllowed(ctx, targetTenant)
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			return nil, ErrTenantInactive
+		}
+	}
 	hash, err := utils.HashPassword(in.Password)
 	if err != nil {
 		return nil, err
@@ -534,6 +565,11 @@ func (s *AuthService) UpdateUserStatus(ctx context.Context, actorID uuid.UUID, a
 	}
 	if !models.CanManageRole(actorRole, target.Role) {
 		return nil, ErrForbiddenRole
+	}
+	if target.Role != models.RoleProductOwner {
+		if err := s.validateAssignment(ctx, target.TenantID, target.Role); err != nil {
+			return nil, err
+		}
 	}
 
 	return auditedChange(ctx, s.repo, func(ctx context.Context) (*models.User, error) {
@@ -609,6 +645,11 @@ func (s *AuthService) UpdateTenant(ctx context.Context, actorID uuid.UUID, actor
 	if err := s.checkTenantManagement(ctx, actorRole, targetTenantID); err != nil {
 		return nil, err
 	}
+	if actorRole != models.RoleProductOwner {
+		if err := s.validateTenantAncestorsActive(ctx, targetTenantID); err != nil {
+			return nil, err
+		}
+	}
 	return auditedChange(ctx, s.repo, func(ctx context.Context) (*models.Tenant, error) {
 		updated, err := s.repo.UpdateTenant(ctx, targetTenantID, name, metadata)
 		if err != nil {
@@ -644,10 +685,20 @@ func (s *AuthService) UpdateTenantStatus(ctx context.Context, actorID uuid.UUID,
 	if err := s.checkTenantManagement(ctx, actorRole, targetTenantID); err != nil {
 		return nil, err
 	}
+	if actorRole != models.RoleProductOwner {
+		if err := s.validateTenantAncestorsActive(ctx, actorTenantID); err != nil {
+			return nil, err
+		}
+	}
 	return auditedChange(ctx, s.repo, func(ctx context.Context) (*models.Tenant, error) {
 		updated, err := s.repo.UpdateTenantStatus(ctx, targetTenantID, status)
 		if err != nil {
 			return nil, err
+		}
+		if status != "active" {
+			if err := s.repo.RevokeSubtreeTokens(ctx, targetTenantID); err != nil {
+				return nil, err
+			}
 		}
 		if err := s.logAudit(ctx, targetTenantID, &actorID, actorEmail, actorRole, "DATA.TENANT_STATUS_CHANGE", "tenants", targetTenantID.String(), "UPDATE", "success", map[string]any{
 			"status": status,
@@ -773,6 +824,11 @@ func (s *AuthService) TenantResetUserPassword(
 	if !models.CanManageRole(actorRole, targetRole) {
 		return ErrForbiddenRole
 	}
+	if targetRole != models.RoleProductOwner {
+		if err := s.validateAssignment(ctx, targetTenantID, targetRole); err != nil {
+			return err
+		}
+	}
 	hash, err := utils.HashPassword(newPassword)
 	if err != nil {
 		return err
@@ -826,6 +882,15 @@ func (s *AuthService) TenantReassignUserBranch(
 	if err := s.validateAssignment(ctx, destTenantID, targetRole); err != nil {
 		return err
 	}
+	if s.subChecker != nil && destTenantID != actorTenantID {
+		allowed, err := s.subChecker.IsWriteAllowed(ctx, destTenantID)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return ErrTenantInactive
+		}
+	}
 	return s.repo.Atomic(ctx, func(ctx context.Context) error {
 		if err := s.repo.CheckAssignmentWrite(ctx, targetUserID, currentTenantID, previousRole, destTenantID, ""); err != nil {
 			return err
@@ -859,7 +924,27 @@ func (s *AuthService) LogoutAllDevices(ctx context.Context, tenantID, userID uui
 }
 
 // SetupMFA generates a new TOTP secret and otpauth:// URI for the authenticated user.
-func (s *AuthService) SetupMFA(ctx context.Context, userID uuid.UUID, email string) (string, string, error) {
+// If MFA is already enabled, currentPassword and a valid current TOTP code are required.
+func (s *AuthService) SetupMFA(ctx context.Context, tenantID, userID uuid.UUID, email, currentPassword, currentCode string) (string, string, error) {
+	enabled, existingSecret, err := s.repo.GetMFAState(ctx, userID)
+	if err != nil {
+		return "", "", err
+	}
+	if enabled {
+		if strings.TrimSpace(currentPassword) == "" || strings.TrimSpace(currentCode) == "" {
+			return "", "", ErrInvalidCredentials
+		}
+		user, err := s.repo.FindUserByID(ctx, tenantID, userID)
+		if err != nil {
+			return "", "", err
+		}
+		if !utils.VerifyPassword(user.PasswordHash, currentPassword) {
+			return "", "", ErrInvalidCredentials
+		}
+		if existingSecret == "" || !utils.VerifyTOTPCode(existingSecret, strings.TrimSpace(currentCode), time.Now().UTC()) {
+			return "", "", ErrInvalidCredentials
+		}
+	}
 	secret, err := utils.GenerateTOTPSecret()
 	if err != nil {
 		return "", "", err
@@ -885,9 +970,10 @@ func (s *AuthService) EnableMFA(ctx context.Context, tenantID, userID uuid.UUID,
 	return s.logAudit(ctx, tenantID, &userID, email, role, "AUTH.MFA_ENABLED", "users", userID.String(), "UPDATE", "success", nil)
 }
 
-// DisableMFA disables TOTP 2FA for the authenticated user after verifying their current password.
-func (s *AuthService) DisableMFA(ctx context.Context, tenantID, userID uuid.UUID, email, role, currentPassword string) error {
-	if strings.TrimSpace(currentPassword) == "" {
+// DisableMFA disables TOTP 2FA for the authenticated user after verifying their current password and TOTP code,
+// then revokes all active refresh token sessions.
+func (s *AuthService) DisableMFA(ctx context.Context, tenantID, userID uuid.UUID, email, role, currentPassword, currentCode string) error {
+	if strings.TrimSpace(currentPassword) == "" || strings.TrimSpace(currentCode) == "" {
 		return ErrInvalidCredentials
 	}
 	user, err := s.repo.FindUserByID(ctx, tenantID, userID)
@@ -898,9 +984,18 @@ func (s *AuthService) DisableMFA(ctx context.Context, tenantID, userID uuid.UUID
 		_ = s.logAudit(ctx, tenantID, &userID, email, role, "AUTH.MFA_DISABLE_FAILED", "users", userID.String(), "UPDATE", "failed", nil)
 		return ErrInvalidCredentials
 	}
+	enabled, existingSecret, err := s.repo.GetMFAState(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if enabled && (existingSecret == "" || !utils.VerifyTOTPCode(existingSecret, strings.TrimSpace(currentCode), time.Now().UTC())) {
+		_ = s.logAudit(ctx, tenantID, &userID, email, role, "AUTH.MFA_DISABLE_FAILED", "users", userID.String(), "UPDATE", "failed", nil)
+		return ErrInvalidCredentials
+	}
 	if err := s.repo.SetMFASecret(ctx, userID, "", false); err != nil {
 		return err
 	}
+	_ = s.repo.RevokeAllSessions(ctx, userID)
 	return s.logAudit(ctx, tenantID, &userID, email, role, "AUTH.MFA_DISABLED", "users", userID.String(), "UPDATE", "success", nil)
 }
 
@@ -1087,6 +1182,52 @@ func (s *AuthService) CheckApprovalBranch(ctx context.Context, root, branch uuid
 		return ErrForbiddenTenant
 	}
 	return s.validateAssignment(ctx, branch, models.RoleBranchAdmin)
+}
+
+// CancelInvitation cancels a pending user invitation and invalidates its tokens.
+func (s *AuthService) CancelInvitation(ctx context.Context, actorID, actorTenantID uuid.UUID, actorEmail, actorRole string, targetUserID uuid.UUID) error {
+	if targetUserID == uuid.Nil {
+		return ErrInvalidInput
+	}
+	targetTenantID, targetRole, err := s.repo.GetUserScope(ctx, targetUserID)
+	if err != nil {
+		return err
+	}
+	if actorRole != models.RoleProductOwner {
+		allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, targetTenantID)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return ErrForbiddenTenant
+		}
+	}
+	if !models.CanManageRole(actorRole, targetRole) {
+		return ErrForbiddenRole
+	}
+	return s.repo.Atomic(ctx, func(ctx context.Context) error {
+		if err := s.repo.CancelPendingUserInvitation(ctx, targetTenantID, targetUserID); err != nil {
+			return err
+		}
+		return s.logAudit(ctx, targetTenantID, &actorID, actorEmail, actorRole, "USER.INVITE_CANCELLED", "users", targetUserID.String(), "UPDATE", "success", nil)
+	})
+}
+
+func (s *AuthService) validateTenantAncestorsActive(ctx context.Context, id uuid.UUID) error {
+	for id != uuid.Nil {
+		tenant, err := s.repo.FindTenantByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if tenant.Status != "active" {
+			return ErrTenantInactive
+		}
+		if tenant.ParentID == nil || *tenant.ParentID == uuid.Nil {
+			return nil
+		}
+		id = *tenant.ParentID
+	}
+	return ErrForbiddenTenant
 }
 
 func (s *AuthService) validateAssignment(ctx context.Context, id uuid.UUID, role string) error {

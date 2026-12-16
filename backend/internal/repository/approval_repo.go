@@ -272,13 +272,14 @@ func transitionJournalApprovalTx(
 		        WHEN $3 = 'pending_approval' THEN ''
 		        ELSE rejection_reason
 		    END,
+		    submitted_by = CASE WHEN $3 = 'pending_approval' THEN $8 ELSE submitted_by END,
 		    submitted_at = CASE WHEN $3 = 'pending_approval' THEN NOW() ELSE submitted_at END,
 		    updated_at = NOW()
 		WHERE tenant_id = $1 AND id = $2 AND state = $7
 		RETURNING id, tenant_id, entity_type, entity_id, state, summary, amount_lkr,
 		          submitted_by, approved_by, posted_by, rejection_reason,
 		          submitted_at, approved_at, posted_at, created_at, updated_at
-	`, tenantID, approvalID, newState, approvedBy, postedBy, rejectionReason, req.State).Scan(
+	`, tenantID, approvalID, newState, approvedBy, postedBy, rejectionReason, req.State, actorID).Scan(
 		&req.ID, &req.TenantID, &req.EntityType, &req.EntityID, &req.State, &req.Summary, &req.AmountLKR,
 		&req.SubmittedBy, &req.ApprovedBy, &req.PostedBy, &req.RejectionReason,
 		&req.SubmittedAt, &req.ApprovedAt, &req.PostedAt, &req.CreatedAt, &req.UpdatedAt,
@@ -391,4 +392,18 @@ func (r *ApprovalRepository) List(ctx context.Context, tenantID uuid.UUID, state
 		return rows.Err()
 	})
 	return items, err
+}
+
+// FindJournalCreator returns the created_by user ID for a journal entry within tenantID.
+func (r *ApprovalRepository) FindJournalCreator(ctx context.Context, tenantID, entryID uuid.UUID) (uuid.UUID, error) {
+	var creatorID uuid.UUID
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT created_by FROM journal_entries WHERE id = $1 AND tenant_id = $2
+		`, entryID, tenantID).Scan(&creatorID)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, ErrNotFound
+	}
+	return creatorID, err
 }

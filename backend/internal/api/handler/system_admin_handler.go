@@ -84,23 +84,30 @@ func (h *SystemAdminHandler) GetSystemHealth(w http.ResponseWriter, r *http.Requ
 func (h *SystemAdminHandler) GetSecurityAlerts(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	var failed24h, failed7d, lockedUsers int
-	_ = h.db.Pool.QueryRow(ctx, `
-		SELECT COUNT(*) FROM audit_logs
-		WHERE event_type IN ('AUTH.LOGIN_FAILED', 'AUTH.LOCKED')
-		  AND created_at >= NOW() - INTERVAL '24 hours'
-	`).Scan(&failed24h)
-	_ = h.db.Pool.QueryRow(ctx, `
-		SELECT COUNT(*) FROM audit_logs
-		WHERE event_type IN ('AUTH.LOGIN_FAILED', 'AUTH.LOCKED')
-		  AND created_at >= NOW() - INTERVAL '7 days'
-	`).Scan(&failed7d)
 	tx, txErr := h.db.BeginIdentityTx(ctx)
 	if txErr != nil {
 		HandleServiceError(w, txErr)
 		return
 	}
 	defer tx.Rollback(ctx)
+
+	var failed24h, failed7d, lockedUsers int
+	if err := tx.QueryRow(ctx, `
+		SELECT COUNT(*) FROM audit_logs
+		WHERE event_type IN ('AUTH.LOGIN_FAILED', 'AUTH.LOCKED')
+		  AND created_at >= NOW() - INTERVAL '24 hours'
+	`).Scan(&failed24h); err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	if err := tx.QueryRow(ctx, `
+		SELECT COUNT(*) FROM audit_logs
+		WHERE event_type IN ('AUTH.LOGIN_FAILED', 'AUTH.LOCKED')
+		  AND created_at >= NOW() - INTERVAL '7 days'
+	`).Scan(&failed7d); err != nil {
+		HandleServiceError(w, err)
+		return
+	}
 	if err := tx.QueryRow(ctx, `
 		SELECT COUNT(*) FROM users
 		WHERE status = 'locked' OR (locked_until IS NOT NULL AND locked_until > NOW())
@@ -109,7 +116,7 @@ func (h *SystemAdminHandler) GetSecurityAlerts(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	rows, err := h.db.Pool.Query(ctx, `
+	rows, err := tx.Query(ctx, `
 		SELECT id, event_type, COALESCE(actor_email, ''), COALESCE(actor_role, ''), status, created_at
 		FROM audit_logs
 		WHERE event_type IN ('AUTH.LOGIN_FAILED', 'AUTH.LOCKED', 'USER.PASSWORD_RESET', 'AUTH.LOGOUT_ALL')
