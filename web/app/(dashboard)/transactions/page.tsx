@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import {
+  draftNoticeKey,
   reportRange,
   financialValue,
   books,
@@ -105,6 +106,13 @@ function Register({
   const submit = useSubmitWorkspaceJournalMutation(accessToken);
   const canSubmit = access.canUseApprovalWorkflow && user?.permissions?.includes("journal:write");
   const [feedback, setFeedback] = useState("");
+  useEffect(() => {
+    const key = draftNoticeKey(user, book);
+    if (client.getQueryData(key)) {
+      client.removeQueries({ queryKey: key, exact: true });
+      setFeedback("Draft recorded in " + bookLabel(book) + ".");
+    }
+  }, [client, user, book]);
   const [search, setSearch] = useState(initialSearch);
   const [filters, setFilters] = useState({ search: initialSearch.trim(), status: initialStatus, offset: 0 });
   const updating = search.trim() !== filters.search;

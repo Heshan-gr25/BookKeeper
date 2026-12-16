@@ -9,32 +9,40 @@ import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import {
   useCreateWorkspaceTransactionMutation,
   useWorkspaceAccounts,
+  useWorkspaceBooks,
   useWorkspaceSubscription,
 } from "@/hooks/use-workspace-queries";
 import { transactionDraftSchema } from "@/lib/validation/schemas";
 import { getWorkspaceAccessState, getWorkspaceAccessMessage } from "@/lib/subscription-access";
 import { Button, Card, Input, PageHeader, LoadError } from "@/components/ui/primitives";
 import { CustomSelect } from "@/components/ui/custom-select";
-import { draftAmount, financialValue, selectedBook, writableBooks } from "@/features/workspace/branch-books";
+import {
+  draftNoticeKey,
+  draftAmount,
+  financialValue,
+  selectedBook,
+  writableBooks,
+} from "@/features/workspace/branch-books";
 
 export default function NewTransactionPage() {
   const { accessToken, user, tenant } = useWorkspaceSession();
   const params = useSearchParams();
   const requested = selectedBook(user?.role, params.get("book"));
-  const allowed = writableBooks(user);
+  const permitted = writableBooks(user);
   const subscription = useWorkspaceSubscription(accessToken);
   const access = getWorkspaceAccessState(subscription.data, subscription.error, subscription.isPending);
   const canRead = user?.permissions?.some((p) => p === "reports:view" || p === "journal:write");
-  const accountsQuery = useWorkspaceAccounts(
-    canRead && access.canWrite && allowed.length ? accessToken : null,
-    { limit: 200, offset: 0 },
-  );
+  const lookupToken = canRead && access.canWrite && permitted.length ? accessToken : null;
+  const branch = useWorkspaceBooks(lookupToken);
+  const allowed = writableBooks(user, branch.data?.books ?? []);
+  const accountsQuery = useWorkspaceAccounts(lookupToken, { limit: 200, offset: 0 });
   const createMutation = useCreateWorkspaceTransactionMutation(accessToken);
   const client = useQueryClient();
   const router = useRouter();
+  const saving = useRef(false);
   const [choice, setBookType] = useState("");
-  const selected = allowed.find((b) => b.value === (choice || requested)) ?? allowed[0];
-  const bookType = selected?.value;
+  const selected = choice || requested ? allowed.find((b) => b.value === (choice || requested)) : allowed[0];
+  const bookType = selected?.value ?? "";
   const [error, setError] = useState("");
   const alertRef = useRef<HTMLDivElement>(null);
   const {
@@ -107,47 +115,59 @@ export default function NewTransactionPage() {
     />
   );
   if (subscription.isPending) return <p role="status">Checking workspace access…</p>;
-  if (!access.canWrite || !selected || !canRead) {
+  if (!access.canWrite || !permitted.length || !canRead) {
     return (
       <>
         {back}
         <Card role="alert">
           {getWorkspaceAccessMessage(access) ||
-            (!selected
+            (!permitted.length
               ? "You cannot record transactions."
               : "This form requires access to the account list. Contact your branch administrator.")}
         </Card>
       </>
     );
   }
-  if (createMutation.isSuccess)
+  if (branch.isPending) return <p role="status">Loading accounting books…</p>;
+  if (branch.isError)
     return (
       <>
         {back}
-        <Card role="status">
-          Draft recorded in {selected.label}.
-          <Button className="ml-2" onClick={() => router.push(backHref)}>
-            View transactions
-          </Button>
-        </Card>
+        <LoadError resource="accounting books" retry={() => void branch.refetch()} />
       </>
     );
+  if (!allowed.length)
+    return (
+      <>
+        {back}
+        <Card role="alert">No active accounting book is available for this role.</Card>
+      </>
+    );
+  if (createMutation.isSuccess) return <p role="status">Draft recorded. Returning to transactions…</p>;
   function fail(message: string) {
     setError(message);
     requestAnimationFrame(() => alertRef.current?.focus());
   }
   const handleSubmit = submitForm(async (values) => {
-    if (createMutation.isPending || createMutation.isSuccess) return;
+    if (saving.current || createMutation.isPending || createMutation.isSuccess) return;
+    if (!bookType) return fail("Choose an active accounting book.");
+    if (!parsedAmount)
+      return fail("Enter a positive amount up to 9,999,999,999,999.99 with no fractions of a cent.");
     setError("");
-    const result = transactionDraftSchema.safeParse({ ...values, amount: parsedAmount ?? "" });
+    const result = transactionDraftSchema.safeParse({ ...values, amount: parsedAmount });
     if (!result.success) return fail(result.error.issues[0].message);
     if (!debitAccount || !creditAccount) return fail("Select two active accounts.");
+    saving.current = true;
     try {
       await createMutation.mutateAsync({ book_type: bookType, ...result.data });
-      await client.invalidateQueries({ queryKey: ["workspace", "transactions"] });
     } catch {
+      saving.current = false;
       fail("Could not confirm the draft. Check the register before trying again.");
+      return;
     }
+    void client.invalidateQueries({ queryKey: ["workspace", "transactions"] });
+    client.setQueryData(draftNoticeKey(user, bookType), true);
+    router.push(backHref);
   });
 
   return (
@@ -188,6 +208,7 @@ export default function NewTransactionPage() {
                   <CustomSelect
                     variant="form"
                     ariaLabel="Accounting book"
+                    placeholder="Choose an active book"
                     value={bookType}
                     onChange={setBookType}
                     options={allowed}
@@ -297,7 +318,7 @@ export default function NewTransactionPage() {
               Entry summary
             </div>
             <span className="rounded-md bg-[#eaf6ef] px-2 py-0.5 text-[10px] font-semibold text-[#056b4b]">
-              {selected.label}
+              {selected?.label ?? "Choose a book"}
             </span>
           </div>
 
@@ -370,7 +391,9 @@ export default function NewTransactionPage() {
             className="min-h-11"
             type="submit"
             variant="primary"
-            disabled={createMutation.isPending || accountsQuery.isError || activeAccounts.length < 2}
+            disabled={
+              !bookType || createMutation.isPending || accountsQuery.isError || activeAccounts.length < 2
+            }
           >
             {createMutation.isPending ? "Recording…" : "Record transaction"}
           </Button>
