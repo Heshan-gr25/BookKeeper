@@ -21,8 +21,6 @@ export interface DataTableProps<TData> {
   filterKey?: string;
   emptyTitle?: string;
   emptyDescription?: string;
-  emptyAction?: ReactNode;
-  loadingRows?: number;
   /** Optional server-side pagination controls. */
   serverPagination?: {
     total: number;
@@ -40,8 +38,6 @@ export function DataTable<TData>({
   filterKey,
   emptyTitle = "No records found",
   emptyDescription = "Try adjusting your filters or adding a new entry.",
-  emptyAction,
-  loadingRows = 5,
   serverPagination,
 }: DataTableProps<TData>) {
   const [sortCol, setSortCol] = useState<string | null>(null);
@@ -92,22 +88,15 @@ export function DataTable<TData>({
   if (loading) {
     return (
       <div className="space-y-2 py-6">
-        <span className="sr-only" role="status">Loading records</span>
-        {Array.from({ length: loadingRows }).map((_, i) => (
-          <div key={i} className="h-11 w-full animate-pulse rounded-md bg-[#eff4f1]" />
+        {Array.from({ length: 5 }).map((_, i) => (
+          <div key={i} className="h-10 w-full animate-pulse rounded-lg bg-[#eff4f1]" />
         ))}
       </div>
     );
   }
 
   if (data.length === 0) {
-    return (
-      <EmptyState
-        title={emptyTitle}
-        description={emptyDescription}
-        action={emptyAction}
-      />
-    );
+    return <EmptyState title={emptyTitle} description={emptyDescription} />;
   }
 
   return (

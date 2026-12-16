@@ -127,10 +127,15 @@ export function LedgerRecords<T extends { id: string }>({
   amount: (row: T) => string;
   emptyAction?: React.ReactNode;
 }) {
-  if (error)
-    return (
-      <LoadError resource={label} retry={retry ?? (() => undefined)} />
+  if (error) {
+    return retry ? (
+      <LoadError resource={label} retry={retry} variant="workspace" />
+    ) : (
+      <div role="alert" className="py-4 text-sm">
+        Could not load {label}. {error.message}
+      </div>
     );
+  }
   if (loading)
     return (
       <div role="status" className="space-y-2 py-4">
@@ -161,6 +166,7 @@ export function LedgerRecords<T extends { id: string }>({
       </div>
       {!rows.length ? (
         <EmptyState
+          variant="workspace"
           title={
             offset >= total && offset > 0
               ? "No records left on this page"

@@ -133,7 +133,7 @@ export default function NewTransactionPage() {
     return (
       <>
         {back}
-        <LoadError resource="accounting books" retry={() => void branch.refetch()} />
+        <LoadError resource="accounting books" retry={() => void branch.refetch()} variant="workspace" />
       </>
     );
   if (!allowed.length)
@@ -181,7 +181,7 @@ export default function NewTransactionPage() {
       {accountsQuery.isPending ? (
         <p role="status">Loading accounts…</p>
       ) : accountsQuery.isError ? (
-        <LoadError resource="accounts" retry={() => void accountsQuery.refetch()} />
+        <LoadError resource="accounts" retry={() => void accountsQuery.refetch()} variant="workspace" />
       ) : activeAccounts.length < 2 ? (
         <Card role="status">Two active accounts are required to record a draft.</Card>
       ) : null}

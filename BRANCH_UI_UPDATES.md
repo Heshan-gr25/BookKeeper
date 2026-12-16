@@ -30,7 +30,7 @@ from the main `README.md`.
 
 ## Commits on top of `develop`
 
-These are the 17 existing commits included in this branch:
+These are the 17 original commits included in this branch:
 
 - `4d3b5d0` - refactor: establish branch workspace layout foundations
 - `f5cb985` - feat: improve dashboard financial KPI presentation
@@ -50,8 +50,11 @@ These are the 17 existing commits included in this branch:
 - `c2a3056` - fix: complete branch workspace integration checks
 - `0e38c7e` - test: verify exact cent integration behavior
 
-The delivery commit also contains the latest shared empty-state and dashboard
-presentation refinements, along with this summary.
+The delivery also includes:
+
+- `fb9139d` - feat: polish branch workspace UI
+- `fix: scope branch polish to workspace defaults` - isolate the new workspace
+  states from shared Admin defaults while including this summary.
 
 ## Responsive layout and design preservation
 
@@ -71,6 +74,9 @@ presentation refinements, along with this summary.
   branch heading flex-wrap classes and the Cash Book responsive CSS rules.
 - Global theme tokens, palette, global styles, shared button color variants,
   branding, and base design system were not changed.
+- Shared UI primitive defaults used by Admin remain unchanged. The enhanced
+  empty and error presentations are opt-in for workspace screens, and the
+  shared data-table default skeleton and header sizing are preserved.
 - The changes are confined to branch frontend screens/components, shared UI
   state components, branch workspace helpers, and development documentation.
   Admin screens and backend source remain unchanged.

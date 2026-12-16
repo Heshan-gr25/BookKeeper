@@ -173,6 +173,7 @@ function Recent({ entries, open }: { entries: WorkspaceTransactionItem[]; open: 
         </>
       ) : entries.length ? (
         <EmptyState
+          variant="workspace"
           title="No matching recent activity"
           action={
             <Button
@@ -186,7 +187,7 @@ function Recent({ entries, open }: { entries: WorkspaceTransactionItem[]; open: 
           }
         />
       ) : (
-        <EmptyState title="No transactions yet" />
+        <EmptyState variant="workspace" title="No transactions yet" />
       )}
     </Card>
   );
@@ -346,7 +347,7 @@ export function BranchOverview({
       </div>
       {approvals &&
         (pending.isError ? (
-          <LoadError resource="pending journal count" retry={() => void pending.refetch()} />
+          <LoadError resource="pending journal count" retry={() => void pending.refetch()} variant="workspace" />
         ) : (
           <Card className="flex flex-wrap items-center justify-between gap-3 text-sm">
             <div>
@@ -419,7 +420,7 @@ export function BranchOverview({
               {flow.isPending ? (
                 <p role="status">Loading posted amounts…</p>
               ) : flow.isError ? (
-                <LoadError resource="posted amounts" retry={() => void flow.refetch()} />
+                <LoadError resource="posted amounts" retry={() => void flow.refetch()} variant="workspace" />
               ) : (
                 <PostedJournalChart report={flow.data} />
               )}
@@ -430,7 +431,7 @@ export function BranchOverview({
             {loading ? (
               <p role="status">Loading accounts…</p>
             ) : !assets ? (
-              <LoadError resource="accounts" retry={retry} />
+              <LoadError resource="accounts" retry={retry} variant="workspace" />
             ) : !assets.length ? (
               <p>No asset accounts in the current account list.</p>
             ) : (
@@ -472,7 +473,7 @@ export function BranchOverview({
       ) : snapshot?.transactions ? (
         <Recent key={scope} entries={snapshot.transactions} open={open} />
       ) : (
-        <LoadError resource="recent activity" retry={retry} />
+        <LoadError resource="recent activity" retry={retry} variant="workspace" />
       )}
     </div>
   );

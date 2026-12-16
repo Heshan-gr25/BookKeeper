@@ -55,7 +55,7 @@ function BookSummary({ book }: { book: Book }) {
   const { from, to } = reportRange("This month");
   const report = usePostedBookFlow(accessToken, user?.tenant_id + ":" + user?.id, from, to);
   const totals = report.data?.books?.find((item) => item.book_type === book);
-  if (report.isError) return <LoadError resource="posted book totals" retry={() => void report.refetch()} />;
+  if (report.isError) return <LoadError resource="posted book totals" retry={() => void report.refetch()} variant="workspace" />;
   return (
     <Card className="flex flex-wrap items-center justify-between gap-3 text-sm">
       <div>
@@ -254,10 +254,11 @@ function Register({
           query.error instanceof ApiError && query.error.status === 403 ? (
             <p role="alert">You do not have access to this register.</p>
           ) : (
-            <LoadError resource="transactions" retry={() => void query.refetch()} />
+            <LoadError resource="transactions" retry={() => void query.refetch()} variant="workspace" />
           )
         ) : !entries.length ? (
           <EmptyState
+            variant="workspace"
             title={filtered ? "No matching transactions" : "No transactions yet"}
             description={
               filtered
