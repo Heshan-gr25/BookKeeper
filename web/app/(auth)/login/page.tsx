@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, BookOpen, Building2, Eye, EyeOff, Lock, Mail } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
-import { loginWithPassword } from "@/lib/api/auth";
+import { loginWithPassword, logoutSession } from "@/lib/api/auth";
 import { saveStoredTokens } from "@/lib/api/tokens";
 import { loginSchema, type LoginFormValues } from "@/lib/validation/schemas";
 import { Button } from "@/components/ui/primitives";
@@ -40,7 +40,12 @@ export default function WorkspaceLoginPage() {
         parsed.data.email,
         parsed.data.password
       );
-      saveStoredTokens(resp.access_token, resp.refresh_token);
+      if (resp.user.role === "product_owner") {
+        await logoutSession("workspace");
+        setAuthError("Product Owner accounts must sign in at the /admin backoffice.");
+        return;
+      }
+      saveStoredTokens(resp.access_token);
       router.push("/");
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Unable to sign in.");

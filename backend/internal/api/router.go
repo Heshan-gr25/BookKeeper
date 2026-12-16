@@ -27,17 +27,19 @@ type healthResponse struct {
 // Dependencies groups all HTTP handlers and shared auth utilities mounted by NewRouter.
 // Add new module handlers here (e.g., AccountHandler, JournalHandler) as Phase 2+ is built.
 type Dependencies struct {
-	JWTManager          *utils.JWTManager
-	SubscriptionChecker middleware.SubscriptionChecker
-	RateLimitStore      middleware.RateLimitStore
-	AuthHandler         *handler.AuthHandler
-	AuditHandler        *handler.AuditHandler
-	SubscriptionHandler *handler.SubscriptionHandler
-	ApprovalHandler     *handler.ApprovalHandler
-	JournalHandler      *handler.JournalHandler
-	WorkspaceHandler     *handler.WorkspaceHandler
-	SystemAdminHandler   *handler.SystemAdminHandler
-	TenantInspectHandler *handler.TenantInspectHandler
+	JWTManager                 *utils.JWTManager
+	AccessIdentityVerifier     middleware.AccessIdentityVerifier
+	SubscriptionChecker        middleware.SubscriptionChecker
+	SubscriptionFeatureChecker middleware.SubscriptionFeatureChecker
+	RateLimitStore             middleware.RateLimitStore
+	AuthHandler                *handler.AuthHandler
+	AuditHandler               *handler.AuditHandler
+	SubscriptionHandler        *handler.SubscriptionHandler
+	ApprovalHandler            *handler.ApprovalHandler
+	JournalHandler             *handler.JournalHandler
+	WorkspaceHandler           *handler.WorkspaceHandler
+	SystemAdminHandler         *handler.SystemAdminHandler
+	TenantInspectHandler       *handler.TenantInspectHandler
 }
 
 // NewRouter builds the Chi HTTP router with logging, recovery, CORS, health, and /api/v1 routes.
@@ -56,7 +58,7 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   cfg.CORSAllowedOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Tenant-ID"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Tenant-ID", "X-Auth-Scope"},
 		ExposedHeaders:   []string{"Link"},
 		AllowCredentials: true,
 		MaxAge:           300,
@@ -88,7 +90,8 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 				r.With(authRateLimit).Post("/reset-password", deps.AuthHandler.ResetPassword)
 
 				r.Group(func(r chi.Router) {
-					r.Use(middleware.Authenticate(deps.JWTManager))
+					r.Use(middleware.Authenticate(deps.JWTManager, deps.AccessIdentityVerifier))
+					r.Use(middleware.RequirePasswordChangeComplete)
 					r.Get("/me", deps.AuthHandler.Me)
 					r.Post("/change-password", deps.AuthHandler.ChangePassword)
 					r.Get("/sessions", deps.AuthHandler.ListSessions)
@@ -105,7 +108,8 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 			// Backend Dev 2: mount Accounting, Invoicing, and Report routes inside this group
 			// using middleware.RequirePermission(models.Perm...) for RBAC enforcement.
 			r.Group(func(r chi.Router) {
-				r.Use(middleware.Authenticate(deps.JWTManager))
+				r.Use(middleware.Authenticate(deps.JWTManager, deps.AccessIdentityVerifier))
+				r.Use(middleware.RequirePasswordChangeComplete)
 
 				r.Get("/tenants", deps.AuthHandler.ListTenants)
 				r.Group(func(r chi.Router) {
@@ -204,19 +208,29 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 						if deps.SubscriptionChecker != nil {
 							r.Use(middleware.RequireActiveSubscription(deps.SubscriptionChecker))
 						}
-						r.Get("/approvals", deps.ApprovalHandler.List)
-						r.Get("/approvals/{id}", deps.ApprovalHandler.GetByID)
+						r.With(middleware.RequirePermission(models.PermJournalApprove)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
+							Get("/approvals", deps.ApprovalHandler.List)
+						r.With(middleware.RequirePermission(models.PermJournalApprove)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
+							Get("/approvals/{id}", deps.ApprovalHandler.GetByID)
 						r.With(middleware.RequirePermission(models.PermJournalWrite)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Post("/approvals", deps.ApprovalHandler.Submit)
 						r.With(middleware.RequirePermission(models.PermJournalApprove)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Post("/approvals/{id}/approve", deps.ApprovalHandler.Approve)
 						r.With(middleware.RequirePermission(models.PermJournalApprove)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Post("/approvals/{id}/reject", deps.ApprovalHandler.Reject)
 						r.With(middleware.RequirePermission(models.PermJournalPost)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Post("/approvals/{id}/post", deps.ApprovalHandler.Post)
 						r.With(middleware.RequirePermission(models.PermJournalWrite)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Post("/approvals/{id}/cancel", deps.ApprovalHandler.Cancel)
 						r.With(middleware.RequirePermission(models.PermJournalWrite)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Post("/approvals/{id}/resubmit", deps.ApprovalHandler.Resubmit)
 					})
 				}
@@ -231,12 +245,16 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 						r.With(middleware.RequirePermission(models.PermJournalWrite)).
 							Post("/journals", deps.JournalHandler.Create)
 						r.With(middleware.RequirePermission(models.PermJournalWrite)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Post("/journals/{id}/submit", deps.JournalHandler.Submit)
 						r.With(middleware.RequirePermission(models.PermJournalApprove)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Post("/journals/{id}/approve", deps.JournalHandler.Approve)
 						r.With(middleware.RequirePermission(models.PermJournalPost)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Post("/journals/{id}/post", deps.JournalHandler.Post)
 						r.With(middleware.RequirePermission(models.PermJournalWrite)).
+							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Post("/journals/{id}/cancel", deps.JournalHandler.Cancel)
 					})
 				}

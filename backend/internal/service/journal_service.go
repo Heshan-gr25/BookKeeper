@@ -14,25 +14,25 @@ import (
 var (
 	ErrAccountingForbidden = errors.New("role is not permitted to perform this accounting operation")
 	ErrInvalidJournalState = errors.New("invalid journal state transition")
+	ErrWorkflowUnavailable = errors.New("journal approval workflow is unavailable")
 )
 
-// JournalStore is the persistence boundary used by JournalService. Implementations
-// must scope every operation to tenantID and persist a header and its lines atomically.
+// JournalStore scopes journal reads and writes to tenantID.
 type JournalStore interface {
 	Create(context.Context, *models.JournalEntry) error
 	FindByID(context.Context, uuid.UUID, uuid.UUID) (*models.JournalEntry, error)
-	Transition(context.Context, uuid.UUID, uuid.UUID, models.JournalState, models.JournalState, uuid.UUID) error
 }
 
 // JournalService owns journal-entry use cases: validation, authorization,
 // lifecycle transitions, and audit events. HTTP handlers should call this layer.
 type JournalService struct {
 	journals JournalStore
-	audit    *AuditService
+	audit    AuditLogger
+	workflow JournalApprovalWorkflow
 }
 
-func NewJournalService(journals JournalStore, audit *AuditService) *JournalService {
-	return &JournalService{journals: journals, audit: audit}
+func NewJournalService(journals JournalStore, audit AuditLogger, workflow JournalApprovalWorkflow) *JournalService {
+	return &JournalService{journals: journals, audit: audit, workflow: workflow}
 }
 
 // CreateJournalEntry creates a balanced draft in the authenticated tenant. Tenant and
@@ -59,7 +59,9 @@ func (s *JournalService) CreateJournalEntry(
 	if err := s.journals.Create(ctx, entry); err != nil {
 		return nil, err
 	}
-	s.logAccountingAudit(ctx, tenantID, actorID, actorEmail, actorRole, "ACC.JOURNAL_CREATED", entry, "CREATE")
+	if err := s.logAccountingAudit(ctx, tenantID, actorID, actorEmail, actorRole, "ACC.JOURNAL_CREATED", entry, "CREATE"); err != nil {
+		return nil, err
+	}
 	return entry, nil
 }
 
@@ -78,8 +80,11 @@ func (s *JournalService) SubmitJournalEntry(
 	actorID, tenantID, entryID uuid.UUID,
 	actorEmail, actorRole string,
 ) (*models.JournalEntry, error) {
+	if s.workflow == nil {
+		return nil, ErrWorkflowUnavailable
+	}
 	return s.transition(ctx, actorID, tenantID, entryID, actorEmail, actorRole,
-		models.PermJournalWrite, models.JournalStateDraft, models.JournalStatePendingApproval, "ACC.JOURNAL_SUBMITTED", "SUBMIT")
+		models.PermJournalWrite, s.workflow.SubmitJournal)
 }
 
 func (s *JournalService) ApproveJournalEntry(
@@ -87,8 +92,11 @@ func (s *JournalService) ApproveJournalEntry(
 	actorID, tenantID, entryID uuid.UUID,
 	actorEmail, actorRole string,
 ) (*models.JournalEntry, error) {
+	if s.workflow == nil {
+		return nil, ErrWorkflowUnavailable
+	}
 	return s.transition(ctx, actorID, tenantID, entryID, actorEmail, actorRole,
-		models.PermJournalApprove, models.JournalStatePendingApproval, models.JournalStateApproved, "ACC.JOURNAL_APPROVED", "APPROVE")
+		models.PermJournalApprove, s.workflow.ApproveJournal)
 }
 
 func (s *JournalService) PostJournalEntry(
@@ -96,8 +104,11 @@ func (s *JournalService) PostJournalEntry(
 	actorID, tenantID, entryID uuid.UUID,
 	actorEmail, actorRole string,
 ) (*models.JournalEntry, error) {
+	if s.workflow == nil {
+		return nil, ErrWorkflowUnavailable
+	}
 	return s.transition(ctx, actorID, tenantID, entryID, actorEmail, actorRole,
-		models.PermJournalPost, models.JournalStateApproved, models.JournalStatePosted, "ACC.JOURNAL_POSTED", "POST")
+		models.PermJournalPost, s.workflow.PostJournal)
 }
 
 func (s *JournalService) CancelJournalEntry(
@@ -105,30 +116,18 @@ func (s *JournalService) CancelJournalEntry(
 	actorID, tenantID, entryID uuid.UUID,
 	actorEmail, actorRole string,
 ) (*models.JournalEntry, error) {
-	if !models.HasPermission(actorRole, models.PermJournalWrite) {
-		return nil, ErrAccountingForbidden
+	if s.workflow == nil {
+		return nil, ErrWorkflowUnavailable
 	}
-	entry, err := s.journals.FindByID(ctx, tenantID, entryID)
-	if err != nil {
-		return nil, err
-	}
-	if !models.CanTransitionJournal(entry.State, models.JournalStateCancelled) {
-		return nil, ErrInvalidJournalState
-	}
-	if err := s.journals.Transition(ctx, tenantID, entryID, entry.State, models.JournalStateCancelled, actorID); err != nil {
-		return nil, err
-	}
-	entry.State = models.JournalStateCancelled
-	s.logAccountingAudit(ctx, tenantID, actorID, actorEmail, actorRole, "ACC.JOURNAL_CANCELLED", entry, "CANCEL")
-	return entry, nil
+	return s.transition(ctx, actorID, tenantID, entryID, actorEmail, actorRole,
+		models.PermJournalWrite, s.workflow.CancelJournal)
 }
 
 func (s *JournalService) transition(
 	ctx context.Context,
 	actorID, tenantID, entryID uuid.UUID,
 	actorEmail, actorRole, permission string,
-	from, to models.JournalState,
-	eventType, auditAction string,
+	transition func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, string) (*models.ApprovalRequest, error),
 ) (*models.JournalEntry, error) {
 	if !models.HasPermission(actorRole, permission) {
 		return nil, ErrAccountingForbidden
@@ -136,25 +135,10 @@ func (s *JournalService) transition(
 	if actorID == uuid.Nil || tenantID == uuid.Nil || entryID == uuid.Nil {
 		return nil, ErrInvalidInput
 	}
-	entry, err := s.journals.FindByID(ctx, tenantID, entryID)
-	if err != nil {
+	if _, err := transition(ctx, actorID, tenantID, entryID, actorEmail, actorRole); err != nil {
 		return nil, err
 	}
-	if entry.State != from || !models.CanTransitionJournal(from, to) {
-		return nil, ErrInvalidJournalState
-	}
-	if err := s.journals.Transition(ctx, tenantID, entryID, from, to, actorID); err != nil {
-		return nil, err
-	}
-	entry.State = to
-	if to == models.JournalStateApproved {
-		entry.ApprovedBy = &actorID
-	}
-	if to == models.JournalStatePosted {
-		entry.PostedBy = &actorID
-	}
-	s.logAccountingAudit(ctx, tenantID, actorID, actorEmail, actorRole, eventType, entry, auditAction)
-	return entry, nil
+	return s.journals.FindByID(ctx, tenantID, entryID)
 }
 
 func (s *JournalService) logAccountingAudit(
@@ -163,11 +147,11 @@ func (s *JournalService) logAccountingAudit(
 	email, role, eventType string,
 	entry *models.JournalEntry,
 	action string,
-) {
+) error {
 	if s.audit == nil {
-		return
+		return nil
 	}
-	_ = s.audit.Log(ctx, &models.AuditLog{
+	return s.audit.Log(ctx, &models.AuditLog{
 		TenantID:     tenantID,
 		ActorID:      &actorID,
 		ActorEmail:   strings.TrimSpace(email),

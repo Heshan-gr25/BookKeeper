@@ -42,7 +42,6 @@ export interface AuthTenant {
 
 export interface AuthTokensResponse {
   access_token: string;
-  refresh_token: string;
   token_type: string;
   expires_in: number;
   user: AuthUser;
@@ -66,6 +65,13 @@ export interface PageMeta {
   offset: number;
   total: number;
   has_more: boolean;
+}
+
+export interface ApiErrorDetails {
+  code?: string;
+  error?: string;
+  message?: string;
+  [key: string]: unknown;
 }
 
 export interface AuditLogItem {
@@ -290,8 +296,22 @@ export interface ApprovalRequestItem {
   id: string;
   entity_type: string;
   entity_id: string;
+  submitted_by?: string;
   state: string;
   summary: string;
   amount_lkr: string;
   submitted_at: string;
+  rejection_reason?: string;
+}
+
+export interface SubmitWorkspaceApprovalInput {
+  entity_type: "journal_entry";
+  entity_id: string;
+  summary?: string;
+  amount_lkr: string;
+}
+
+export interface JournalWorkflowResult {
+  id: string;
+  state: string;
 }

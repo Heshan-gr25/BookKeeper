@@ -1,5 +1,5 @@
 import { appConfig } from "../config";
-import type { PageQuery } from "./types";
+import type { ApiErrorDetails, PageQuery } from "./types";
 import {
   clearStoredAdminTokens,
   clearStoredTokens,
@@ -17,23 +17,29 @@ export interface ApiFetchInit extends Omit<RequestInit, "headers"> {
   headers?: Record<string, string>;
 }
 
-interface TokenPair {
-  accessToken: string | null;
-  refreshToken: string | null;
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly details: ApiErrorDetails | undefined,
+    message: string
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
 }
 
 const refreshInFlight: Partial<Record<AuthScope, Promise<string | null>>> = {};
 
-function readTokens(scope: AuthScope): TokenPair {
+function readTokens(scope: AuthScope) {
   return scope === "admin" ? getStoredAdminTokens() : getStoredTokens();
 }
 
-function writeTokens(scope: AuthScope, accessToken: string, refreshToken: string): void {
+function writeTokens(scope: AuthScope, accessToken: string): void {
   if (scope === "admin") {
-    saveStoredAdminTokens(accessToken, refreshToken);
+    saveStoredAdminTokens(accessToken);
     return;
   }
-  saveStoredTokens(accessToken, refreshToken);
+  saveStoredTokens(accessToken);
 }
 
 function clearTokens(scope: AuthScope): void {
@@ -44,21 +50,18 @@ function clearTokens(scope: AuthScope): void {
   clearStoredTokens();
 }
 
-// refreshAccessToken rotates the stored refresh token once per scope, even when
+// refreshAccessToken rotates the HttpOnly refresh cookie once per scope, even when
 // several requests receive a 401 at the same time.
 async function refreshAccessToken(scope: AuthScope): Promise<string | null> {
   const existing = refreshInFlight[scope];
   if (existing) return existing;
 
-  const { refreshToken } = readTokens(scope);
-  if (!refreshToken) return null;
-
   const pending = (async () => {
     try {
       const res = await fetch(`${appConfig.apiUrl}/api/v1/auth/refresh`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refresh_token: refreshToken }),
+        headers: { "X-Auth-Scope": scope },
+        credentials: "include",
         cache: "no-store",
       });
       if (!res.ok) {
@@ -67,11 +70,15 @@ async function refreshAccessToken(scope: AuthScope): Promise<string | null> {
       }
       const data = (await res.json()) as {
         access_token: string;
-        refresh_token: string;
       };
-      writeTokens(scope, data.access_token, data.refresh_token);
+      if (typeof data.access_token !== "string" || data.access_token === "") {
+        clearTokens(scope);
+        return null;
+      }
+      writeTokens(scope, data.access_token);
       return data.access_token;
     } catch {
+      clearTokens(scope);
       return null;
     } finally {
       delete refreshInFlight[scope];
@@ -82,18 +89,26 @@ async function refreshAccessToken(scope: AuthScope): Promise<string | null> {
   return pending;
 }
 
-async function readErrorMessage(res: Response): Promise<string> {
-  let message = `API ${res.status}: ${res.statusText}`;
-  try {
-    const body = (await res.json()) as { error?: string };
-    if (body?.error) message = body.error;
-  } catch {
-    // Keep the status message when the body is not JSON.
-  }
-  return message;
+function isApiErrorDetails(value: unknown): value is ApiErrorDetails {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promise<T> {
+async function readApiError(res: Response): Promise<ApiError> {
+  let details: ApiErrorDetails | undefined;
+  try {
+    const body: unknown = await res.json();
+    if (isApiErrorDetails(body)) details = body;
+  } catch {
+    // Keep the HTTP status when the body is not JSON.
+  }
+  const message =
+    (typeof details?.error === "string" && details.error) ||
+    (typeof details?.message === "string" && details.message) ||
+    `API ${res.status}: ${res.statusText}`;
+  return new ApiError(res.status, details, message);
+}
+
+async function apiRequest(path: string, init: ApiFetchInit): Promise<Response> {
   const {
     accessToken: explicitAccessToken,
     authScope = "workspace",
@@ -110,6 +125,7 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
         ...(requestInit.body instanceof FormData
           ? {}
           : { "Content-Type": "application/json" }),
+        "X-Auth-Scope": authScope,
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...headers,
       },
@@ -126,14 +142,25 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
   }
 
   if (!res.ok) {
-    throw new Error(await readErrorMessage(res));
+    throw await readApiError(res);
   }
 
+  return res;
+}
+
+export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promise<T> {
+  const res = await apiRequest(path, init);
   if (res.status === 204) {
     return undefined as T;
   }
 
   return (await res.json()) as T;
+}
+
+export async function apiFetchBlob(path: string, init: ApiFetchInit = {}): Promise<Blob> {
+  const res = await apiRequest(path, init);
+  if (res.status === 204) return new Blob();
+  return res.blob();
 }
 
 export function buildPageQuery(params?: PageQuery): string {

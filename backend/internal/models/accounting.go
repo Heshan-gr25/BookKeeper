@@ -181,7 +181,7 @@ func CanTransitionJournal(from, to JournalState) bool {
 	case JournalStateDraft:
 		return to == JournalStatePendingApproval || to == JournalStateCancelled
 	case JournalStatePendingApproval:
-		return to == JournalStateApproved || to == JournalStateCancelled
+		return to == JournalStateDraft || to == JournalStateApproved || to == JournalStateCancelled
 	case JournalStateApproved:
 		return to == JournalStatePosted || to == JournalStateCancelled
 	default:

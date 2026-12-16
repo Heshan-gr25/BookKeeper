@@ -15,13 +15,29 @@ import (
 
 // SubscriptionService manages branch billing plans, manual payments, and read-only expiry checks.
 type SubscriptionService struct {
-	repo     *repository.SubscriptionRepository
-	authRepo *repository.AuthRepository
-	audit    *AuditService
+	repo             *repository.SubscriptionRepository
+	authRepo         *repository.AuthRepository
+	audit            AuditLogger
+	cacheInvalidator SubscriptionCacheInvalidator
 }
 
-func NewSubscriptionService(repo *repository.SubscriptionRepository, authRepo *repository.AuthRepository, audit *AuditService) *SubscriptionService {
+// SubscriptionCacheInvalidator evicts cached write decisions after billing changes.
+type SubscriptionCacheInvalidator interface {
+	Invalidate(tenantID uuid.UUID)
+}
+
+func NewSubscriptionService(repo *repository.SubscriptionRepository, authRepo *repository.AuthRepository, audit AuditLogger) *SubscriptionService {
 	return &SubscriptionService{repo: repo, authRepo: authRepo, audit: audit}
+}
+
+func (s *SubscriptionService) SetSubscriptionCacheInvalidator(invalidator SubscriptionCacheInvalidator) {
+	s.cacheInvalidator = invalidator
+}
+
+func (s *SubscriptionService) invalidateSubscriptionCache(tenantID uuid.UUID) {
+	if s.cacheInvalidator != nil {
+		s.cacheInvalidator.Invalidate(tenantID)
+	}
 }
 
 type UpsertSubscriptionInput struct {
@@ -53,6 +69,26 @@ func (s *SubscriptionService) GetCurrent(ctx context.Context, actorTenantID uuid
 // ListPlans returns active (or all) subscription plans from PostgreSQL.
 func (s *SubscriptionService) ListPlans(ctx context.Context, includeInactive bool) ([]*models.SubscriptionPlan, error) {
 	return s.repo.ListPlans(ctx, includeInactive)
+}
+
+// HasFeature reports whether the effective subscription plan explicitly enables a feature.
+func (s *SubscriptionService) HasFeature(ctx context.Context, tenantID uuid.UUID, feature string) (bool, error) {
+	sub, err := s.repo.GetEffectiveByTenant(ctx, tenantID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+
+	plan, err := s.repo.GetPlan(ctx, sub.Plan)
+	if errors.Is(err, repository.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return plan.HasFeature(feature), nil
 }
 
 // ListAllFirmSubscriptions returns all firms joined with their subscription state and pending payment counts.
@@ -100,12 +136,14 @@ func (s *SubscriptionService) UpsertPlanDefinition(ctx context.Context, actorID,
 	if err != nil {
 		return nil, err
 	}
-	s.logAudit(ctx, actorTenantID, actorID, actorEmail, actorRole, "SUB.PLAN_UPSERT", "subscription_plans", plan.ID, "UPDATE", map[string]any{
+	if err := s.logAudit(ctx, actorTenantID, actorID, actorEmail, actorRole, "SUB.PLAN_UPSERT", "subscription_plans", plan.ID, "UPDATE", map[string]any{
 		"label":         plan.Label,
 		"price_lkr":     plan.PriceLKR.String(),
 		"billing_model": plan.BillingModel,
 		"is_active":     plan.IsActive,
-	})
+	}); err != nil {
+		return nil, err
+	}
 	return plan, nil
 }
 
@@ -149,11 +187,14 @@ func (s *SubscriptionService) UpsertPlan(ctx context.Context, actorID, actorTena
 	if err != nil {
 		return nil, err
 	}
+	s.invalidateSubscriptionCache(effectiveTenant)
 
-	s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.UPSERT", "subscriptions", sub.ID.String(), "UPDATE", map[string]any{
+	if err := s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.UPSERT", "subscriptions", sub.ID.String(), "UPDATE", map[string]any{
 		"plan":   sub.Plan,
 		"status": sub.Status,
-	})
+	}); err != nil {
+		return nil, err
+	}
 	return sub, nil
 }
 
@@ -188,12 +229,17 @@ func (s *SubscriptionService) RecordManualPayment(ctx context.Context, actorID, 
 	if err != nil {
 		return nil, nil, err
 	}
+	if actorRole == models.RoleProductOwner {
+		s.invalidateSubscriptionCache(effectiveTenant)
+	}
 
-	s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.PAYMENT_RECORDED", "subscription_payments", pay.ID.String(), "CREATE", map[string]any{
+	if err := s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.PAYMENT_RECORDED", "subscription_payments", pay.ID.String(), "CREATE", map[string]any{
 		"amount_lkr":    pay.AmountLKR.String(),
 		"period_months": pay.PeriodMonths,
 		"status":        pay.Status,
-	})
+	}); err != nil {
+		return nil, nil, err
+	}
 	return sub, pay, nil
 }
 
@@ -207,10 +253,13 @@ func (s *SubscriptionService) VerifyPayment(ctx context.Context, actorID, actorT
 	if err != nil {
 		return nil, nil, err
 	}
-	s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.PAYMENT_VERIFIED", "subscription_payments", pay.ID.String(), "APPROVE", map[string]any{
+	s.invalidateSubscriptionCache(effectiveTenant)
+	if err := s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.PAYMENT_VERIFIED", "subscription_payments", pay.ID.String(), "APPROVE", map[string]any{
 		"amount_lkr":    pay.AmountLKR.String(),
 		"period_months": pay.PeriodMonths,
-	})
+	}); err != nil {
+		return nil, nil, err
+	}
 	return sub, pay, nil
 }
 
@@ -224,9 +273,11 @@ func (s *SubscriptionService) RejectPayment(ctx context.Context, actorID, actorT
 	if err != nil {
 		return nil, err
 	}
-	s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.PAYMENT_REJECTED", "subscription_payments", pay.ID.String(), "REJECT", map[string]any{
+	if err := s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.PAYMENT_REJECTED", "subscription_payments", pay.ID.String(), "REJECT", map[string]any{
 		"reason": pay.RejectionReason,
-	})
+	}); err != nil {
+		return nil, err
+	}
 	return pay, nil
 }
 
@@ -244,9 +295,12 @@ func (s *SubscriptionService) SetStatus(ctx context.Context, actorID, actorTenan
 	if err != nil {
 		return nil, err
 	}
-	s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.STATUS_CHANGED", "subscriptions", sub.ID.String(), "UPDATE", map[string]any{
+	s.invalidateSubscriptionCache(effectiveTenant)
+	if err := s.logAudit(ctx, effectiveTenant, actorID, actorEmail, actorRole, "SUB.STATUS_CHANGED", "subscriptions", sub.ID.String(), "UPDATE", map[string]any{
 		"status": status,
-	})
+	}); err != nil {
+		return nil, err
+	}
 	return sub, nil
 }
 
@@ -299,11 +353,11 @@ func (s *SubscriptionService) resolveTenant(ctx context.Context, actorTenantID u
 	return *targetTenantID, nil
 }
 
-func (s *SubscriptionService) logAudit(ctx context.Context, tenantID, actorID uuid.UUID, email, role, eventType, resourceType, resourceID, action string, meta map[string]any) {
+func (s *SubscriptionService) logAudit(ctx context.Context, tenantID, actorID uuid.UUID, email, role, eventType, resourceType, resourceID, action string, meta map[string]any) error {
 	if s.audit == nil {
-		return
+		return nil
 	}
-	_ = s.audit.Log(ctx, &models.AuditLog{
+	return s.audit.Log(ctx, &models.AuditLog{
 		TenantID:     tenantID,
 		EventType:    eventType,
 		ActorID:      &actorID,

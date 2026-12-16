@@ -11,6 +11,11 @@ import (
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
 )
 
+var (
+	ErrInvalidApprovalTransition = errors.New("invalid approval workflow transition")
+	ErrUnsupportedApprovalEntity = errors.New("approval workflow supports journal entries only")
+)
+
 // ApprovalRepository persists and transitions approval_requests inside tenant-isolated RLS transactions.
 type ApprovalRepository struct {
 	db *database.DB
@@ -20,18 +25,307 @@ func NewApprovalRepository(db *database.DB) *ApprovalRepository {
 	return &ApprovalRepository{db: db}
 }
 
-// Create inserts a new approval request in pending_approval state.
-func (r *ApprovalRepository) Create(ctx context.Context, req *models.ApprovalRequest) error {
-	return r.db.WithTenantTx(ctx, req.TenantID, func(tx pgx.Tx) error {
+// FindByEntity fetches the latest approval request for a tenant-scoped entity.
+func (r *ApprovalRepository) FindByEntity(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	entityType string,
+	entityID uuid.UUID,
+) (*models.ApprovalRequest, error) {
+	req := &models.ApprovalRequest{}
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
+			SELECT id, tenant_id, entity_type, entity_id, state, summary, amount_lkr,
+			       submitted_by, approved_by, posted_by, rejection_reason,
+			       submitted_at, approved_at, posted_at, created_at, updated_at
+			FROM approval_requests
+			WHERE tenant_id = $1 AND entity_type = $2 AND entity_id = $3
+			ORDER BY created_at DESC
+			LIMIT 1
+		`, tenantID, entityType, entityID).Scan(
+			&req.ID, &req.TenantID, &req.EntityType, &req.EntityID, &req.State, &req.Summary, &req.AmountLKR,
+			&req.SubmittedBy, &req.ApprovedBy, &req.PostedBy, &req.RejectionReason,
+			&req.SubmittedAt, &req.ApprovedAt, &req.PostedAt, &req.CreatedAt, &req.UpdatedAt,
+		)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return req, err
+}
+
+// SubmitJournal creates a queue request and moves a draft journal into pending_approval atomically.
+func (r *ApprovalRepository) SubmitJournal(
+	ctx context.Context,
+	tenantID, entryID, actorID uuid.UUID,
+	audit *models.AuditLog,
+) (*models.ApprovalRequest, error) {
+	req := &models.ApprovalRequest{}
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var state models.JournalState
+		if err := tx.QueryRow(ctx, `
+			SELECT state, description
+			FROM journal_entries
+			WHERE id = $1 AND tenant_id = $2
+			FOR UPDATE
+		`, entryID, tenantID).Scan(&state, &req.Summary); err != nil {
+			return err
+		}
+		if state != models.JournalStateDraft ||
+			!models.CanTransitionJournal(state, models.JournalStatePendingApproval) {
+			return ErrInvalidApprovalTransition
+		}
+		if err := tx.QueryRow(ctx, `
+			SELECT COALESCE(SUM(amount) FILTER (WHERE debit_credit = 'debit'), 0)
+			FROM journal_line_items
+			WHERE tenant_id = $1 AND journal_entry_id = $2
+		`, tenantID, entryID).Scan(&req.AmountLKR); err != nil {
+			return err
+		}
+
+		tag, err := tx.Exec(ctx, `
+			UPDATE journal_entries
+			SET state = $3, updated_at = NOW()
+			WHERE id = $1 AND tenant_id = $2 AND state = $4
+		`, entryID, tenantID, models.JournalStatePendingApproval, models.JournalStateDraft)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return ErrInvalidApprovalTransition
+		}
+
+		if err := tx.QueryRow(ctx, `
 			INSERT INTO approval_requests (
 				tenant_id, entity_type, entity_id, state, summary, amount_lkr, submitted_by
 			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			VALUES ($1, 'journal_entry', $2, $3, $4, $5, $6)
 			RETURNING id, submitted_at, created_at, updated_at
-		`, req.TenantID, req.EntityType, req.EntityID, req.State, req.Summary, req.AmountLKR, req.SubmittedBy).
-			Scan(&req.ID, &req.SubmittedAt, &req.CreatedAt, &req.UpdatedAt)
+		`, tenantID, entryID, models.ApprovalStatePendingApproval, req.Summary, req.AmountLKR, actorID).
+			Scan(&req.ID, &req.SubmittedAt, &req.CreatedAt, &req.UpdatedAt); err != nil {
+			return err
+		}
+		req.TenantID = tenantID
+		req.EntityType = "journal_entry"
+		req.EntityID = entryID
+		req.State = models.ApprovalStatePendingApproval
+		req.SubmittedBy = actorID
+		if audit != nil {
+			audit.ResourceID = entryID.String()
+			if audit.Metadata == nil {
+				audit.Metadata = make(map[string]any)
+			}
+			audit.Metadata["approval_id"] = req.ID.String()
+			audit.Metadata["from_state"] = models.JournalStateDraft
+			audit.Metadata["to_state"] = models.JournalStatePendingApproval
+			return appendAuditTx(ctx, tx, audit)
+		}
+		return errors.New("journal approval audit entry is required")
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return req, err
+}
+
+// TransitionJournalByID atomically changes a journal and its approval request by queue ID.
+func (r *ApprovalRepository) TransitionJournalByID(
+	ctx context.Context,
+	tenantID, approvalID uuid.UUID,
+	newState string,
+	actorID uuid.UUID,
+	rejectionReason string,
+	audit *models.AuditLog,
+) (*models.ApprovalRequest, error) {
+	var req *models.ApprovalRequest
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		req, err = transitionJournalApprovalTx(ctx, tx, tenantID, approvalID, newState, actorID, rejectionReason, audit)
+		return err
+	})
+	return req, err
+}
+
+// TransitionJournalByEntry atomically changes the latest queue request for a journal entry.
+func (r *ApprovalRepository) TransitionJournalByEntry(
+	ctx context.Context,
+	tenantID, entryID uuid.UUID,
+	newState string,
+	actorID uuid.UUID,
+	rejectionReason string,
+	audit *models.AuditLog,
+) (*models.ApprovalRequest, error) {
+	var req *models.ApprovalRequest
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var approvalID uuid.UUID
+		err := tx.QueryRow(ctx, `
+			SELECT id
+			FROM approval_requests
+			WHERE tenant_id = $1 AND entity_type = 'journal_entry' AND entity_id = $2
+			ORDER BY created_at DESC
+			LIMIT 1
+			FOR UPDATE
+		`, tenantID, entryID).Scan(&approvalID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		req, err = transitionJournalApprovalTx(ctx, tx, tenantID, approvalID, newState, actorID, rejectionReason, audit)
+		return err
+	})
+	return req, err
+}
+
+func transitionJournalApprovalTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	tenantID, approvalID uuid.UUID,
+	newState string,
+	actorID uuid.UUID,
+	rejectionReason string,
+	audit *models.AuditLog,
+) (*models.ApprovalRequest, error) {
+	req := &models.ApprovalRequest{}
+	err := tx.QueryRow(ctx, `
+		SELECT id, tenant_id, entity_type, entity_id, state, summary, amount_lkr,
+		       submitted_by, approved_by, posted_by, rejection_reason,
+		       submitted_at, approved_at, posted_at, created_at, updated_at
+		FROM approval_requests
+		WHERE tenant_id = $1 AND id = $2
+		FOR UPDATE
+	`, tenantID, approvalID).Scan(
+		&req.ID, &req.TenantID, &req.EntityType, &req.EntityID, &req.State, &req.Summary, &req.AmountLKR,
+		&req.SubmittedBy, &req.ApprovedBy, &req.PostedBy, &req.RejectionReason,
+		&req.SubmittedAt, &req.ApprovedAt, &req.PostedAt, &req.CreatedAt, &req.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if req.EntityType != "journal_entry" {
+		return nil, ErrUnsupportedApprovalEntity
+	}
+	if !models.CanTransitionApproval(req.State, newState) {
+		return nil, ErrInvalidApprovalTransition
+	}
+	fromApprovalState := req.State
+
+	var journalState models.JournalState
+	if err := tx.QueryRow(ctx, `
+		SELECT state FROM journal_entries WHERE id = $1 AND tenant_id = $2 FOR UPDATE
+	`, req.EntityID, tenantID).Scan(&journalState); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	fromJournalState, toJournalState, err := journalTransitionForApproval(req.State, newState)
+	if err != nil {
+		return nil, err
+	}
+	if journalState != fromJournalState || !models.CanTransitionJournal(fromJournalState, toJournalState) {
+		return nil, ErrInvalidApprovalTransition
+	}
+
+	var approvedBy, postedBy *uuid.UUID
+	if newState == models.ApprovalStateApproved {
+		approvedBy = &actorID
+	}
+	if newState == models.ApprovalStatePosted {
+		postedBy = &actorID
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE journal_entries
+		SET state = $3,
+		    approved_by = COALESCE($4, approved_by),
+		    approved_at = CASE WHEN $4 IS NOT NULL THEN NOW() ELSE approved_at END,
+		    posted_by = COALESCE($5, posted_by),
+		    posted_at = CASE WHEN $5 IS NOT NULL THEN NOW() ELSE posted_at END,
+		    updated_at = NOW()
+		WHERE id = $1 AND tenant_id = $2 AND state = $6
+	`, req.EntityID, tenantID, toJournalState, approvedBy, postedBy, fromJournalState)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() != 1 {
+		return nil, ErrInvalidApprovalTransition
+	}
+
+	err = tx.QueryRow(ctx, `
+		UPDATE approval_requests
+		SET state = $3,
+		    approved_by = COALESCE($4, approved_by),
+		    approved_at = CASE WHEN $4 IS NOT NULL THEN NOW() ELSE approved_at END,
+		    posted_by = COALESCE($5, posted_by),
+		    posted_at = CASE WHEN $5 IS NOT NULL THEN NOW() ELSE posted_at END,
+		    rejection_reason = CASE
+		        WHEN $3 = 'rejected' THEN $6
+		        WHEN $3 = 'pending_approval' THEN ''
+		        ELSE rejection_reason
+		    END,
+		    submitted_at = CASE WHEN $3 = 'pending_approval' THEN NOW() ELSE submitted_at END,
+		    updated_at = NOW()
+		WHERE tenant_id = $1 AND id = $2 AND state = $7
+		RETURNING id, tenant_id, entity_type, entity_id, state, summary, amount_lkr,
+		          submitted_by, approved_by, posted_by, rejection_reason,
+		          submitted_at, approved_at, posted_at, created_at, updated_at
+	`, tenantID, approvalID, newState, approvedBy, postedBy, rejectionReason, req.State).Scan(
+		&req.ID, &req.TenantID, &req.EntityType, &req.EntityID, &req.State, &req.Summary, &req.AmountLKR,
+		&req.SubmittedBy, &req.ApprovedBy, &req.PostedBy, &req.RejectionReason,
+		&req.SubmittedAt, &req.ApprovedAt, &req.PostedAt, &req.CreatedAt, &req.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrInvalidApprovalTransition
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	if audit == nil {
+		return nil, errors.New("journal approval audit entry is required")
+	}
+	audit.ResourceID = req.EntityID.String()
+	if audit.Metadata == nil {
+		audit.Metadata = make(map[string]any)
+	}
+	audit.Metadata["approval_id"] = req.ID.String()
+	audit.Metadata["from_state"] = fromJournalState
+	audit.Metadata["to_state"] = toJournalState
+	audit.Metadata["approval_from_state"] = fromApprovalState
+	audit.Metadata["approval_to_state"] = newState
+	if err := appendAuditTx(ctx, tx, audit); err != nil {
+		return nil, err
+	}
+	return req, nil
+}
+
+func journalTransitionForApproval(fromApprovalState, toApprovalState string) (models.JournalState, models.JournalState, error) {
+	switch toApprovalState {
+	case models.ApprovalStateApproved:
+		return models.JournalStatePendingApproval, models.JournalStateApproved, nil
+	case models.ApprovalStateRejected:
+		return models.JournalStatePendingApproval, models.JournalStateDraft, nil
+	case models.ApprovalStatePosted:
+		return models.JournalStateApproved, models.JournalStatePosted, nil
+	case models.ApprovalStatePendingApproval:
+		if fromApprovalState == models.ApprovalStateRejected {
+			return models.JournalStateDraft, models.JournalStatePendingApproval, nil
+		}
+	case models.ApprovalStateCancelled:
+		switch fromApprovalState {
+		case models.ApprovalStatePendingApproval:
+			return models.JournalStatePendingApproval, models.JournalStateCancelled, nil
+		case models.ApprovalStateApproved:
+			return models.JournalStateApproved, models.JournalStateCancelled, nil
+		case models.ApprovalStateRejected:
+			return models.JournalStateDraft, models.JournalStateCancelled, nil
+		}
+	}
+	return "", "", ErrInvalidApprovalTransition
 }
 
 // FindByID fetches a single approval request within tenantID.
@@ -88,39 +382,4 @@ func (r *ApprovalRepository) List(ctx context.Context, tenantID uuid.UUID, state
 		return rows.Err()
 	})
 	return items, err
-}
-
-// Transition updates an approval request's state, actor timestamps, and optional rejection reason.
-func (r *ApprovalRepository) Transition(
-	ctx context.Context,
-	tenantID, id uuid.UUID,
-	newState string,
-	approvedBy, postedBy *uuid.UUID,
-	rejectionReason string,
-) (*models.ApprovalRequest, error) {
-	req := &models.ApprovalRequest{}
-	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `
-			UPDATE approval_requests
-			SET state = $2,
-			    approved_by = COALESCE($3, approved_by),
-			    approved_at = CASE WHEN $3 IS NOT NULL THEN NOW() ELSE approved_at END,
-			    posted_by = COALESCE($4, posted_by),
-			    posted_at = CASE WHEN $4 IS NOT NULL THEN NOW() ELSE posted_at END,
-			    rejection_reason = CASE WHEN $5 <> '' THEN $5 ELSE rejection_reason END,
-			    updated_at = NOW()
-			WHERE id = $1
-			RETURNING id, tenant_id, entity_type, entity_id, state, summary, amount_lkr,
-			          submitted_by, approved_by, posted_by, rejection_reason,
-			          submitted_at, approved_at, posted_at, created_at, updated_at
-		`, id, newState, approvedBy, postedBy, rejectionReason).Scan(
-			&req.ID, &req.TenantID, &req.EntityType, &req.EntityID, &req.State, &req.Summary, &req.AmountLKR,
-			&req.SubmittedBy, &req.ApprovedBy, &req.PostedBy, &req.RejectionReason,
-			&req.SubmittedAt, &req.ApprovedAt, &req.PostedAt, &req.CreatedAt, &req.UpdatedAt,
-		)
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	return req, err
 }

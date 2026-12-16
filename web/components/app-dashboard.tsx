@@ -40,8 +40,9 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { signOutAfterRevocation } from "@/lib/api/auth";
 import {
-  adminListAuditLogs,
   type ApiRole,
   type AuthTenant,
   type AuthTokensResponse,
@@ -50,8 +51,9 @@ import {
   clearStoredTokens,
   fetchCurrentUser,
   getStoredTokens,
+  getWorkspaceSubscription,
   listWorkspaceAccounts,
-  listWorkspaceApprovals,
+  listWorkspaceAuditLogs,
   listWorkspaceCustomers,
   listWorkspaceInvoices,
   listWorkspaceJournals,
@@ -64,7 +66,8 @@ import {
   requestPasswordReset,
   saveStoredTokens,
 } from "@/lib/api/client";
-import { appConfig, getVatRatePercent } from "@/lib/config";
+import { getWorkspaceAccessMessage, getWorkspaceAccessState } from "@/lib/subscription-access";
+import { getVatRatePercent } from "@/lib/config";
 import { AccountMenu } from "./account-menu";
 import { ForcePasswordChangeModal } from "./auth/force-password-change-modal";
 import { CustomSelect } from "./ui/custom-select";
@@ -99,6 +102,7 @@ import {
   yearBars,
 } from "@/features/workspace/dashboard-config";
 export default function AppDashboard() {
+  const router = useRouter();
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authTenant, setAuthTenant] = useState<AuthTenant | null>(null);
   const [checkingSession, setCheckingSession] = useState(true);
@@ -108,16 +112,17 @@ export default function AppDashboard() {
   useEffect(() => {
     let active = true;
     async function restoreSession() {
-      const { accessToken, refreshToken } = getStoredTokens();
-      if (!accessToken && !refreshToken) {
-        if (active) setCheckingSession(false);
-        return;
-      }
+      const { accessToken } = getStoredTokens();
       try {
         if (accessToken) {
           const me = await fetchCurrentUser(accessToken);
           if (me.user.role === "product_owner") {
             clearStoredTokens();
+            try {
+              await logoutSession("workspace");
+            } catch {
+              // Keep the rejected role out of the workspace even if logout is unavailable.
+            }
             return;
           }
           if (active) {
@@ -127,24 +132,26 @@ export default function AppDashboard() {
           return;
         }
       } catch {
-        // Access token may be expired (15m); fall through to refresh token rotation.
+        // Access token may be expired (15m); fall through to refresh-cookie rotation.
       }
-      if (refreshToken) {
-        try {
-          const refreshed = await refreshAuthTokens(refreshToken);
-          if (refreshed.user.role === "product_owner") {
-            clearStoredTokens();
-            return;
-          }
-          saveStoredTokens(refreshed.access_token, refreshed.refresh_token);
-          if (active) {
-            setAuthUser(refreshed.user);
-            setAuthTenant(refreshed.tenant);
+      try {
+        const refreshed = await refreshAuthTokens("workspace");
+        if (refreshed.user.role === "product_owner") {
+          clearStoredTokens();
+          try {
+            await logoutSession("workspace");
+          } catch {
+            // Keep the rejected role out of the workspace even if logout is unavailable.
           }
           return;
-        } catch {
-          clearStoredTokens();
         }
+        saveStoredTokens(refreshed.access_token);
+        if (active) {
+          setAuthUser(refreshed.user);
+          setAuthTenant(refreshed.tenant);
+        }
+      } catch {
+        clearStoredTokens();
       }
     }
     void restoreSession().finally(() => {
@@ -166,226 +173,251 @@ export default function AppDashboard() {
   const [liveTenants, setLiveTenants] = useState<AuthTenant[]>([]);
   const [liveUsers, setLiveUsers] = useState<AuthUser[]>([]);
   const [liveSubscription, setLiveSubscription] = useState<SubscriptionItem | null>(null);
+  const [liveSubscriptionError, setLiveSubscriptionError] = useState<unknown>(null);
+  const [liveDataError, setLiveDataError] = useState("");
   const [liveLoading, setLiveLoading] = useState(true);
 
   useEffect(() => {
     if (!signedIn) return;
     const { accessToken } = getStoredTokens();
     if (!accessToken) return;
+    const requestToken = accessToken;
     let active = true;
     setLiveLoading(true);
+    setLiveSubscription(null);
+    setLiveSubscriptionError(null);
+    setLiveDataError("");
 
     async function hydrateLiveWorkspace() {
-      const [
-        accountsRes,
-        journalsRes,
-        customersRes,
-        invoicesRes,
-        txRes,
-        approvalsRes,
-        tenantsRes,
-        usersRes,
-        auditRes,
-        subRes,
-      ] = await Promise.all([
-        listWorkspaceAccounts(accessToken!).catch(() => ({ accounts: [] })),
-        listWorkspaceJournals(accessToken!).catch(() => ({ journals: [] })),
-        listWorkspaceCustomers(accessToken!).catch(() => ({ customers: [] })),
-        listWorkspaceInvoices(accessToken!).catch(() => ({ invoices: [] })),
-        listWorkspaceTransactions(accessToken!).catch(() => ({ transactions: [] })),
-        listWorkspaceApprovals(accessToken!).catch(() => ({ approvals: [] })),
-        listWorkspaceTenants(accessToken!).catch(() => ({ tenants: [] })),
-        listWorkspaceUsers(accessToken!).catch(() => ({ users: [] })),
-        adminListAuditLogs(accessToken!, { limit: 50 }).catch(() => ({ audit_logs: [] })),
-        fetch(`${appConfig.apiUrl}/api/v1/subscriptions/current`, {
-          headers: { Authorization: `Bearer ${accessToken!}` },
-          credentials: "include",
-        })
-          .then(async (res) => (res.ok ? ((await res.json()) as SubscriptionItem) : null))
-          .catch(() => null),
-      ]);
+      try {
+        const usersRequest = authUser?.permissions?.includes("users:manage")
+          ? listWorkspaceUsers(requestToken)
+          : Promise.resolve({ users: [] as AuthUser[] });
+        const auditRequest = authUser?.permissions?.includes("audit:view")
+          ? listWorkspaceAuditLogs(requestToken, { limit: 50 })
+          : Promise.resolve({ audit_logs: [] });
+        const workspaceRequest = Promise.all([
+          listWorkspaceAccounts(requestToken),
+          listWorkspaceJournals(requestToken),
+          listWorkspaceCustomers(requestToken),
+          listWorkspaceInvoices(requestToken),
+          listWorkspaceTransactions(requestToken),
+          listWorkspaceTenants(requestToken),
+          usersRequest,
+          auditRequest,
+        ]);
+        const [workspaceResult, subscriptionResult] = await Promise.allSettled([
+          workspaceRequest,
+          getWorkspaceSubscription(requestToken),
+        ]);
 
-      if (!active) return;
+        if (!active) return;
 
-      const liveAccounts = accountsRes.accounts ?? [];
-      const liveJournals = journalsRes.journals ?? [];
-      const liveCustomers = customersRes.customers ?? [];
-      const liveInvoices = invoicesRes.invoices ?? [];
-      const liveTx = txRes.transactions ?? [];
-      const liveApprovals = approvalsRes.approvals ?? [];
-      const fetchedTenants = tenantsRes.tenants ?? [];
-      const fetchedUsers = usersRes.users ?? [];
-      const liveAudit = auditRes.audit_logs ?? [];
+        if (subscriptionResult.status === "fulfilled") {
+          setLiveSubscription(subscriptionResult.value);
+          setLiveSubscriptionError(null);
+        } else {
+          setLiveSubscriptionError(subscriptionResult.reason);
+        }
 
-      setLiveTenants(fetchedTenants);
-      setLiveUsers(fetchedUsers);
-      setLiveSubscription(subRes);
-      setLiveLoading(false);
+        if (workspaceResult.status === "rejected") {
+          const reason =
+            workspaceResult.reason instanceof Error
+              ? workspaceResult.reason.message
+              : "Unexpected API error.";
+          setLiveDataError(`Could not load live workspace data. ${reason}`);
+          return;
+        }
 
-      // Hydrate bank & cash account cards + KPI balances
-      const cashAcc = liveAccounts.find((a) => a.code === "1000");
-      const pettyAcc = liveAccounts.find((a) => a.code === "1030");
-      setCashOnHand(cashAcc ? Number(cashAcc.opening_balance) || 0 : 0);
-      setPettyCashBalance(pettyAcc ? Number(pettyAcc.opening_balance) || 0 : 0);
+        setLiveDataError("");
+        const [
+          accountsRes,
+          journalsRes,
+          customersRes,
+          invoicesRes,
+          txRes,
+          tenantsRes,
+          usersRes,
+          auditRes,
+        ] = workspaceResult.value;
+        const liveAccounts = accountsRes.accounts;
+        const liveJournals = journalsRes.journals;
+        const liveCustomers = customersRes.customers;
+        const liveInvoices = invoicesRes.invoices;
+        const liveTx = txRes.transactions;
+        const fetchedTenants = tenantsRes.tenants;
+        const fetchedUsers = usersRes.users;
+        const liveAudit = auditRes.audit_logs;
+        const subscription =
+          subscriptionResult.status === "fulfilled" ? subscriptionResult.value : null;
 
-      const cardAccounts = liveAccounts
-        .filter((a) => a.type === "asset" && ["1010", "1020", "1030"].includes(a.code))
-        .map((a, idx) => ({
-          name: a.name,
-          number: a.code,
-          balance: Number(a.opening_balance) || 0,
-          tone: idx === 0 ? "featured" : "plain",
-          icon: a.code === "1030" ? Wallet : Building2,
+        setLiveTenants(fetchedTenants);
+        setLiveUsers(fetchedUsers);
+
+        const cashAcc = liveAccounts.find((a) => a.code === "1000");
+        const pettyAcc = liveAccounts.find((a) => a.code === "1030");
+        setCashOnHand(cashAcc ? Number(cashAcc.opening_balance) || 0 : 0);
+        setPettyCashBalance(pettyAcc ? Number(pettyAcc.opening_balance) || 0 : 0);
+
+        const cardAccounts = liveAccounts
+          .filter((a) => a.type === "asset" && ["1010", "1020", "1030"].includes(a.code))
+          .map((a, idx) => ({
+            name: a.name,
+            number: a.code,
+            balance: Number(a.opening_balance) || 0,
+            tone: idx === 0 ? "featured" : "plain",
+            icon: a.code === "1030" ? Wallet : Building2,
+          }));
+        setAccounts(cardAccounts);
+
+        setInvoiceCount(liveInvoices.length);
+        setSalesTotal(liveInvoices.reduce((sum, inv) => sum + (Number(inv.total_amount) || 0), 0));
+        setOutstandingTotal(liveInvoices.reduce((sum, inv) => sum + (Number(inv.outstanding) || 0), 0));
+
+        setActivity(
+          liveTx.map((tx) => ({
+            id: tx.reference || tx.id.slice(0, 8),
+            title: tx.description || "Transaction",
+            detail: `${tx.book_type.replace(/_/g, " ")} · ${tx.reference || tx.id.slice(0, 8)}`,
+            category: tx.book_type.replace(/_/g, " "),
+            date: tx.transaction_date,
+            amount: Number(tx.amount) || 0,
+            direction: tx.book_type === "sales" ? "in" : "out",
+            status: tx.state.replace(/_/g, " "),
+            kind: tx.book_type === "sales" ? "Invoice" : tx.book_type === "bank" ? "Transfer" : "Payment",
+          })),
+        );
+
+        setPreviewModules((prev) => ({
+          ...prev,
+          "Chart of accounts": {
+            ...prev["Chart of accounts"],
+            rows: liveAccounts.map((a) => [
+              a.code,
+              a.name,
+              a.type.charAt(0).toUpperCase() + a.type.slice(1),
+              money(Number(a.opening_balance) || 0),
+              a.is_active ? "Active" : "Inactive",
+            ]),
+          },
+          "Journal entries": {
+            ...prev["Journal entries"],
+            rows: liveJournals.map((j) => [
+              j.reference || j.id.slice(0, 8),
+              j.description,
+              j.entry_date,
+              j.state.replace(/_/g, " "),
+              money(Number(j.amount) || 0),
+            ]),
+          },
+          Customers: {
+            ...prev.Customers,
+            rows: liveCustomers.map((c) => [
+              c.name,
+              c.phone || c.email || "—",
+              String(c.open_invoices),
+              money(Number(c.outstanding) || 0),
+              money(Number(c.credit_limit) || 0),
+              c.is_active ? "Active" : "Inactive",
+            ]),
+          },
+          Invoices: {
+            ...prev.Invoices,
+            rows: liveInvoices.map((inv) => [
+              inv.invoice_number,
+              inv.customer_name,
+              inv.invoice_date,
+              inv.due_date,
+              inv.status,
+              money(Number(inv.total_amount) || 0),
+              money(Number(inv.paid_amount) || 0),
+              money(Number(inv.outstanding) || 0),
+            ]),
+          },
+          "Sales journal": {
+            ...prev["Sales journal"],
+            rows: liveInvoices.map((inv) => [
+              inv.invoice_number,
+              inv.customer_name,
+              inv.invoice_date,
+              inv.status,
+              money(Number(inv.total_amount) || 0),
+            ]),
+          },
+          "Cash book": {
+            ...prev["Cash book"],
+            rows: liveTx
+              .filter((t) => t.book_type === "cash")
+              .map((t) => [t.transaction_date, t.description, "Cash", t.state.replace(/_/g, " "), money(Number(t.amount) || 0)]),
+          },
+          "Bank book": {
+            ...prev["Bank book"],
+            rows: liveTx
+              .filter((t) => t.book_type === "bank")
+              .map((t) => ["Bank", t.reference || t.id.slice(0, 8), t.transaction_date, t.state.replace(/_/g, " "), money(Number(t.amount) || 0)]),
+          },
+          Businesses: {
+            ...prev.Businesses,
+            rows: fetchedTenants
+              .filter((t) => t.type === "business")
+              .map((t) => [t.name, t.domain || "—", "—", t.status]),
+          },
+          Branches: {
+            ...prev.Branches,
+            rows: fetchedTenants
+              .filter((t) => t.type === "branch")
+              .map((t) => [t.name, t.domain || "—", "Active", t.status]),
+          },
+          Users: {
+            ...prev.Users,
+            rows: fetchedUsers.map((u) => [u.email, mapApiRoleToUserRole(u.role), authTenant?.name || "—", u.status]),
+          },
+          ...(subscriptionResult.status === "fulfilled"
+            ? {
+                Subscriptions: {
+                  ...prev.Subscriptions,
+                  rows: subscription
+                    ? [
+                        [
+                          authTenant?.name || "Current Firm",
+                          subscription.plan,
+                          subscription.current_period_end
+                            ? subscription.current_period_end.slice(0, 10)
+                            : "—",
+                          subscription.status,
+                          `LKR ${Number(subscription.monthly_price_lkr || 0).toLocaleString()}`,
+                        ],
+                      ]
+                    : [],
+                },
+              }
+            : {}),
+          "Audit log": {
+            ...prev["Audit log"],
+            rows: liveAudit.map((evt) => [
+              evt.created_at?.slice(0, 10) ?? "",
+              evt.event_type,
+              evt.actor_email || "system",
+              evt.resource_type,
+              evt.status,
+            ]),
+          },
         }));
-      setAccounts(cardAccounts);
-
-      // Hydrate invoice KPIs
-      setInvoiceCount(liveInvoices.length);
-      setSalesTotal(liveInvoices.reduce((sum, inv) => sum + (Number(inv.total_amount) || 0), 0));
-      setOutstandingTotal(liveInvoices.reduce((sum, inv) => sum + (Number(inv.outstanding) || 0), 0));
-
-      // Hydrate recent activity from live transactions
-      setActivity(
-        liveTx.map((tx) => ({
-          id: tx.reference || tx.id.slice(0, 8),
-          title: tx.description || "Transaction",
-          detail: `${tx.book_type.replace(/_/g, " ")} · ${tx.reference || tx.id.slice(0, 8)}`,
-          category: tx.book_type.replace(/_/g, " "),
-          date: tx.transaction_date,
-          amount: Number(tx.amount) || 0,
-          direction: tx.book_type === "sales" ? "in" : "out",
-          status: tx.state.replace(/_/g, " "),
-          kind: tx.book_type === "sales" ? "Invoice" : tx.book_type === "bank" ? "Transfer" : "Payment",
-        })),
-      );
-
-      // Hydrate module tables from live PostgreSQL records
-      setPreviewModules((prev) => ({
-        ...prev,
-        "Chart of accounts": {
-          ...prev["Chart of accounts"],
-          rows: liveAccounts.map((a) => [
-            a.code,
-            a.name,
-            a.type.charAt(0).toUpperCase() + a.type.slice(1),
-            money(Number(a.opening_balance) || 0),
-            a.is_active ? "Active" : "Inactive",
-          ]),
-        },
-        "Journal entries": {
-          ...prev["Journal entries"],
-          rows: liveJournals.map((j) => [
-            j.reference || j.id.slice(0, 8),
-            j.description,
-            j.entry_date,
-            j.state.replace(/_/g, " "),
-            money(Number(j.amount) || 0),
-          ]),
-        },
-        "Approval queue": {
-          ...prev["Approval queue"],
-          rows: liveApprovals.map((a) => [
-            a.entity_id.slice(0, 8),
-            a.summary || a.entity_type,
-            a.submitted_at?.slice(0, 10) ?? "",
-            a.state.replace(/_/g, " "),
-            money(Number(a.amount_lkr) || 0),
-          ]),
-        },
-        Customers: {
-          ...prev.Customers,
-          rows: liveCustomers.map((c) => [
-            c.name,
-            c.phone || c.email || "—",
-            String(c.open_invoices),
-            money(Number(c.outstanding) || 0),
-            money(Number(c.credit_limit) || 0),
-            c.is_active ? "Active" : "Inactive",
-          ]),
-        },
-        Invoices: {
-          ...prev.Invoices,
-          rows: liveInvoices.map((inv) => [
-            inv.invoice_number,
-            inv.customer_name,
-            inv.invoice_date,
-            inv.due_date,
-            inv.status,
-            money(Number(inv.total_amount) || 0),
-            money(Number(inv.paid_amount) || 0),
-            money(Number(inv.outstanding) || 0),
-          ]),
-        },
-        "Sales journal": {
-          ...prev["Sales journal"],
-          rows: liveInvoices.map((inv) => [
-            inv.invoice_number,
-            inv.customer_name,
-            inv.invoice_date,
-            inv.status,
-            money(Number(inv.total_amount) || 0),
-          ]),
-        },
-        "Cash book": {
-          ...prev["Cash book"],
-          rows: liveTx
-            .filter((t) => t.book_type === "cash")
-            .map((t) => [t.transaction_date, t.description, "Cash", t.state.replace(/_/g, " "), money(Number(t.amount) || 0)]),
-        },
-        "Bank book": {
-          ...prev["Bank book"],
-          rows: liveTx
-            .filter((t) => t.book_type === "bank")
-            .map((t) => ["Bank", t.reference || t.id.slice(0, 8), t.transaction_date, t.state.replace(/_/g, " "), money(Number(t.amount) || 0)]),
-        },
-        Businesses: {
-          ...prev.Businesses,
-          rows: fetchedTenants
-            .filter((t) => t.type === "business")
-            .map((t) => [t.name, t.domain || "—", "—", t.status]),
-        },
-        Branches: {
-          ...prev.Branches,
-          rows: fetchedTenants
-            .filter((t) => t.type === "branch")
-            .map((t) => [t.name, t.domain || "—", "Active", t.status]),
-        },
-        Users: {
-          ...prev.Users,
-          rows: fetchedUsers.map((u) => [u.email, mapApiRoleToUserRole(u.role), authTenant?.name || "—", u.status]),
-        },
-        Subscriptions: {
-          ...prev.Subscriptions,
-          rows: subRes
-            ? [
-                [
-                  authTenant?.name || "Current Firm",
-                  subRes.plan,
-                  subRes.current_period_end ? subRes.current_period_end.slice(0, 10) : "—",
-                  subRes.status,
-                  `LKR ${Number(subRes.monthly_price_lkr || 0).toLocaleString()}`,
-                ],
-              ]
-            : [],
-        },
-        "Audit log": {
-          ...prev["Audit log"],
-          rows: liveAudit.map((evt) => [
-            evt.created_at?.slice(0, 10) ?? "",
-            evt.event_type,
-            evt.actor_email || "system",
-            evt.resource_type,
-            evt.status,
-          ]),
-        },
-      }));
+      } catch (error) {
+        if (active) {
+          const reason = error instanceof Error ? error.message : "Unexpected API error.";
+          setLiveDataError(`Could not load live workspace data. ${reason}`);
+        }
+      } finally {
+        if (active) setLiveLoading(false);
+      }
     }
 
     void hydrateLiveWorkspace();
     return () => {
       active = false;
     };
-  }, [signedIn, authTenant?.name]);
+  }, [signedIn, authTenant?.name, authUser?.permissions, authUser?.role]);
   const [search, setSearch] = useState("");
   const [period, setPeriod] = useState("Last 6 months");
   const [activityStatusFilter, setActivityStatusFilter] = useState("All activity");
@@ -456,6 +488,12 @@ export default function AppDashboard() {
   const isPlatformRole = role === "Product Owner" || role === "Firm Administrator";
   const isCashier = role === "Cashier";
   const isSalesperson = role === "Salesperson";
+  const workspaceAccessState = getWorkspaceAccessState(
+    liveSubscription,
+    liveSubscriptionError,
+    liveLoading
+  );
+  const workspaceAccessMessage = getWorkspaceAccessMessage(workspaceAccessState);
   const isViewer = role === "Viewer";
   const roleActivity = useMemo(() => {
     let items = filteredActivity;
@@ -476,6 +514,11 @@ export default function AppDashboard() {
   function showPage(label: string) {
     if (!rolePages.includes(label)) {
       setToast(`${role} preview does not include access to ${label}.`);
+      return;
+    }
+    if (label === "Approval queue") {
+      router.push("/approvals");
+      setMobileNavOpen(false);
       return;
     }
     setActivePage(label);
@@ -967,29 +1010,6 @@ export default function AppDashboard() {
 
   function handleRowAction(row: string[]) {
     const actionLabel = rowActionText(activePage, row, profile.title);
-    if (activePage === "Approval queue" && actionLabel === "Approve") {
-      setPreviewModules((current) => ({
-        ...current,
-        "Approval queue": {
-          ...current["Approval queue"],
-          rows: current["Approval queue"].rows.map((entry) => entry[0] === row[0]
-            ? entry.map((cell, index) => index === 3 ? "Approved" : cell)
-            : entry),
-        },
-        "Journal entries": {
-          ...current["Journal entries"],
-          rows: current["Journal entries"].rows.map((entry) => entry[0] === row[0]
-            ? entry.map((cell, index) => index === 3 ? "Approved" : cell)
-            : entry),
-        },
-        "Audit log": {
-          ...current["Audit log"],
-          rows: [[new Date().toLocaleDateString("en-GB"), `Journal approved · ${row[0]}`, profile.name, profile.scope, "Completed"], ...current["Audit log"].rows],
-        },
-      }));
-      setToast(`${row[0]} approved in this preview.`);
-      return;
-    }
     if (actionLabel === "Deactivate" || actionLabel === "Activate") {
       const statusIndex = previewModules[activePage].columns.findIndex((column) => column.toLowerCase().includes("status"));
       setPreviewModules((current) => ({
@@ -1273,30 +1293,28 @@ export default function AppDashboard() {
   }
 
   async function handleSignOut() {
-    const { refreshToken } = getStoredTokens();
-    clearStoredTokens();
-    if (refreshToken) {
-      try {
-        await logoutSession(refreshToken);
-      } catch {
-        // Local tokens are already cleared even if backend is unreachable.
-      }
+    try {
+      await signOutAfterRevocation("workspace", () => {
+        clearStoredTokens();
+        setAuthUser(null);
+        setAuthTenant(null);
+        setActivePage("Dashboard");
+        setSearch("");
+        setActivity(initialActivity);
+        setPreviewModules(moduleRows);
+        setPettyCashBalance(35400);
+        setDialog(null);
+        setWorkflowDialog(null);
+        setWorkflowInitialValues({});
+        setEditingRecord(null);
+        setBillPaymentKey(null);
+        setSearchOpen(false);
+        setNotificationsOpen(false);
+        setToast("");
+      });
+    } catch (error) {
+      setToast(error instanceof Error ? `Sign out failed: ${error.message}` : "Sign out failed.");
     }
-    setAuthUser(null);
-    setAuthTenant(null);
-    setActivePage("Dashboard");
-    setSearch("");
-    setActivity(initialActivity);
-    setPreviewModules(moduleRows);
-    setPettyCashBalance(35400);
-    setDialog(null);
-    setWorkflowDialog(null);
-    setWorkflowInitialValues({});
-    setEditingRecord(null);
-    setBillPaymentKey(null);
-    setSearchOpen(false);
-    setNotificationsOpen(false);
-    setToast("");
   }
 
   const pageData = previewModules[activePage];
@@ -1366,7 +1384,6 @@ export default function AppDashboard() {
                   <Icon size={18} strokeWidth={1.8} />
                   <span>{label}</span>
                   {label === "Journal entries" && <span className="nav-count">3</span>}
-                  {label === "Approval queue" && <span className="nav-count">2</span>}
                 </button>
               ))}
             </div>
@@ -1481,6 +1498,30 @@ export default function AppDashboard() {
         </header>
 
         <div key={activePage} className="page-content page-transition">
+          {role !== "Product Owner" && workspaceAccessMessage && (
+            <div
+              role="status"
+              className="mb-4 flex items-start gap-3 rounded-xl border border-[#fde68a] bg-[#fffbeb] px-4 py-3 text-sm text-[#92400e]"
+            >
+              <LockKeyhole className="mt-0.5 h-4 w-4 shrink-0" />
+              <p>{workspaceAccessMessage}</p>
+            </div>
+          )}
+          {liveDataError && (
+            <div
+              role="alert"
+              className="mb-4 flex items-center justify-between gap-4 rounded-xl border border-[#fecaca] bg-[#fef2f2] px-4 py-3 text-sm text-[#b91c1c]"
+            >
+              <span>{liveDataError}</span>
+              <button
+                type="button"
+                className="shrink-0 font-semibold underline underline-offset-2"
+                onClick={() => window.location.reload()}
+              >
+                Refresh
+              </button>
+            </div>
+          )}
           {activePage === "Dashboard" && isPlatformRole ? (
             <ManagementDashboard
               role={role}

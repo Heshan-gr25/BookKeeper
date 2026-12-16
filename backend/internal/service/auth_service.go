@@ -55,7 +55,7 @@ type CreateUserInput struct {
 
 type AuthTokensResponse struct {
 	AccessToken  string         `json:"access_token"`
-	RefreshToken string         `json:"refresh_token"`
+	RefreshToken string         `json:"-"`
 	TokenType    string         `json:"token_type"`
 	ExpiresIn    int64          `json:"expires_in"`
 	User         *models.User   `json:"user"`
@@ -66,12 +66,12 @@ type AuthTokensResponse struct {
 type AuthService struct {
 	repo       *repository.AuthRepository
 	jwtMgr     *utils.JWTManager
-	audit      *AuditService
+	audit      AuditLogger
 	refreshTTL time.Duration
 	appEnv     string
 }
 
-func NewAuthService(repo *repository.AuthRepository, jwtMgr *utils.JWTManager, audit *AuditService, refreshDays int, appEnv string) *AuthService {
+func NewAuthService(repo *repository.AuthRepository, jwtMgr *utils.JWTManager, audit AuditLogger, refreshDays int, appEnv string) *AuthService {
 	return &AuthService{
 		repo:       repo,
 		jwtMgr:     jwtMgr,
@@ -108,9 +108,11 @@ func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*AuthToke
 	}
 
 	// Step 4: Log registration audit event and issue RS256 access token + 30-day rotating refresh token.
-	s.logAudit(ctx, tenant.ID, &user.ID, user.Email, user.Role, "AUTH.REGISTER", "tenants", tenant.ID.String(), "CREATE", "success", map[string]any{
+	if err := s.logAudit(ctx, tenant.ID, &user.ID, user.Email, user.Role, "AUTH.REGISTER", "tenants", tenant.ID.String(), "CREATE", "success", map[string]any{
 		"domain": in.Domain,
-	})
+	}); err != nil {
+		return nil, err
+	}
 	return s.issueTokens(ctx, tenant, user)
 }
 
@@ -155,7 +157,7 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*AuthTokensResp
 	// Step 5: Verify bcrypt password; record failed attempt and audit log on mismatch to enforce lockout.
 	if !utils.VerifyPassword(user.PasswordHash, in.Password) {
 		_ = s.repo.RecordFailedLogin(ctx, user.TenantID, user.ID, maxFailedLoginAttempts, loginLockoutDuration)
-		s.logAudit(ctx, user.TenantID, &user.ID, user.Email, user.Role, "AUTH.LOGIN_FAILED", "users", user.ID.String(), "LOGIN", "failed", nil)
+		_ = s.logAudit(ctx, user.TenantID, &user.ID, user.Email, user.Role, "AUTH.LOGIN_FAILED", "users", user.ID.String(), "LOGIN", "failed", nil)
 		return nil, ErrInvalidCredentials
 	}
 
@@ -168,14 +170,16 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*AuthTokensResp
 		_, secret, mfaErr := s.repo.GetMFAState(ctx, user.ID)
 		if mfaErr != nil || secret == "" || !utils.VerifyTOTPCode(secret, code, time.Now().UTC()) {
 			_ = s.repo.RecordFailedLogin(ctx, user.TenantID, user.ID, maxFailedLoginAttempts, loginLockoutDuration)
-			s.logAudit(ctx, user.TenantID, &user.ID, user.Email, user.Role, "AUTH.LOGIN_MFA_FAILED", "users", user.ID.String(), "LOGIN", "failed", nil)
+			_ = s.logAudit(ctx, user.TenantID, &user.ID, user.Email, user.Role, "AUTH.LOGIN_MFA_FAILED", "users", user.ID.String(), "LOGIN", "failed", nil)
 			return nil, ErrInvalidCredentials
 		}
 	}
 
 	// Step 6: Clear any previous failure count, stamp last_login_at, log AUTH.LOGIN, and issue new tokens.
 	_ = s.repo.ResetLoginFailuresAndTouchLastLogin(ctx, user.TenantID, user.ID)
-	s.logAudit(ctx, user.TenantID, &user.ID, user.Email, user.Role, "AUTH.LOGIN", "users", user.ID.String(), "LOGIN", "success", nil)
+	if err := s.logAudit(ctx, user.TenantID, &user.ID, user.Email, user.Role, "AUTH.LOGIN", "users", user.ID.String(), "LOGIN", "success", nil); err != nil {
+		return nil, err
+	}
 	return s.issueTokens(ctx, userTenant, user)
 }
 
@@ -239,8 +243,7 @@ func (s *AuthService) ChangePassword(ctx context.Context, tenantID, userID uuid.
 	if err := s.repo.UpdatePasswordHashAndRevokeTokens(ctx, tenantID, userID, newHash); err != nil {
 		return err
 	}
-	s.logAudit(ctx, tenantID, &userID, user.Email, user.Role, "AUTH.PASSWORD_CHANGE", "users", userID.String(), "UPDATE", "success", nil)
-	return nil
+	return s.logAudit(ctx, tenantID, &userID, user.Email, user.Role, "AUTH.PASSWORD_CHANGE", "users", userID.String(), "UPDATE", "success", nil)
 }
 
 // RequestPasswordReset generates a one-time reset token. In development it returns the raw token for testing.
@@ -302,8 +305,7 @@ func (s *AuthService) ResetPassword(ctx context.Context, rawToken, newPassword s
 		actorEmail = user.Email
 		actorRole = user.Role
 	}
-	s.logAudit(ctx, prt.TenantID, &prt.UserID, actorEmail, actorRole, "AUTH.PASSWORD_RESET", "users", prt.UserID.String(), "UPDATE", "success", nil)
-	return nil
+	return s.logAudit(ctx, prt.TenantID, &prt.UserID, actorEmail, actorRole, "AUTH.PASSWORD_RESET", "users", prt.UserID.String(), "UPDATE", "success", nil)
 }
 
 // GetProfile loads the authenticated user and their tenant details for /api/v1/auth/me.
@@ -330,21 +332,32 @@ func (s *AuthService) CreateChildTenant(ctx context.Context, actorRole string, a
 	if name == "" || (tenantType != models.TenantTypeBusiness && tenantType != models.TenantTypeBranch) {
 		return nil, ErrInvalidInput
 	}
-	// Business Owners can only create Branches inside their Business (never sibling Businesses).
-	if actorRole == models.RoleBusinessOwner && tenantType != models.TenantTypeBranch {
+	requiredPermission := models.PermBusinessesManage
+	if tenantType == models.TenantTypeBranch {
+		requiredPermission = models.PermBranchesManage
+	}
+	if !models.HasPermission(actorRole, requiredPermission) {
 		return nil, ErrForbiddenRole
 	}
 
 	effectiveParent := actorTenantID
 	if parentID != nil {
-		allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, *parentID)
+		effectiveParent = *parentID
+		allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, effectiveParent)
 		if err != nil {
 			return nil, err
 		}
 		if !allowed {
 			return nil, ErrForbiddenTenant
 		}
-		effectiveParent = *parentID
+	}
+
+	parent, err := s.repo.FindTenantByID(ctx, effectiveParent)
+	if err != nil {
+		return nil, err
+	}
+	if !models.CanCreateChildTenant(actorRole, parent.Type, tenantType) {
+		return nil, ErrForbiddenRole
 	}
 
 	return s.repo.CreateChildTenant(ctx, effectiveParent, tenantType, name)
@@ -401,10 +414,12 @@ func (s *AuthService) CreateUser(ctx context.Context, actorID uuid.UUID, actorEm
 	if err != nil {
 		return nil, err
 	}
-	s.logAudit(ctx, targetTenant, &actorID, actorEmail, actorRole, "DATA.USER_CREATE", "users", created.ID.String(), "CREATE", "success", map[string]any{
+	if err := s.logAudit(ctx, targetTenant, &actorID, actorEmail, actorRole, "DATA.USER_CREATE", "users", created.ID.String(), "CREATE", "success", map[string]any{
 		"email": created.Email,
 		"role":  created.Role,
-	})
+	}); err != nil {
+		return nil, err
+	}
 	return created, nil
 }
 
@@ -430,9 +445,11 @@ func (s *AuthService) UpdateUserStatus(ctx context.Context, actorID uuid.UUID, a
 	if err != nil {
 		return nil, err
 	}
-	s.logAudit(ctx, target.TenantID, &actorID, actorEmail, actorRole, "DATA.USER_STATUS_CHANGE", "users", targetUserID.String(), "UPDATE", "success", map[string]any{
+	if err := s.logAudit(ctx, target.TenantID, &actorID, actorEmail, actorRole, "DATA.USER_STATUS_CHANGE", "users", targetUserID.String(), "UPDATE", "success", map[string]any{
 		"status": status,
-	})
+	}); err != nil {
+		return nil, err
+	}
 	return updated, nil
 }
 
@@ -457,10 +474,12 @@ func (s *AuthService) UpdateUserRole(ctx context.Context, actorID uuid.UUID, act
 	if err != nil {
 		return nil, err
 	}
-	s.logAudit(ctx, target.TenantID, &actorID, actorEmail, actorRole, "DATA.USER_ROLE_CHANGE", "users", targetUserID.String(), "UPDATE", "success", map[string]any{
+	if err := s.logAudit(ctx, target.TenantID, &actorID, actorEmail, actorRole, "DATA.USER_ROLE_CHANGE", "users", targetUserID.String(), "UPDATE", "success", map[string]any{
 		"from_role": target.Role,
 		"to_role":   newRole,
-	})
+	}); err != nil {
+		return nil, err
+	}
 	return updated, nil
 }
 
@@ -483,9 +502,11 @@ func (s *AuthService) UpdateTenant(ctx context.Context, actorID uuid.UUID, actor
 	if err != nil {
 		return nil, err
 	}
-	s.logAudit(ctx, targetTenantID, &actorID, actorEmail, actorRole, "DATA.TENANT_UPDATE", "tenants", targetTenantID.String(), "UPDATE", "success", map[string]any{
+	if err := s.logAudit(ctx, targetTenantID, &actorID, actorEmail, actorRole, "DATA.TENANT_UPDATE", "tenants", targetTenantID.String(), "UPDATE", "success", map[string]any{
 		"name": updated.Name,
-	})
+	}); err != nil {
+		return nil, err
+	}
 	return updated, nil
 }
 
@@ -511,9 +532,11 @@ func (s *AuthService) UpdateTenantStatus(ctx context.Context, actorID uuid.UUID,
 	if err != nil {
 		return nil, err
 	}
-	s.logAudit(ctx, targetTenantID, &actorID, actorEmail, actorRole, "DATA.TENANT_STATUS_CHANGE", "tenants", targetTenantID.String(), "UPDATE", "success", map[string]any{
+	if err := s.logAudit(ctx, targetTenantID, &actorID, actorEmail, actorRole, "DATA.TENANT_STATUS_CHANGE", "tenants", targetTenantID.String(), "UPDATE", "success", map[string]any{
 		"status": status,
-	})
+	}); err != nil {
+		return nil, err
+	}
 	return updated, nil
 }
 
@@ -551,10 +574,12 @@ func (s *AuthService) AdminCreateUser(
 	if err != nil {
 		return nil, err
 	}
-	s.logAudit(ctx, targetTenantID, &actorID, actorEmail, actorRole, "USER.ADMIN_CREATE", "users", user.ID.String(), "CREATE", "success", map[string]any{
+	if err := s.logAudit(ctx, targetTenantID, &actorID, actorEmail, actorRole, "USER.ADMIN_CREATE", "users", user.ID.String(), "CREATE", "success", map[string]any{
 		"email": user.Email,
 		"role":  user.Role,
-	})
+	}); err != nil {
+		return nil, err
+	}
 	return user, nil
 }
 
@@ -579,8 +604,7 @@ func (s *AuthService) AdminResetUserPassword(
 	if err := s.repo.AdminResetPassword(ctx, targetUserID, hash); err != nil {
 		return err
 	}
-	s.logAudit(ctx, actorTenantID, &actorID, actorEmail, actorRole, "USER.PASSWORD_RESET", "users", targetUserID.String(), "UPDATE", "success", nil)
-	return nil
+	return s.logAudit(ctx, actorTenantID, &actorID, actorEmail, actorRole, "USER.PASSWORD_RESET", "users", targetUserID.String(), "UPDATE", "success", nil)
 }
 
 // TenantResetUserPassword lets a Firm Admin, Business Owner, or Branch Admin reset a subordinate user's password within their hierarchy.
@@ -618,8 +642,7 @@ func (s *AuthService) TenantResetUserPassword(
 	if err := s.repo.AdminResetPassword(ctx, targetUserID, hash); err != nil {
 		return err
 	}
-	s.logAudit(ctx, targetTenantID, &actorID, actorEmail, actorRole, "USER.PASSWORD_RESET", "users", targetUserID.String(), "UPDATE", "success", nil)
-	return nil
+	return s.logAudit(ctx, targetTenantID, &actorID, actorEmail, actorRole, "USER.PASSWORD_RESET", "users", targetUserID.String(), "UPDATE", "success", nil)
 }
 
 // TenantReassignUserBranch moves a subordinate user to another business/branch within the actor's tenant hierarchy.
@@ -653,11 +676,10 @@ func (s *AuthService) TenantReassignUserBranch(
 	if err := s.repo.ReassignUserTenant(ctx, targetUserID, destTenantID); err != nil {
 		return err
 	}
-	s.logAudit(ctx, destTenantID, &actorID, actorEmail, actorRole, "USER.REASSIGN_TENANT", "users", targetUserID.String(), "UPDATE", "success", map[string]any{
+	return s.logAudit(ctx, destTenantID, &actorID, actorEmail, actorRole, "USER.REASSIGN_TENANT", "users", targetUserID.String(), "UPDATE", "success", map[string]any{
 		"from_tenant_id": currentTenantID.String(),
 		"to_tenant_id":   destTenantID.String(),
 	})
-	return nil
 }
 
 // ListActiveSessions returns the caller's active non-revoked refresh token sessions.
@@ -675,8 +697,7 @@ func (s *AuthService) LogoutAllDevices(ctx context.Context, tenantID, userID uui
 	if err := s.repo.RevokeAllSessions(ctx, userID); err != nil {
 		return err
 	}
-	s.logAudit(ctx, tenantID, &userID, email, role, "AUTH.LOGOUT_ALL", "users", userID.String(), "LOGOUT", "success", nil)
-	return nil
+	return s.logAudit(ctx, tenantID, &userID, email, role, "AUTH.LOGOUT_ALL", "users", userID.String(), "LOGOUT", "success", nil)
 }
 
 // SetupMFA generates a new TOTP secret and otpauth:// URI for the authenticated user.
@@ -703,8 +724,7 @@ func (s *AuthService) EnableMFA(ctx context.Context, tenantID, userID uuid.UUID,
 	if err := s.repo.SetMFASecret(ctx, userID, secret, true); err != nil {
 		return err
 	}
-	s.logAudit(ctx, tenantID, &userID, email, role, "AUTH.MFA_ENABLED", "users", userID.String(), "UPDATE", "success", nil)
-	return nil
+	return s.logAudit(ctx, tenantID, &userID, email, role, "AUTH.MFA_ENABLED", "users", userID.String(), "UPDATE", "success", nil)
 }
 
 // DisableMFA disables TOTP 2FA for the authenticated user after verifying their current password.
@@ -717,14 +737,13 @@ func (s *AuthService) DisableMFA(ctx context.Context, tenantID, userID uuid.UUID
 		return err
 	}
 	if !utils.VerifyPassword(user.PasswordHash, currentPassword) {
-		s.logAudit(ctx, tenantID, &userID, email, role, "AUTH.MFA_DISABLE_FAILED", "users", userID.String(), "UPDATE", "failed", nil)
+		_ = s.logAudit(ctx, tenantID, &userID, email, role, "AUTH.MFA_DISABLE_FAILED", "users", userID.String(), "UPDATE", "failed", nil)
 		return ErrInvalidCredentials
 	}
 	if err := s.repo.SetMFASecret(ctx, userID, "", false); err != nil {
 		return err
 	}
-	s.logAudit(ctx, tenantID, &userID, email, role, "AUTH.MFA_DISABLED", "users", userID.String(), "UPDATE", "success", nil)
-	return nil
+	return s.logAudit(ctx, tenantID, &userID, email, role, "AUTH.MFA_DISABLED", "users", userID.String(), "UPDATE", "success", nil)
 }
 
 // ListUserMemberships returns all active branch/business memberships for userID.
@@ -732,11 +751,11 @@ func (s *AuthService) ListUserMemberships(ctx context.Context, userID uuid.UUID)
 	return s.repo.ListUserMemberships(ctx, userID)
 }
 
-func (s *AuthService) logAudit(ctx context.Context, tenantID uuid.UUID, actorID *uuid.UUID, email, role, eventType, resourceType, resourceID, action, status string, meta map[string]any) {
+func (s *AuthService) logAudit(ctx context.Context, tenantID uuid.UUID, actorID *uuid.UUID, email, role, eventType, resourceType, resourceID, action, status string, meta map[string]any) error {
 	if s.audit == nil {
-		return
+		return nil
 	}
-	_ = s.audit.Log(ctx, &models.AuditLog{
+	return s.audit.Log(ctx, &models.AuditLog{
 		TenantID:     tenantID,
 		EventType:    eventType,
 		ActorID:      actorID,
@@ -816,10 +835,12 @@ func (s *AuthService) AdminCreateFirm(ctx context.Context, actorID uuid.UUID, ac
 		return nil, nil, err
 	}
 
-	s.logAudit(ctx, tenant.ID, &actorID, actorEmail, actorRole, "DATA.FIRM_CREATE", "tenants", tenant.ID.String(), "CREATE", "success", map[string]any{
+	if err := s.logAudit(ctx, tenant.ID, &actorID, actorEmail, actorRole, "DATA.FIRM_CREATE", "tenants", tenant.ID.String(), "CREATE", "success", map[string]any{
 		"firm_name":   tenant.Name,
 		"domain":      in.Domain,
 		"admin_email": user.Email,
-	})
+	}); err != nil {
+		return nil, nil, err
+	}
 	return tenant, user, nil
 }

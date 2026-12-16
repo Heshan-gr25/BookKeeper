@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -55,6 +56,11 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
 		return
 	}
+	scope, err := authScopeFromRequest(r, true)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid authentication scope"})
+		return
+	}
 
 	resp, err := h.authService.Login(r.Context(), in)
 	if err != nil {
@@ -68,20 +74,18 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		HandleServiceError(w, err)
 		return
 	}
-	setRefreshCookie(w, r, resp.RefreshToken)
+	setRefreshCookie(w, r, scope, resp.RefreshToken)
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// Refresh handles POST /api/v1/auth/refresh, rotating the one-time refresh token (body or HttpOnly cookie).
+// Refresh handles POST /api/v1/auth/refresh, rotating the scope-specific HttpOnly refresh cookie.
 func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		RefreshToken string `json:"refresh_token"`
+	scope, err := authScopeFromRequest(r, false)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid authentication scope"})
+		return
 	}
-	_ = DecodeJSON(w, r, &body)
-	rawToken := body.RefreshToken
-	if rawToken == "" {
-		rawToken = readRefreshCookie(r)
-	}
+	rawToken := readRefreshCookie(r, scope)
 	if rawToken == "" {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing refresh token"})
 		return
@@ -89,30 +93,28 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := h.authService.Refresh(r.Context(), rawToken)
 	if err != nil {
-		clearRefreshCookie(w, r)
+		// A stale concurrent refresh must not clear a cookie rotated by another request.
 		HandleServiceError(w, err)
 		return
 	}
-	setRefreshCookie(w, r, resp.RefreshToken)
+	setRefreshCookie(w, r, scope, resp.RefreshToken)
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// Logout handles POST /api/v1/auth/logout and revokes the provided refresh token (body or HttpOnly cookie).
+// Logout handles POST /api/v1/auth/logout and revokes the scope-specific refresh cookie.
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		RefreshToken string `json:"refresh_token"`
-	}
-	_ = DecodeJSON(w, r, &body)
-	rawToken := body.RefreshToken
-	if rawToken == "" {
-		rawToken = readRefreshCookie(r)
+	scope, err := authScopeFromRequest(r, false)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid authentication scope"})
+		return
 	}
 
-	clearRefreshCookie(w, r)
+	rawToken := readRefreshCookie(r, scope)
 	if err := h.authService.Logout(r.Context(), rawToken); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to logout"})
 		return
 	}
+	clearRefreshCookie(w, r, scope)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "logged_out"})
 }
 
@@ -557,38 +559,60 @@ func (h *AuthHandler) ReassignUserTenant(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "tenant_reassigned"})
 }
 
-const refreshCookieName = "bk_refresh_token"
+const (
+	authScopeHeader            = "X-Auth-Scope"
+	workspaceRefreshCookieName = "bk_workspace_refresh_token"
+	adminRefreshCookieName     = "bk_admin_refresh_token"
+)
 
-func setRefreshCookie(w http.ResponseWriter, r *http.Request, token string) {
+func authScopeFromRequest(r *http.Request, defaultWorkspace bool) (string, error) {
+	scope := strings.TrimSpace(r.Header.Get(authScopeHeader))
+	if scope == "" && defaultWorkspace {
+		scope = "workspace"
+	}
+	if scope != "workspace" && scope != "admin" {
+		return "", errors.New("invalid authentication scope")
+	}
+	return scope, nil
+}
+
+func cookieNameForScope(scope string) string {
+	if scope == "admin" {
+		return adminRefreshCookieName
+	}
+	return workspaceRefreshCookieName
+}
+
+func setRefreshCookie(w http.ResponseWriter, r *http.Request, scope, token string) {
 	if token == "" {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     refreshCookieName,
+		Name:     cookieNameForScope(scope),
 		Value:    token,
 		Path:     "/api/v1/auth",
 		HttpOnly: true,
-		Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
+		Secure:   r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https"),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   30 * 24 * 3600,
 	})
 }
 
-func readRefreshCookie(r *http.Request) string {
-	c, err := r.Cookie(refreshCookieName)
+func readRefreshCookie(r *http.Request, scope string) string {
+	c, err := r.Cookie(cookieNameForScope(scope))
 	if err != nil {
 		return ""
 	}
 	return c.Value
 }
 
-func clearRefreshCookie(w http.ResponseWriter, r *http.Request) {
+func clearRefreshCookie(w http.ResponseWriter, r *http.Request, scope string) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     refreshCookieName,
+		Name:     cookieNameForScope(scope),
 		Value:    "",
 		Path:     "/api/v1/auth",
 		HttpOnly: true,
-		Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
+		Secure:   r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https"),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})
@@ -638,11 +662,16 @@ func (h *AuthHandler) LogoutAll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
+	scope, err := authScopeFromRequest(r, false)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid authentication scope"})
+		return
+	}
 	if err := h.authService.LogoutAllDevices(r.Context(), claims.TenantID, claims.UserID, claims.Email, claims.Role); err != nil {
 		HandleServiceError(w, err)
 		return
 	}
-	clearRefreshCookie(w, r)
+	clearRefreshCookie(w, r, scope)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "logged_out_all"})
 }
 
@@ -723,6 +752,8 @@ func (h *AuthHandler) ListMemberships(w http.ResponseWriter, r *http.Request) {
 
 func HandleServiceError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, service.ErrUnsupportedApprovalEntity):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 	case errors.Is(err, service.ErrInvalidInput),
 		errors.Is(err, service.ErrPasswordUnchanged),
 		errors.Is(err, utils.ErrWeakPassword),

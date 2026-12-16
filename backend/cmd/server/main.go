@@ -73,11 +73,11 @@ func main() {
 	journalRepo := repository.NewJournalRepository(db)
 	workspaceRepo := repository.NewWorkspaceRepository(db)
 
-	auditSvc := service.NewAuditService(auditRepo)
+	auditSvc := service.NewAuditService(auditRepo, authRepo)
 	authSvc := service.NewAuthService(authRepo, jwtMgr, auditSvc, cfg.JWTRefreshTTLDays, cfg.AppEnv)
 	subSvc := service.NewSubscriptionService(subRepo, authRepo, auditSvc)
 	approvalSvc := service.NewApprovalService(approvalRepo, auditSvc)
-	journalSvc := service.NewJournalService(journalRepo, auditSvc)
+	journalSvc := service.NewJournalService(journalRepo, auditSvc, approvalSvc)
 	workspaceSvc := service.NewWorkspaceService(workspaceRepo)
 
 	if err := authSvc.BootstrapProductOwner(ctx, cfg.ProductOwnerDomain, cfg.ProductOwnerEmail, cfg.ProductOwnerPassword); err != nil {
@@ -87,6 +87,7 @@ func main() {
 
 	receiptStore := storage.NewLocalReceiptStore(cfg.ReceiptStorageDir, "/api/v1/subscriptions/receipts/")
 	cachedSubChecker := middleware.NewCachedSubscriptionChecker(subSvc, 30*time.Second)
+	subSvc.SetSubscriptionCacheInvalidator(cachedSubChecker)
 
 	authHandler := handler.NewAuthHandler(authSvc)
 	auditHandler := handler.NewAuditHandler(auditSvc)
@@ -98,17 +99,19 @@ func main() {
 	tenantInspectHandler := handler.NewTenantInspectHandler(db, auditSvc)
 
 	router := api.NewRouter(cfg, &api.Dependencies{
-		JWTManager:          jwtMgr,
-		SubscriptionChecker: cachedSubChecker,
-		RateLimitStore:      middleware.NewMemoryRateLimitStore(),
-		AuthHandler:         authHandler,
-		AuditHandler:        auditHandler,
-		SubscriptionHandler: subHandler,
-		ApprovalHandler:     approvalHandler,
-		JournalHandler:      journalHandler,
-		WorkspaceHandler:    workspaceHandler,
-		SystemAdminHandler:   systemAdminHandler,
-		TenantInspectHandler: tenantInspectHandler,
+		JWTManager:                 jwtMgr,
+		AccessIdentityVerifier:     authRepo,
+		SubscriptionChecker:        cachedSubChecker,
+		SubscriptionFeatureChecker: subSvc,
+		RateLimitStore:             middleware.NewMemoryRateLimitStore(),
+		AuthHandler:                authHandler,
+		AuditHandler:               auditHandler,
+		SubscriptionHandler:        subHandler,
+		ApprovalHandler:            approvalHandler,
+		JournalHandler:             journalHandler,
+		WorkspaceHandler:           workspaceHandler,
+		SystemAdminHandler:         systemAdminHandler,
+		TenantInspectHandler:       tenantInspectHandler,
 	})
 
 	srv := &http.Server{

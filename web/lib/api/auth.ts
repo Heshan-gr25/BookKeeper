@@ -1,4 +1,5 @@
 import { apiFetch } from "./http";
+import type { AuthScope } from "./tokens";
 import type { AuthTokensResponse, HealthResponse, MeResponse } from "./types";
 
 export function fetchHealth(): Promise<HealthResponse> {
@@ -9,11 +10,13 @@ export function loginWithPassword(
   tenantDomain: string,
   email: string,
   password: string,
-  totpCode?: string
+  totpCode?: string,
+  authScope: AuthScope = "workspace"
 ): Promise<AuthTokensResponse> {
   return apiFetch<AuthTokensResponse>("/api/v1/auth/login", {
     method: "POST",
     credentials: "include",
+    authScope,
     body: JSON.stringify({
       tenant_domain: tenantDomain,
       email,
@@ -23,28 +26,37 @@ export function loginWithPassword(
   });
 }
 
-export function fetchCurrentUser(accessToken: string): Promise<MeResponse> {
+export function fetchCurrentUser(accessToken: string, authScope: AuthScope = "workspace"): Promise<MeResponse> {
   return apiFetch<MeResponse>("/api/v1/auth/me", {
     accessToken,
+    authScope,
     credentials: "include",
     cache: "no-store",
   });
 }
 
-export function refreshAuthTokens(refreshToken: string): Promise<AuthTokensResponse> {
+export function refreshAuthTokens(authScope: AuthScope): Promise<AuthTokensResponse> {
   return apiFetch<AuthTokensResponse>("/api/v1/auth/refresh", {
     method: "POST",
     credentials: "include",
-    body: JSON.stringify({ refresh_token: refreshToken }),
+    authScope,
   });
 }
 
-export function logoutSession(refreshToken: string): Promise<{ status: string }> {
+export function logoutSession(authScope: AuthScope): Promise<{ status: string }> {
   return apiFetch<{ status: string }>("/api/v1/auth/logout", {
     method: "POST",
     credentials: "include",
-    body: JSON.stringify({ refresh_token: refreshToken }),
+    authScope,
   });
+}
+
+export async function signOutAfterRevocation(
+  authScope: AuthScope,
+  clearLocalSession: () => void
+): Promise<void> {
+  await logoutSession(authScope);
+  clearLocalSession();
 }
 
 export function requestPasswordReset(
@@ -70,11 +82,13 @@ export function resetPasswordWithToken(
 export function changePassword(
   accessToken: string,
   currentPassword: string,
-  newPassword: string
+  newPassword: string,
+  authScope: AuthScope = "workspace"
 ): Promise<{ status: string }> {
   return apiFetch<{ status: string }>("/api/v1/auth/change-password", {
     method: "POST",
     accessToken,
+    authScope,
     body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
   });
 }

@@ -5,48 +5,58 @@ export interface StoredTokens {
   refreshToken: string | null;
 }
 
-const TOKEN_KEYS: Record<AuthScope, { access: string; refresh: string }> = {
-  workspace: {
-    access: "bookkeeper_access_token",
-    refresh: "bookkeeper_refresh_token",
-  },
-  admin: {
-    access: "bookkeeper_admin_access_token",
-    refresh: "bookkeeper_admin_refresh_token",
-  },
+const accessTokens: Record<AuthScope, string | null> = {
+  workspace: null,
+  admin: null,
 };
+
+const legacyTokenKeys = [
+  "bookkeeper_access_token",
+  "bookkeeper_refresh_token",
+  "bookkeeper_admin_access_token",
+  "bookkeeper_admin_refresh_token",
+];
+let legacyTokensCleared = false;
+
+function clearLegacyTokenStorage(): void {
+  if (typeof window === "undefined" || legacyTokensCleared) return;
+  for (const key of legacyTokenKeys) {
+    window.localStorage.removeItem(key);
+  }
+  legacyTokensCleared = true;
+}
+
+clearLegacyTokenStorage();
 
 export function getTokensForScope(scope: AuthScope): StoredTokens {
   if (typeof window === "undefined") {
     return { accessToken: null, refreshToken: null };
   }
-  const keys = TOKEN_KEYS[scope];
+  clearLegacyTokenStorage();
   return {
-    accessToken: window.localStorage.getItem(keys.access),
-    refreshToken: window.localStorage.getItem(keys.refresh),
+    accessToken: accessTokens[scope],
+    refreshToken: null,
   };
 }
 
-export function saveTokensForScope(scope: AuthScope, accessToken: string, refreshToken: string): void {
+export function saveTokensForScope(scope: AuthScope, accessToken: string): void {
   if (typeof window === "undefined") return;
-  const keys = TOKEN_KEYS[scope];
-  window.localStorage.setItem(keys.access, accessToken);
-  window.localStorage.setItem(keys.refresh, refreshToken);
+  clearLegacyTokenStorage();
+  accessTokens[scope] = accessToken;
 }
 
 export function clearTokensForScope(scope: AuthScope): void {
   if (typeof window === "undefined") return;
-  const keys = TOKEN_KEYS[scope];
-  window.localStorage.removeItem(keys.access);
-  window.localStorage.removeItem(keys.refresh);
+  clearLegacyTokenStorage();
+  accessTokens[scope] = null;
 }
 
 export function getStoredTokens(): StoredTokens {
   return getTokensForScope("workspace");
 }
 
-export function saveStoredTokens(accessToken: string, refreshToken: string): void {
-  saveTokensForScope("workspace", accessToken, refreshToken);
+export function saveStoredTokens(accessToken: string): void {
+  saveTokensForScope("workspace", accessToken);
 }
 
 export function clearStoredTokens(): void {
@@ -57,8 +67,8 @@ export function getStoredAdminTokens(): StoredTokens {
   return getTokensForScope("admin");
 }
 
-export function saveStoredAdminTokens(accessToken: string, refreshToken: string): void {
-  saveTokensForScope("admin", accessToken, refreshToken);
+export function saveStoredAdminTokens(accessToken: string): void {
+  saveTokensForScope("admin", accessToken);
 }
 
 export function clearStoredAdminTokens(): void {

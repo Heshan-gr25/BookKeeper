@@ -365,7 +365,7 @@ func (r *SubscriptionRepository) ListExpiringSoon(ctx context.Context, withinDay
 // ListPlans returns subscription plans from PostgreSQL ordered by sort_order.
 func (r *SubscriptionRepository) ListPlans(ctx context.Context, includeInactive bool) ([]*models.SubscriptionPlan, error) {
 	query := `
-		SELECT id, label, price_lkr, billing_model, summary, is_active, sort_order, created_at, updated_at
+		SELECT id, label, price_lkr, billing_model, summary, is_active, features, sort_order, created_at, updated_at
 		FROM subscription_plans
 	`
 	if !includeInactive {
@@ -384,7 +384,7 @@ func (r *SubscriptionRepository) ListPlans(ctx context.Context, includeInactive 
 		p := &models.SubscriptionPlan{}
 		if err := rows.Scan(
 			&p.ID, &p.Label, &p.PriceLKR, &p.BillingModel, &p.Summary,
-			&p.IsActive, &p.SortOrder, &p.CreatedAt, &p.UpdatedAt,
+			&p.IsActive, &p.Features, &p.SortOrder, &p.CreatedAt, &p.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -397,12 +397,12 @@ func (r *SubscriptionRepository) ListPlans(ctx context.Context, includeInactive 
 func (r *SubscriptionRepository) GetPlan(ctx context.Context, id string) (*models.SubscriptionPlan, error) {
 	p := &models.SubscriptionPlan{}
 	err := r.db.Pool.QueryRow(ctx, `
-		SELECT id, label, price_lkr, billing_model, summary, is_active, sort_order, created_at, updated_at
+		SELECT id, label, price_lkr, billing_model, summary, is_active, features, sort_order, created_at, updated_at
 		FROM subscription_plans
 		WHERE id = $1
 	`, id).Scan(
 		&p.ID, &p.Label, &p.PriceLKR, &p.BillingModel, &p.Summary,
-		&p.IsActive, &p.SortOrder, &p.CreatedAt, &p.UpdatedAt,
+		&p.IsActive, &p.Features, &p.SortOrder, &p.CreatedAt, &p.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -427,10 +427,10 @@ func (r *SubscriptionRepository) UpsertPlanDefinition(ctx context.Context, p *mo
 			is_active = EXCLUDED.is_active,
 			sort_order = EXCLUDED.sort_order,
 			updated_at = NOW()
-		RETURNING id, label, price_lkr, billing_model, summary, is_active, sort_order, created_at, updated_at
+		RETURNING id, label, price_lkr, billing_model, summary, is_active, features, sort_order, created_at, updated_at
 	`, p.ID, p.Label, p.PriceLKR, p.BillingModel, p.Summary, p.IsActive, p.SortOrder).Scan(
 		&out.ID, &out.Label, &out.PriceLKR, &out.BillingModel, &out.Summary,
-		&out.IsActive, &out.SortOrder, &out.CreatedAt, &out.UpdatedAt,
+		&out.IsActive, &out.Features, &out.SortOrder, &out.CreatedAt, &out.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err

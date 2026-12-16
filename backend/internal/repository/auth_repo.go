@@ -269,6 +269,40 @@ func (r *AuthRepository) FindUserByID(ctx context.Context, tenantID, userID uuid
 	return user, nil
 }
 
+// VerifyAccessIdentity returns current access state only while the user and every tenant ancestor are active.
+func (r *AuthRepository) VerifyAccessIdentity(ctx context.Context, userID, tenantID uuid.UUID, claimedRole string) (models.AccessIdentity, error) {
+	var identity models.AccessIdentity
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			WITH RECURSIVE tenant_ancestors AS (
+				SELECT id, parent_id, status
+				FROM tenants
+				WHERE id = $2
+				UNION ALL
+				SELECT parent.id, parent.parent_id, parent.status
+				FROM tenants parent
+				INNER JOIN tenant_ancestors child ON child.parent_id = parent.id
+			)
+			SELECT u.role, u.must_change_password
+			FROM users u
+			WHERE u.id = $1
+				AND u.tenant_id = $2
+				AND u.status = 'active'
+				AND u.role = $3
+				AND NOT EXISTS (
+					SELECT 1 FROM tenant_ancestors WHERE status <> 'active'
+				)
+		`, userID, tenantID, claimedRole).Scan(&identity.Role, &identity.MustChangePassword)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return models.AccessIdentity{}, models.ErrStaleAccessIdentity
+	}
+	if err != nil {
+		return models.AccessIdentity{}, err
+	}
+	return identity, nil
+}
+
 // ListUsers returns all users belonging to tenantID inside an RLS-scoped transaction.
 func (r *AuthRepository) ListUsers(ctx context.Context, tenantID uuid.UUID) ([]*models.User, error) {
 	var users []*models.User
@@ -415,13 +449,43 @@ func (r *AuthRepository) ConsumeRefreshToken(ctx context.Context, tokenHash stri
 	return rt, nil
 }
 
-// RevokeRefreshToken marks a refresh token as revoked during logout.
+// RevokeRefreshToken revokes a refresh token and records the logout in the same tenant transaction.
 func (r *AuthRepository) RevokeRefreshToken(ctx context.Context, tokenHash string) error {
-	_, err := r.db.Pool.Exec(ctx, `
-		UPDATE refresh_tokens SET revoked_at = NOW()
+	var tenantID, userID uuid.UUID
+	err := r.db.Pool.QueryRow(ctx, `
+		SELECT tenant_id, user_id
+		FROM refresh_tokens
 		WHERE token_hash = $1 AND revoked_at IS NULL
-	`, tokenHash)
-	return err
+	`, tokenHash).Scan(&tenantID, &userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	audit := &models.AuditLog{
+		TenantID:     tenantID,
+		EventType:    "AUTH.LOGOUT",
+		ActorID:      &userID,
+		ResourceType: "users",
+		ResourceID:   userID.String(),
+		Action:       "LOGOUT",
+		Status:       "success",
+	}
+	return r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE refresh_tokens SET revoked_at = NOW()
+			WHERE token_hash = $1 AND tenant_id = $2 AND user_id = $3 AND revoked_at IS NULL
+		`, tokenHash, tenantID, userID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return nil
+		}
+		return appendAuditTx(ctx, tx, audit)
+	})
 }
 
 // SavePasswordResetToken stores a SHA-256 hashed one-time password reset token.
