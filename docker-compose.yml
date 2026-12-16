@@ -52,8 +52,9 @@ services:
       DATABASE_URL: ${DATABASE_URL:-${NEON_DATABASE_URL:-postgres://${POSTGRES_USER:-bookkeeper}:${POSTGRES_PASSWORD:-bookkeeper_dev_password}@postgres:5432/${POSTGRES_DB:-bookkeeper}?sslmode=disable}}
       REDIS_URL: redis://redis:6379/0
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
-      PLATFORM_OWNER_EMAIL: ${PLATFORM_OWNER_EMAIL:-owner@bookkeeper.lk}
-      PLATFORM_OWNER_PASSWORD: ${PLATFORM_OWNER_PASSWORD:-Owner#Bk2026!}
+      # Respect either explicit owner variable name; unset uses the API development default.
+      PRODUCT_OWNER_EMAIL: ${PRODUCT_OWNER_EMAIL:-${PLATFORM_OWNER_EMAIL:-}}
+      PRODUCT_OWNER_PASSWORD: ${PRODUCT_OWNER_PASSWORD:-${PLATFORM_OWNER_PASSWORD:-}}
     ports:
       - "${BACKEND_PORT:-8080}:8080"
     healthcheck:

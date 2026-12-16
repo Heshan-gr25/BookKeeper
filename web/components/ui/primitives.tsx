@@ -13,7 +13,7 @@ export function Card({
   return (
     <div
       className={cx(
-        "rounded-2xl border border-[#e4ebe7] bg-white p-5 shadow-[0_1px_2px_rgba(22,38,30,0.03),0_4px_14px_rgba(22,38,30,0.025)] transition-[border-color,box-shadow] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]",
+        "rounded-md border border-[#e4ebe7] bg-white p-5 shadow-[0_1px_3px_rgba(22,38,30,0.035)] transition-[border-color,box-shadow] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]",
         className
       )}
       {...props}
@@ -46,7 +46,7 @@ export function Button({
     <button
       type={type}
       className={cx(
-        "inline-flex items-center justify-center gap-2 rounded-[10px] font-medium transition-[background-color,border-color,color,box-shadow,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-55 disabled:active:scale-100",
+        "inline-flex items-center justify-center gap-2 rounded-md font-medium transition-[background-color,border-color,color,box-shadow,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-55 disabled:active:scale-100",
         size === "sm" ? "h-8 px-3 text-xs" : "h-10 px-4 text-[13.5px]",
         BUTTON_VARIANTS[variant],
         className
@@ -63,7 +63,7 @@ export function Input({
   return (
     <input
       className={cx(
-        "h-10 w-full rounded-[9px] border border-[#dce5e0] bg-[#fbfcfb] px-3 text-[13.5px] text-[#16261e] placeholder:text-[#829089] transition-[border-color,box-shadow,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:border-[#c8d8ce] focus:border-[#07865e] focus:bg-white focus:shadow-[0_0_0_3px_rgba(7,134,94,0.12)] focus:outline-none",
+        "h-10 w-full rounded-md border border-[#dce5e0] bg-[#fbfcfb] px-3 text-[13.5px] text-[#16261e] placeholder:text-[#829089] transition-[border-color,box-shadow,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:border-[#c8d8ce] focus:border-[#07865e] focus:bg-white focus:shadow-[0_0_0_3px_rgba(7,134,94,0.12)] focus:outline-none",
         className
       )}
       {...props}
@@ -146,7 +146,7 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[#dce5e0] bg-[#fbfcfb] px-6 py-10 text-center">
+    <div className="flex flex-col items-center justify-center rounded-md border border-dashed border-[#dce5e0] bg-[#fbfcfb] px-6 py-10 text-center">
       <p className="text-sm font-semibold text-[#16261e]">{title}</p>
       {description && <p className="mt-1 max-w-md text-xs text-[#6b7d73]">{description}</p>}
       {action && <div className="mt-4">{action}</div>}
