@@ -63,13 +63,23 @@ type AuthTokensResponse struct {
 	Tenant       *models.Tenant `json:"tenant"`
 }
 
+// SubscriptionWriteChecker verifies whether a destination tenant has an active write-allowed subscription.
+type SubscriptionWriteChecker interface {
+	IsWriteAllowed(ctx context.Context, tenantID uuid.UUID) (bool, error)
+}
+
 // AuthService coordinates authentication, token rotation, lockout, audit logging, and tenant/user management rules.
 type AuthService struct {
 	repo       *repository.AuthRepository
 	jwtMgr     *utils.JWTManager
 	audit      AuditLogger
+	subChecker SubscriptionWriteChecker
 	refreshTTL time.Duration
 	appEnv     string
+}
+
+func (s *AuthService) SetSubscriptionChecker(checker SubscriptionWriteChecker) {
+	s.subChecker = checker
 }
 
 func NewAuthService(repo *repository.AuthRepository, jwtMgr *utils.JWTManager, audit AuditLogger, refreshDays int, appEnv string) *AuthService {
@@ -511,6 +521,15 @@ func (s *AuthService) CreateUser(ctx context.Context, actorID uuid.UUID, actorEm
 	if err := s.validateAssignment(ctx, targetTenant, in.Role); err != nil {
 		return nil, err
 	}
+	if s.subChecker != nil && targetTenant != actorTenantID {
+		allowed, err := s.subChecker.IsWriteAllowed(ctx, targetTenant)
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			return nil, ErrTenantInactive
+		}
+	}
 	hash, err := utils.HashPassword(in.Password)
 	if err != nil {
 		return nil, err
@@ -862,6 +881,15 @@ func (s *AuthService) TenantReassignUserBranch(
 	}
 	if err := s.validateAssignment(ctx, destTenantID, targetRole); err != nil {
 		return err
+	}
+	if s.subChecker != nil && destTenantID != actorTenantID {
+		allowed, err := s.subChecker.IsWriteAllowed(ctx, destTenantID)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return ErrTenantInactive
+		}
 	}
 	return s.repo.Atomic(ctx, func(ctx context.Context) error {
 		if err := s.repo.CheckAssignmentWrite(ctx, targetUserID, currentTenantID, previousRole, destTenantID, ""); err != nil {

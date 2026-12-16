@@ -102,6 +102,7 @@ func main() {
 	receiptStore := storage.NewLocalReceiptStore(cfg.ReceiptStorageDir, "/api/v1/subscriptions/receipts/")
 	cachedSubChecker := middleware.NewCachedSubscriptionChecker(subSvc, 30*time.Second)
 	subSvc.SetSubscriptionCacheInvalidator(cachedSubChecker)
+	authSvc.SetSubscriptionChecker(cachedSubChecker)
 
 	authHandler := handler.NewAuthHandler(authSvc)
 	auditHandler := handler.NewAuditHandler(auditSvc)

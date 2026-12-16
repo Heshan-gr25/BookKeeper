@@ -73,14 +73,16 @@ Each role operates within the multi-tenant hierarchy with data isolation enforce
 - Manage petty cash operations
 - Bank reconciliation (upload CSV, match transactions)
 - Daily cash closing verification
-- Approve their own journal entries
+- Approve subordinate journal entries (cannot self-approve own created or submitted entries)
 - View audit trail for their branch
 
 **Restrictions:**
 - Data isolated to their branch only
 - Cannot access other branches' data
 - Cannot modify already Posted entries
-- Cannot deactivate other users
+- Cannot deactivate other users (user deactivation is restricted to Business Owner, Firm Admin, and Product Owner)
+
+> **Note on Four-Tier Hierarchy (`Business Owner`):** This platform implements `business_owner` (rank 70, scoped to a Business and its child Branches) between `firm_admin` (rank 80) and `branch_admin` (rank 60). See `docs/dev-docs/four-tier-role-hierarchy.md` for full tier rules.
 
 ### 2.4 Accountant
 
