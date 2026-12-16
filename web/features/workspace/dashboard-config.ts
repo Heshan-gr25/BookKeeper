@@ -309,11 +309,12 @@ export const roleNavigation: Record<UserRole, NavigationSection[]> = {
   ],
   Cashier: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
-    { title: "Cash operations", items: [{ label: "Cash book", icon: Wallet }, { label: "Daily summary", icon: FileBarChart }] },
+    { title: "Cash operations", items: [{ label: "Cash book", icon: Wallet }, { label: "Petty cash", icon: Banknote }, { label: "Daily summary", icon: CalendarDays }] },
+    { title: "Counter sales", items: [{ label: "Customers", icon: UsersRound }, { label: "Invoices", icon: FileText }] },
   ],
   Salesperson: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
-    { title: "Sales", items: [{ label: "Sales journal", icon: BookOpen }, { label: "Invoices", icon: FileText }, { label: "Customers", icon: UsersRound }, { label: "Sales returns", icon: ArrowDownRight }, { label: "Sales reports", icon: FileBarChart }, { label: "Customer statements", icon: FileText }] },
+    { title: "Sales", items: [{ label: "Sales journal", icon: BookOpen }, { label: "Invoices", icon: FileText }, { label: "Customers", icon: UsersRound }, { label: "Cash book", icon: Wallet }, { label: "Customer statements", icon: FileText }] },
   ],
   Viewer: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
