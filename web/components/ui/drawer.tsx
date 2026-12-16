@@ -54,7 +54,7 @@ export function Drawer({
 
   return createPortal(
     <div
-      className={`fixed inset-0 z-50 flex justify-end overflow-hidden transition-[visibility] ${
+      className={`fixed inset-0 z-50 flex items-center justify-center overflow-hidden p-4 transition-[visibility] ${
         open
           ? "visible pointer-events-auto duration-0"
           : "invisible pointer-events-none delay-200 duration-0"
@@ -63,22 +63,22 @@ export function Drawer({
     >
       <div
         onClick={onClose}
-        className={`fixed inset-0 bg-[#15251d]/35 backdrop-blur-[4px] transition-opacity duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+        className={`fixed inset-0 bg-[#15251d]/40 backdrop-blur-[3px] transition-opacity duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
           open ? "opacity-100" : "opacity-0"
         }`}
       />
 
-      <aside
+      <div
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`relative z-10 flex h-full w-full flex-col bg-white/98 backdrop-blur-md transition-transform duration-[280ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-opacity md:max-w-[540px] md:border-l md:border-[#e4ebe7] md:shadow-[-16px_0_48px_rgba(17,34,26,0.14)] ${
+        className={`relative z-10 flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[#e3ece7] bg-white shadow-[0_24px_64px_rgba(17,34,26,0.18)] transition-all duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-opacity ${
           open
-            ? "translate-y-0 md:translate-x-0 opacity-100"
-            : "translate-y-full md:translate-y-0 md:translate-x-full opacity-0 motion-reduce:translate-y-0 motion-reduce:translate-x-0"
+            ? "scale-100 opacity-100 translate-y-0"
+            : "scale-[0.97] opacity-0 translate-y-2 motion-reduce:scale-100 motion-reduce:translate-y-0"
         }`}
       >
-        <div className="flex items-start justify-between gap-3 border-b border-[#e8efeb] px-4 py-3.5 md:px-6 md:py-4">
+        <div className="flex items-start justify-between gap-3 border-b border-[#eef3f0] px-5 py-4 md:px-6">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="truncate text-[16px] font-bold tracking-[-0.02em] text-[#16261e] md:text-[17px]">
@@ -93,15 +93,15 @@ export function Drawer({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close inspector"
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-[#e4ebe7] bg-white text-[#5c6f64] transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-[#f5f8f6] hover:text-[#16261e] active:scale-[0.95] md:h-8 md:w-8"
+            aria-label="Close dialog"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-[#e4ebe7] bg-white text-[#5c6f64] transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-[#f5f8f6] hover:text-[#16261e] active:scale-[0.95]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:px-6 md:py-5">{children}</div>
-      </aside>
+        <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-5 md:px-6">{children}</div>
+      </div>
     </div>,
     document.body
   );
