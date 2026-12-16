@@ -154,7 +154,7 @@ export default function TransactionsPage() {
         actions={
           canRecord ? (
             <Link href={bookTab ? `/transactions/new?book=${bookTab}` : "/transactions/new"}>
-              <Button>
+              <Button variant="primary">
                 <Plus className="mr-1.5 h-4 w-4" />
                 Record transaction
               </Button>

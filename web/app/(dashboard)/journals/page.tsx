@@ -228,7 +228,7 @@ export default function JournalsPage() {
         actions={
           canWrite ? (
             <Link href="/journals/new">
-              <Button>
+              <Button variant="primary">
                 <Plus className="mr-1.5 h-4 w-4" />
                 New journal entry
               </Button>

@@ -183,7 +183,7 @@ export default function InvoicesPage() {
         actions={
           canWrite ? (
             <Link href="/invoices/new">
-              <Button>
+              <Button variant="primary">
                 <Plus className="mr-1.5 h-4 w-4" />
                 New invoice
               </Button>

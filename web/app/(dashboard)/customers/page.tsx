@@ -146,7 +146,7 @@ export default function CustomersPage() {
         subtitle="Manage branch customers, credit limits, and open receivable exposure."
         actions={
           canWrite ? (
-            <Button onClick={() => setDrawerOpen(true)}>
+            <Button variant="primary" onClick={() => setDrawerOpen(true)}>
               <Plus className="mr-1.5 h-4 w-4" />
               New customer
             </Button>

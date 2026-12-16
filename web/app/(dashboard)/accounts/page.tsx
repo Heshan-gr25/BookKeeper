@@ -145,7 +145,7 @@ export default function AccountsPage() {
         subtitle="Manage branch posting accounts used by journal entries and financial reports."
         actions={
           canWrite ? (
-            <Button onClick={() => setDrawerOpen(true)}>
+            <Button variant="primary" onClick={() => setDrawerOpen(true)}>
               <Plus className="mr-1.5 h-4 w-4" />
               New account
             </Button>
