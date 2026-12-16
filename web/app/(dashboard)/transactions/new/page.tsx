@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertCircle, ArrowLeft, ArrowRightLeft, CheckCircle2, Info, Landmark } from "lucide-react";
+import { AlertCircle, ArrowLeft, ArrowRightLeft, Building2, CheckCircle2, CreditCard, FileCheck2, Info, Landmark } from "lucide-react";
 import { useRef, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import {
@@ -45,6 +45,14 @@ export default function NewTransactionPage() {
   const [choice, setBookType] = useState("");
   const selected = choice || requested ? allowed.find((b) => b.value === (choice || requested)) : allowed[0];
   const bookType = selected?.value ?? "";
+  const [bankMethod, setBankMethod] = useState<"transfer" | "card" | "cheque">("transfer");
+  const [cardNetwork, setCardNetwork] = useState("Visa");
+  const [cardLast4, setCardLast4] = useState("");
+  const [cardAuthCode, setCardAuthCode] = useState("");
+  const [chequeNumber, setChequeNumber] = useState("");
+  const [chequeDate, setChequeDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [bankName, setBankName] = useState("");
+  const [payeeName, setPayeeName] = useState("");
   const [error, setError] = useState("");
   const alertRef = useRef<HTMLDivElement>(null);
   const {
@@ -150,13 +158,43 @@ export default function NewTransactionPage() {
     setError(message);
     requestAnimationFrame(() => alertRef.current?.focus());
   }
+  const instrumentSummary =
+    bookType !== "bank"
+      ? null
+      : bankMethod === "card"
+        ? `Card · ${cardNetwork}${cardLast4.trim() ? ` •••• ${cardLast4.trim()}` : ""}${cardAuthCode.trim() ? ` · Auth ${cardAuthCode.trim()}` : ""}`
+        : bankMethod === "cheque"
+          ? `Cheque${chequeNumber.trim() ? ` #${chequeNumber.trim()}` : ""}${bankName.trim() ? ` · ${bankName.trim()}` : ""}${chequeDate ? ` · Dated ${chequeDate}` : ""}`
+          : bankName.trim()
+            ? `Bank Transfer · ${bankName.trim()}`
+            : "Bank Transfer";
+
   const handleSubmit = submitForm(async (values) => {
     if (saving.current || createMutation.isPending || createMutation.isSuccess) return;
     if (!bookType) return fail("Choose an active accounting book.");
     if (!parsedAmount)
       return fail("Enter a positive amount up to 9,999,999,999,999.99 with no fractions of a cent.");
+    if (bookType === "bank" && bankMethod === "cheque" && !chequeNumber.trim()) {
+      return fail("Cheque number is required for cheque entries.");
+    }
     setError("");
-    const result = transactionDraftSchema.safeParse({ ...values, amount: parsedAmount });
+    const enrichedRef =
+      values.reference.trim() ||
+      (bookType === "bank" && bankMethod === "cheque" && chequeNumber.trim()
+        ? `CHQ-${chequeNumber.trim()}`
+        : bookType === "bank" && bankMethod === "card" && cardLast4.trim()
+          ? `CARD-${cardLast4.trim()}`
+          : "");
+    const enrichedDesc =
+      bookType === "bank" && instrumentSummary
+        ? `${values.description.trim()} [${instrumentSummary}${payeeName.trim() ? ` · ${payeeName.trim()}` : ""}]`
+        : values.description.trim();
+    const result = transactionDraftSchema.safeParse({
+      ...values,
+      reference: enrichedRef,
+      description: enrichedDesc,
+      amount: parsedAmount,
+    });
     if (!result.success) return fail(result.error.issues[0].message);
     if (!debitAccount || !creditAccount) return fail("Select two active accounts.");
     saving.current = true;
@@ -280,6 +318,166 @@ export default function NewTransactionPage() {
                   placeholder="e.g. Cash receipt from customer"
                 />
               </div>
+
+              {bookType === "bank" && (
+                <div className="space-y-4 rounded-xl border border-[#e4ebe7] bg-[#fafcfb] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#5c6f64]">
+                      Bank Payment Instrument
+                    </span>
+                    <div className="inline-flex rounded-xl bg-[#edf3ef] p-1">
+                      {(
+                        [
+                          { id: "transfer", label: "Bank Transfer", icon: Building2 },
+                          { id: "card", label: "Card Payment", icon: CreditCard },
+                          { id: "cheque", label: "Cheque", icon: FileCheck2 },
+                        ] as const
+                      ).map((m) => {
+                        const Icon = m.icon;
+                        const active = bankMethod === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setBankMethod(m.id)}
+                            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
+                              active
+                                ? "bg-white text-[#056b4b] shadow-sm"
+                                : "text-[#5c6f64] hover:text-[#16261e]"
+                            }`}
+                          >
+                            <Icon className="h-3.5 w-3.5" />
+                            {m.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {bankMethod === "transfer" && (
+                    <div className="grid grid-cols-1 gap-3 @xl/draft:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">
+                          Bank / Branch name
+                        </label>
+                        <Input
+                          value={bankName}
+                          onChange={(e) => setBankName(e.target.value)}
+                          placeholder="e.g. Commercial Bank · Colombo"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">
+                          Counterparty / Payee
+                        </label>
+                        <Input
+                          value={payeeName}
+                          onChange={(e) => setPayeeName(e.target.value)}
+                          placeholder="e.g. Serendib Traders"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {bankMethod === "card" && (
+                    <div className="grid grid-cols-1 gap-3 @xl/draft:grid-cols-3">
+                      <div>
+                        <span className="mb-1 block text-xs font-semibold text-[#4a5c53]">
+                          Card network
+                        </span>
+                        <CustomSelect
+                          variant="form"
+                          ariaLabel="Card network"
+                          value={cardNetwork}
+                          onChange={setCardNetwork}
+                          options={[
+                            { value: "Visa", label: "Visa" },
+                            { value: "Mastercard", label: "Mastercard" },
+                            { value: "Amex", label: "American Express" },
+                            { value: "Debit", label: "Local Debit" },
+                          ]}
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">
+                          Last 4 digits
+                        </label>
+                        <Input
+                          maxLength={4}
+                          inputMode="numeric"
+                          value={cardLast4}
+                          onChange={(e) => setCardLast4(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                          placeholder="4242"
+                          className="font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">
+                          POS / Approval code
+                        </label>
+                        <Input
+                          value={cardAuthCode}
+                          onChange={(e) => setCardAuthCode(e.target.value)}
+                          placeholder="e.g. AUTH-8821"
+                          className="font-mono"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {bankMethod === "cheque" && (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-1 gap-3 @xl/draft:grid-cols-2">
+                        <div>
+                          <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">
+                            Cheque number *
+                          </label>
+                          <Input
+                            required
+                            value={chequeNumber}
+                            onChange={(e) => setChequeNumber(e.target.value)}
+                            placeholder="e.g. 482910"
+                            className="font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">
+                            Cheque date (supports post-dated)
+                          </label>
+                          <Input
+                            type="date"
+                            value={chequeDate}
+                            onChange={(e) => setChequeDate(e.target.value)}
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">
+                            Issuing bank
+                          </label>
+                          <Input
+                            value={bankName}
+                            onChange={(e) => setBankName(e.target.value)}
+                            placeholder="e.g. Bank of Ceylon"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">
+                            Payee / Drawer
+                          </label>
+                          <Input
+                            value={payeeName}
+                            onChange={(e) => setPayeeName(e.target.value)}
+                            placeholder="e.g. Lanka Distributors"
+                          />
+                        </div>
+                      </div>
+                      <p className="text-[11px] font-medium text-[#92400e]">
+                        Cheque entries are tagged for mandatory branch approval before posting.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="space-y-4 border-t border-[#e8efeb] pt-5">
@@ -344,6 +542,12 @@ export default function NewTransactionPage() {
               {reference.trim() || "No reference"}
             </span>
           </div>
+
+          {instrumentSummary && (
+            <div className="rounded-xl border border-[#ccebd9] bg-[#f4fbf7] px-3.5 py-2 text-xs font-medium text-[#056b4b]">
+              {instrumentSummary}
+            </div>
+          )}
 
           <div className="space-y-3 text-xs">
             <div className="rounded-xl border border-[#e4ebe7] border-l-[3px] border-l-[#07865e] bg-white p-3.5 shadow-[0_1px_2px_rgba(22,38,30,0.03)]">
