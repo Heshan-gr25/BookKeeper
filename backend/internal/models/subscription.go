@@ -109,7 +109,7 @@ type Subscription struct {
 // Expired, past_due, cancelled, or suspended branches are restricted to read-only mode.
 func (s *Subscription) IsWriteAllowed(now time.Time) bool {
 	if s == nil {
-		return true
+		return false
 	}
 	return s.Status == SubStatusActive && s.CurrentPeriodEnd.After(now)
 }

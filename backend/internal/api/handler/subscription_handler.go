@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -270,7 +269,7 @@ func (h *SubscriptionHandler) UpsertPlanDefinition(w http.ResponseWriter, r *htt
 		return
 	}
 	var in service.UpsertPlanDefinitionInput
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+	if err := DecodeJSON(w, r, &in); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}

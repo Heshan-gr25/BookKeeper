@@ -26,6 +26,10 @@ func RequireSubscriptionFeature(checker SubscriptionFeatureChecker, feature stri
 				writeAuthError(w, http.StatusUnauthorized, "authentication required")
 				return
 			}
+			if ac.Role == "product_owner" {
+				next.ServeHTTP(w, r)
+				return
+			}
 			if checker == nil {
 				writeAuthError(w, http.StatusInternalServerError, "subscription feature checker is not configured")
 				return

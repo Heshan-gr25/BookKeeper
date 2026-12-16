@@ -95,13 +95,13 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 					r.Use(middleware.Authenticate(deps.JWTManager, deps.AccessIdentityVerifier))
 					r.Use(middleware.RequirePasswordChangeComplete)
 					r.Get("/me", deps.AuthHandler.Me)
-					r.Post("/change-password", deps.AuthHandler.ChangePassword)
+					r.With(authRateLimit).Post("/change-password", deps.AuthHandler.ChangePassword)
 					r.Get("/sessions", deps.AuthHandler.ListSessions)
 					r.Delete("/sessions/{id}", deps.AuthHandler.RevokeSession)
 					r.Post("/logout-all", deps.AuthHandler.LogoutAll)
-					r.Post("/mfa/setup", deps.AuthHandler.SetupMFA)
-					r.Post("/mfa/enable", deps.AuthHandler.EnableMFA)
-					r.Post("/mfa/disable", deps.AuthHandler.DisableMFA)
+					r.With(authRateLimit).Post("/mfa/setup", deps.AuthHandler.SetupMFA)
+					r.With(authRateLimit).Post("/mfa/enable", deps.AuthHandler.EnableMFA)
+					r.With(authRateLimit).Post("/mfa/disable", deps.AuthHandler.DisableMFA)
 					r.Get("/memberships", deps.AuthHandler.ListMemberships)
 				})
 			})
@@ -214,10 +214,10 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 						if deps.SubscriptionChecker != nil {
 							r.Use(middleware.RequireActiveSubscription(deps.SubscriptionChecker))
 						}
-						r.With(middleware.RequirePermission(models.PermJournalApprove)).
+						r.With(middleware.RequireAnyPermission(models.PermJournalApprove, models.PermJournalWrite)).
 							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Get("/approvals", deps.ApprovalHandler.List)
-						r.With(middleware.RequirePermission(models.PermJournalApprove)).
+						r.With(middleware.RequireAnyPermission(models.PermJournalApprove, models.PermJournalWrite)).
 							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Get("/approvals/{id}", deps.ApprovalHandler.GetByID)
 						r.With(middleware.RequirePermission(models.PermJournalWrite)).
@@ -285,6 +285,7 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 
 				if deps.InvoiceHandler != nil {
 					r.Group(func(r chi.Router) {
+						r.Use(deps.AuthHandler.ApprovalBranch)
 						if deps.SubscriptionChecker != nil {
 							r.Use(middleware.RequireActiveSubscription(deps.SubscriptionChecker))
 						}

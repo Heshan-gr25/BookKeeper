@@ -215,16 +215,27 @@ func (s *ApprovalService) transition(
 	if current.EntityType != "journal_entry" {
 		return nil, ErrUnsupportedApprovalEntity
 	}
-	if newState == models.ApprovalStateApproved && actorRole != models.RoleFirmAdmin && actorRole != models.RoleProductOwner {
-		if current.SubmittedBy == actorID {
-			return nil, ErrSelfApproval
+	sodOverride := false
+	if newState == models.ApprovalStateApproved {
+		isSelf := current.SubmittedBy == actorID
+		if !isSelf {
+			if finder, ok := s.repo.(interface {
+				FindJournalCreator(ctx context.Context, tenantID, entryID uuid.UUID) (uuid.UUID, error)
+			}); ok {
+				creatorID, cErr := finder.FindJournalCreator(ctx, tenantID, current.EntityID)
+				if cErr != nil && !errors.Is(cErr, repository.ErrNotFound) {
+					return nil, cErr
+				}
+				if cErr == nil && creatorID == actorID {
+					isSelf = true
+				}
+			}
 		}
-		if finder, ok := s.repo.(interface {
-			FindJournalCreator(ctx context.Context, tenantID, entryID uuid.UUID) (uuid.UUID, error)
-		}); ok {
-			if creatorID, cErr := finder.FindJournalCreator(ctx, tenantID, current.EntityID); cErr == nil && creatorID == actorID {
+		if isSelf {
+			if actorRole != models.RoleFirmAdmin && actorRole != models.RoleProductOwner {
 				return nil, ErrSelfApproval
 			}
+			sodOverride = true
 		}
 	}
 	if newState == models.ApprovalStateCancelled && current.State == models.ApprovalStateApproved {
@@ -241,6 +252,9 @@ func (s *ApprovalService) transition(
 	audit.Metadata["approval_id"] = current.ID.String()
 	audit.Metadata["from_state"] = current.State
 	audit.Metadata["to_state"] = newState
+	if sodOverride {
+		audit.Metadata["sod_override"] = true
+	}
 	if rejectionReason != "" {
 		audit.Metadata["reason"] = rejectionReason
 	}
