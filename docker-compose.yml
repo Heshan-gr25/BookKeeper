@@ -48,16 +48,16 @@ services:
       redis:
         condition: service_healthy
     environment:
-      APP_ENV: ${APP_ENV:-production}
-      PORT: 8080
-      DATABASE_URL: ${DATABASE_URL:-${NEON_DATABASE_URL:-}}
-      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:-}
+      APP_ENV: ${APP_ENV:-development}
       AUDIT_LOCATION_PROXY_IP: ${AUDIT_LOCATION_PROXY_IP:-}
+      PORT: 8080
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:-}
       SMTP_HOST: ${SMTP_HOST:-smtp.resend.com}
       SMTP_USER: ${SMTP_USER:-resend}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-${RESEND_API_KEY:-}}
       SMTP_FROM: ${SMTP_FROM:-onboarding@resend.dev}
       PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-http://localhost:3000}
+      DATABASE_URL: ${DATABASE_URL:-${NEON_DATABASE_URL:-postgres://${POSTGRES_USER:-bookkeeper}:${POSTGRES_PASSWORD:-bookkeeper_dev_password}@postgres:5432/${POSTGRES_DB:-bookkeeper}?sslmode=disable}}
       REDIS_URL: redis://redis:6379/0
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
       # Respect either explicit owner variable name; unset uses the API development default.

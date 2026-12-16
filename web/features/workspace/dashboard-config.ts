@@ -246,12 +246,10 @@ export const branchAdminNavigation: NavigationSection[] = [
   {
     title: "Accounting",
     items: [
-      { label: "Cash book", icon: Wallet },
-      { label: "Sales journal", icon: BookOpen },
+      { label: "Transactions", icon: Wallet },
       { label: "Journal entries", icon: BookOpen },
       { label: "Approval queue", icon: ShieldCheck },
       { label: "Chart of accounts", icon: Activity },
-      { label: "Bank book", icon: Building2 },
       { label: "Bank reconciliation", icon: Building2 },
     ],
   },
@@ -264,7 +262,6 @@ export const branchAdminNavigation: NavigationSection[] = [
       { label: "Customer statements", icon: FileText },
       { label: "Supplier statements", icon: FileText },
       { label: "Bills & expenses", icon: ShoppingBag },
-      { label: "Petty cash", icon: Wallet },
     ],
   },
   {
@@ -273,7 +270,13 @@ export const branchAdminNavigation: NavigationSection[] = [
   },
   {
     title: "Administration",
-    items: [{ label: "Users", icon: UsersRound }, { label: "Audit log", icon: ShieldCheck }, { label: "Month-end close", icon: CalendarDays }, { label: "Branch settings", icon: Settings2 }],
+    items: [
+      { label: "Users", icon: UsersRound },
+      { label: "Role capabilities", icon: ShieldCheck },
+      { label: "Audit log", icon: ShieldCheck },
+      { label: "Month-end close", icon: CalendarDays },
+      { label: "Branch settings", icon: Settings2 },
+    ],
   },
 ];
 
@@ -301,8 +304,8 @@ export const roleNavigation: Record<UserRole, NavigationSection[]> = {
   "Branch Admin": branchAdminNavigation,
   Accountant: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
-    { title: "Accounting", items: [{ label: "Cash book", icon: Wallet }, { label: "Journal entries", icon: BookOpen }, { label: "Approval queue", icon: ShieldCheck }, { label: "Chart of accounts", icon: Activity }, { label: "Bank book", icon: Building2 }, { label: "Bank reconciliation", icon: Building2 }, { label: "Petty cash", icon: CreditCard }] },
-    { title: "Business", items: [{ label: "Sales journal", icon: BookOpen }, { label: "Invoices", icon: FileText }, { label: "Customers", icon: UsersRound }, { label: "Suppliers", icon: UsersRound }, { label: "Customer statements", icon: FileText }, { label: "Supplier statements", icon: FileText }, { label: "Bills & expenses", icon: ShoppingBag }] },
+    { title: "Accounting", items: [{ label: "Transactions", icon: Wallet }, { label: "Journal entries", icon: BookOpen }, { label: "Approval queue", icon: ShieldCheck }, { label: "Chart of accounts", icon: Activity }, { label: "Bank reconciliation", icon: Building2 }] },
+    { title: "Business", items: [{ label: "Invoices", icon: FileText }, { label: "Customers", icon: UsersRound }, { label: "Suppliers", icon: UsersRound }, { label: "Customer statements", icon: FileText }, { label: "Supplier statements", icon: FileText }, { label: "Bills & expenses", icon: ShoppingBag }] },
     { title: "Insights", items: [{ label: "Reports", icon: FileBarChart }, { label: "Daily summary", icon: CalendarDays }, { label: "Audit log", icon: ShieldCheck }, { label: "Month-end close", icon: CalendarDays }] },
   ],
   Cashier: [
@@ -315,7 +318,7 @@ export const roleNavigation: Record<UserRole, NavigationSection[]> = {
   ],
   Viewer: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
-    { title: "Books & records", items: [{ label: "Cash book", icon: Wallet }, { label: "Sales journal", icon: BookOpen }, { label: "Chart of accounts", icon: Activity }, { label: "Bank book", icon: Building2 }, { label: "Petty cash", icon: CreditCard }, { label: "Invoices", icon: FileText }, { label: "Customers", icon: UsersRound }, { label: "Suppliers", icon: UsersRound }, { label: "Customer statements", icon: FileText }, { label: "Supplier statements", icon: FileText }, { label: "Bills & expenses", icon: ShoppingBag }] },
+    { title: "Books & records", items: [{ label: "Transactions", icon: Wallet }, { label: "Chart of accounts", icon: Activity }, { label: "Invoices", icon: FileText }, { label: "Customers", icon: UsersRound }, { label: "Suppliers", icon: UsersRound }, { label: "Customer statements", icon: FileText }, { label: "Supplier statements", icon: FileText }, { label: "Bills & expenses", icon: ShoppingBag }] },
     { title: "Insights", items: [{ label: "Reports", icon: FileBarChart }, { label: "Daily summary", icon: CalendarDays }, { label: "Audit log", icon: ShieldCheck }] },
   ],
 };
@@ -1107,3 +1110,54 @@ export function initialsFromEmail(email: string): string {
   return local.slice(0, 2).toUpperCase() || "BK";
 }
 
+export const DASHBOARD_ROUTE_MAP: Record<string, string> = {
+  Dashboard: "/",
+  Transactions: "/transactions",
+  "Approval queue": "/approvals",
+  "Journal entries": "/journals",
+  "Chart of accounts": "/accounts",
+  "Cash book": "/transactions?book=cash",
+  "Sales journal": "/transactions?book=sales",
+  "Bank book": "/transactions?book=bank",
+  "Petty cash": "/transactions?book=petty_cash",
+  Invoices: "/invoices",
+  Customers: "/customers",
+  Suppliers: "/suppliers",
+  "Bills & expenses": "/bills",
+  Reports: "/reports",
+  "Role capabilities": "/permissions",
+};
+
+const ROUTE_TO_LABEL_MAP: Record<string, string> = {
+  "/": "Overview",
+  "/approvals": "Approval queue",
+  "/journals": "Journal entries",
+  "/accounts": "Chart of accounts",
+  "/invoices": "Invoices",
+  "/customers": "Customers",
+  "/suppliers": "Suppliers",
+  "/bills": "Bills & expenses",
+  "/transactions": "Transactions",
+  "/reports": "Reports",
+  "/permissions": "Role capabilities",
+};
+
+export function getRouteForNavLabel(label: string): string | null {
+  return DASHBOARD_ROUTE_MAP[label] ?? null;
+}
+
+export function getHrefForNavLabel(label: string): string {
+  const direct = DASHBOARD_ROUTE_MAP[label];
+  if (direct) return direct;
+  return `/?page=${encodeURIComponent(label)}`;
+}
+
+export function getNavLabelForPathname(pathname: string | null): string {
+  if (!pathname || pathname === "/") return "Overview";
+  for (const [route, label] of Object.entries(ROUTE_TO_LABEL_MAP)) {
+    if (route !== "/" && pathname.startsWith(route)) {
+      return label;
+    }
+  }
+  return "Workspace";
+}

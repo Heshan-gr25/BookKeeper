@@ -86,6 +86,53 @@ func (h *JournalHandler) Cancel(w http.ResponseWriter, r *http.Request) {
 	h.runTransition(w, r, h.journalService.CancelJournalEntry)
 }
 
+// Reject handles POST /api/v1/journals/{id}/reject (pending_approval -> draft with reason).
+func (h *JournalHandler) Reject(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid journal id"})
+		return
+	}
+	var payload struct {
+		Reason string `json:"reason"`
+	}
+	if err := DecodeJSON(w, r, &payload); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
+		return
+	}
+	entry, err := h.journalService.RejectJournalEntry(r.Context(), ac.UserID, ac.TenantID, id, ac.Email, ac.Role, payload.Reason)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, entry)
+}
+
+// Reverse handles POST /api/v1/journals/{id}/reverse (posted -> new balanced draft reversal).
+func (h *JournalHandler) Reverse(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid journal id"})
+		return
+	}
+	reversal, err := h.journalService.ReverseJournalEntry(r.Context(), ac.UserID, ac.TenantID, id, ac.Email, ac.Role)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, reversal)
+}
+
 func (h *JournalHandler) runTransition(
 	w http.ResponseWriter,
 	r *http.Request,

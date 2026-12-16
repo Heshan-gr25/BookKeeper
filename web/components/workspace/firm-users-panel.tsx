@@ -28,6 +28,7 @@ import { formatDateTime, formatRoleLabel, ROLE_LABELS } from "../admin/admin-typ
 import { CustomSelect } from "../ui/custom-select";
 import { DataTable, type DataTableColumn } from "../ui/data-table";
 import { Drawer } from "../ui/drawer";
+import { ResponsiveModal } from "../ui/responsive-modal";
 import { PasswordStrengthChecklist } from "../ui/password-strength";
 import { Button, Card, Input, PageHeader, StatusBadge } from "../ui/primitives";
 import { generateCompliantPassword, strongPasswordSchema } from "@/lib/validation/schemas";
@@ -459,8 +460,8 @@ export function FirmUsersPanel({
         />
       </Card>
 
-      {/* Create User Drawer */}
-      <Drawer
+      {/* Create User Modal / Bottom Sheet */}
+      <ResponsiveModal
         open={showCreate}
         onClose={closeCreate}
         title={invitation.recovery ? "User created" : "Create User"}
@@ -548,7 +549,7 @@ export function FirmUsersPanel({
           </fieldset>
         </form>
       )}
-      </Drawer>
+      </ResponsiveModal>
 
       {/* Manage User Drawer */}
       <Drawer

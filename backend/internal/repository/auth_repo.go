@@ -284,7 +284,7 @@ func (r *AuthRepository) FindUserByID(ctx context.Context, tenantID, userID uuid
 func (r *AuthRepository) VerifyAccessIdentity(ctx context.Context, userID, tenantID uuid.UUID, claimedRole string) (models.AccessIdentity, error) {
 	var identity models.AccessIdentity
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `
+		if err := tx.QueryRow(ctx, `
 			WITH RECURSIVE tenant_ancestors AS (
 				SELECT id, parent_id, status
 				FROM tenants
@@ -303,7 +303,39 @@ func (r *AuthRepository) VerifyAccessIdentity(ctx context.Context, userID, tenan
 				AND NOT EXISTS (
 					SELECT 1 FROM tenant_ancestors WHERE status <> 'active'
 				)
-		`, userID, tenantID, claimedRole, models.RoleTenantType(claimedRole)).Scan(&identity.Role, &identity.MustChangePassword)
+		`, userID, tenantID, claimedRole, models.RoleTenantType(claimedRole)).Scan(&identity.Role, &identity.MustChangePassword); err != nil {
+			return err
+		}
+
+		// Merge any branch-level role capability overrides into the role's default permissions.
+		permSet := make(map[string]bool)
+		for _, p := range models.PermissionsForRole(identity.Role) {
+			permSet[p] = true
+		}
+		rows, err := tx.Query(ctx, `
+			SELECT permission, granted
+			FROM branch_role_capabilities
+			WHERE tenant_id = $1 AND role = $2`, tenantID, identity.Role)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var perm string
+				var granted bool
+				if scanErr := rows.Scan(&perm, &granted); scanErr == nil {
+					if granted {
+						permSet[perm] = true
+					} else {
+						delete(permSet, perm)
+					}
+				}
+			}
+		}
+		effective := make([]string, 0, len(permSet))
+		for p := range permSet {
+			effective = append(effective, p)
+		}
+		identity.Permissions = effective
+		return nil
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return models.AccessIdentity{}, models.ErrStaleAccessIdentity
@@ -602,18 +634,6 @@ const validInvitationScope = `EXISTS (
 
 // CreateUser inserts a new staff user with a bcrypt password hash inside tenantID.
 func (r *AuthRepository) CreateUser(ctx context.Context, tenantID uuid.UUID, email, passwordHash, role string, invite ...string) (*models.User, error) {
-	return r.createUser(ctx, tenantID, email, passwordHash, role, nil, invite...)
-}
-
-// CreateUserWithAudit inserts a new user and its audit event in one tenant transaction.
-func (r *AuthRepository) CreateUserWithAudit(ctx context.Context, tenantID uuid.UUID, email, passwordHash, role string, audit *models.AuditLog, invite ...string) (*models.User, error) {
-	if audit == nil {
-		return nil, errors.New("audit entry is required")
-	}
-	return r.createUser(ctx, tenantID, email, passwordHash, role, audit, invite...)
-}
-
-func (r *AuthRepository) createUser(ctx context.Context, tenantID uuid.UUID, email, passwordHash, role string, audit *models.AuditLog, invite ...string) (*models.User, error) {
 	user := &models.User{}
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `
@@ -627,15 +647,7 @@ func (r *AuthRepository) createUser(ctx context.Context, tenantID uuid.UUID, ema
 		); err != nil {
 			return err
 		}
-		if err := saveAssignment(ctx, tx, user.ID, tenantID, role); err != nil {
-			return err
-		}
-		if audit == nil {
-			return nil
-		}
-		audit.TenantID = tenantID
-		audit.ResourceID = user.ID.String()
-		return appendAuditTx(ctx, tx, audit)
+		return saveAssignment(ctx, tx, user.ID, tenantID, role)
 	})
 	if err != nil {
 		return nil, mapPGError(err)
@@ -905,75 +917,7 @@ func (r *AuthRepository) AdminResetPassword(ctx context.Context, userID uuid.UUI
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `
-		UPDATE password_reset_tokens
-		SET used_at = NOW()
-		WHERE user_id = $1 AND used_at IS NULL
-	`, userID)
-	if err != nil {
-		return err
-	}
 	return tx.Commit(ctx)
-}
-
-// RevokeSubtreeTokens revokes all active refresh tokens and unused password-reset tokens
-// for users in rootTenantID and all of its descendant tenants.
-func (r *AuthRepository) RevokeSubtreeTokens(ctx context.Context, rootTenantID uuid.UUID) error {
-	tx, beginErr := r.db.BeginIdentityTx(ctx)
-	if beginErr != nil {
-		return beginErr
-	}
-	defer tx.Rollback(ctx)
-
-	if _, err := tx.Exec(ctx, `
-		WITH RECURSIVE tree AS (
-			SELECT id FROM tenants WHERE id = $1
-			UNION ALL
-			SELECT t.id FROM tenants t INNER JOIN tree ON t.parent_id = tree.id
-		)
-		UPDATE refresh_tokens
-		SET revoked_at = NOW()
-		WHERE tenant_id IN (SELECT id FROM tree) AND revoked_at IS NULL
-	`, rootTenantID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `
-		WITH RECURSIVE tree AS (
-			SELECT id FROM tenants WHERE id = $1
-			UNION ALL
-			SELECT t.id FROM tenants t INNER JOIN tree ON t.parent_id = tree.id
-		)
-		UPDATE password_reset_tokens
-		SET used_at = NOW()
-		WHERE tenant_id IN (SELECT id FROM tree) AND used_at IS NULL
-	`, rootTenantID); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
-}
-
-// CancelPendingUserInvitation cancels a pending user invitation and clears its invitation token.
-func (r *AuthRepository) CancelPendingUserInvitation(ctx context.Context, tenantID, userID uuid.UUID) error {
-	return r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `
-			UPDATE users
-			SET status = 'inactive',
-			    invitation_hash = NULL,
-			    invitation_expires_at = NULL
-			WHERE id = $1 AND tenant_id = $2 AND status = 'pending'
-		`, userID, tenantID)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return ErrNotFound
-		}
-		_, err = tx.Exec(ctx, `
-			UPDATE password_reset_tokens SET used_at = NOW()
-			WHERE user_id = $1 AND used_at IS NULL
-		`, userID)
-		return err
-	})
 }
 
 // ListDescendantUsers returns all users in rootTenantID and its recursive child tenants.
@@ -1292,7 +1236,7 @@ func (r *AuthRepository) AcceptInvitation(ctx context.Context, hash, password st
 	defer tx.Rollback(ctx)
 	u := &models.User{}
 	err := tx.QueryRow(ctx, `
- UPDATE users SET password_hash=$2,status='active',must_change_password=false,failed_login_attempts=0,locked_until=NULL,invitation_hash=NULL,invitation_expires_at=NULL
+ UPDATE users SET password_hash=$2,status='active',must_change_password=false,failed_login_attempts=0,locked_until=NULL
  WHERE invitation_hash=$1 AND invitation_expires_at>now() AND status='pending' AND must_change_password
  AND last_login_at IS NULL AND `+validInvitationScope+` RETURNING id,tenant_id,email,role`, hash, password).Scan(&u.ID, &u.TenantID, &u.Email, &u.Role)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -1308,4 +1252,28 @@ func saveAssignment(ctx context.Context, tx pgx.Tx, userID, tenantID uuid.UUID, 
 	_, err := tx.Exec(ctx, `INSERT INTO user_tenant_memberships(user_id,tenant_id,role) VALUES($1,$2,$3)
  ON CONFLICT(user_id,tenant_id) DO UPDATE SET role=excluded.role`, userID, tenantID, role)
 	return err
+}
+
+// CancelPendingUserInvitation cancels a pending user invitation and clears its invitation token.
+func (r *AuthRepository) CancelPendingUserInvitation(ctx context.Context, tenantID, userID uuid.UUID) error {
+	return r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE users
+			SET status = 'inactive',
+			    invitation_hash = NULL,
+			    invitation_expires_at = NULL
+			WHERE id = $1 AND tenant_id = $2 AND status = 'pending'
+		`, userID, tenantID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE password_reset_tokens SET used_at = NOW()
+			WHERE user_id = $1 AND used_at IS NULL
+		`, userID)
+		return err
+	})
 }

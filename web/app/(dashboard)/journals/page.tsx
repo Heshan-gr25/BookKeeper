@@ -1,23 +1,39 @@
 "use client";
 
 import Link from "next/link";
-import { Search } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
-import { useWorkspaceJournals } from "@/hooks/use-workspace-queries";
+import {
+  useApproveWorkspaceJournalMutation,
+  useCancelWorkspaceJournalMutation,
+  usePostWorkspaceJournalMutation,
+  useRejectWorkspaceJournalMutation,
+  useReverseWorkspaceJournalMutation,
+  useSubmitWorkspaceJournalMutation,
+  useWorkspaceJournals,
+} from "@/hooks/use-workspace-queries";
 import type { WorkspaceJournalItem } from "@/lib/api/types";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
-import { Card, Input, PageHeader, StatusBadge } from "@/components/ui/primitives";
+import { Button, Card, Input, PageHeader, StatusBadge } from "@/components/ui/primitives";
 import { CustomSelect } from "@/components/ui/custom-select";
 import { formatLKR } from "@/components/admin/admin-types";
 
 const PAGE_SIZE = 25;
 
 export default function JournalsPage() {
-  const { accessToken } = useWorkspaceSession();
-  const [search, setSearch] = useState("");
+  const { accessToken, user } = useWorkspaceSession();
+  const canWrite = user?.permissions?.includes("journal:write") ?? false;
+  const canReverse = canWrite || (user?.permissions?.includes("journal:reverse") ?? false);
+  const canApprove = user?.permissions?.includes("journal:approve") ?? false;
+  const canPost = user?.permissions?.includes("journal:post") ?? false;
+
+  const [search, setSearch] = useState(() =>
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("search") ?? "" : "",
+  );
   const [stateFilter, setStateFilter] = useState("");
   const [offset, setOffset] = useState(0);
+  const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   const query = useWorkspaceJournals(accessToken, {
     limit: PAGE_SIZE,
@@ -26,14 +42,46 @@ export default function JournalsPage() {
     status: stateFilter || undefined,
   });
 
+  const submitMutation = useSubmitWorkspaceJournalMutation(accessToken);
+  const approveMutation = useApproveWorkspaceJournalMutation(accessToken);
+  const rejectMutation = useRejectWorkspaceJournalMutation(accessToken);
+  const postMutation = usePostWorkspaceJournalMutation(accessToken);
+  const cancelMutation = useCancelWorkspaceJournalMutation(accessToken);
+  const reverseMutation = useReverseWorkspaceJournalMutation(accessToken);
+
+  const busy =
+    submitMutation.isPending ||
+    approveMutation.isPending ||
+    rejectMutation.isPending ||
+    postMutation.isPending ||
+    cancelMutation.isPending ||
+    reverseMutation.isPending;
+
+  const runAction = async (label: string, fn: () => Promise<unknown>) => {
+    setFeedback(null);
+    try {
+      await fn();
+      setFeedback({ kind: "ok", text: label });
+    } catch (err) {
+      setFeedback({
+        kind: "err",
+        text: err instanceof Error ? err.message : "Action failed.",
+      });
+    }
+  };
+
   const columns = useMemo<DataTableColumn<WorkspaceJournalItem>[]>(
     () => [
       {
         accessorKey: "reference",
         header: "Reference",
         cell: ({ row }) => (
-          <Link href={`/transactions?search=${encodeURIComponent(row.original.reference)}`} aria-label={`Find transactions for journal ${row.original.reference}`} className="font-mono text-xs font-semibold text-[#07865e] hover:underline">
-            {row.original.reference}
+          <Link
+            href={`/transactions?search=${encodeURIComponent(row.original.reference)}`}
+            aria-label={`Find transactions for journal ${row.original.reference}`}
+            className="font-mono text-xs font-semibold text-[#07865e] hover:underline"
+          >
+            {row.original.reference || row.original.id.slice(0, 8)}
           </Link>
         ),
       },
@@ -58,8 +106,116 @@ export default function JournalsPage() {
         header: "State",
         cell: ({ row }) => <StatusBadge status={row.original.state} />,
       },
+      {
+        id: "actions",
+        header: "Actions",
+        cell: ({ row }) => {
+          const j = row.original;
+          return (
+            <div className="flex flex-wrap gap-1.5">
+              {j.state === "draft" && canWrite && (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      runAction("Journal submitted for approval.", () =>
+                        submitMutation.mutateAsync(j.id)
+                      )
+                    }
+                    className="rounded-lg bg-[#07865e] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#056b4b] disabled:opacity-50"
+                  >
+                    Submit
+                  </button>
+                  {canPost && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        runAction("Journal posted directly to general ledger.", () =>
+                          postMutation.mutateAsync(j.id)
+                        )
+                      }
+                      className="rounded-lg bg-[#16261e] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#243b30] disabled:opacity-50"
+                    >
+                      Direct Post
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      runAction("Journal cancelled.", () => cancelMutation.mutateAsync(j.id))
+                    }
+                    className="rounded-lg border border-[#d6e2dc] px-2.5 py-1 text-xs font-medium text-[#4a5c53] hover:bg-[#f5f8f6] disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                </>
+              )}
+              {j.state === "pending_approval" && canApprove && (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      runAction("Journal approved.", () => approveMutation.mutateAsync(j.id))
+                    }
+                    className="rounded-lg bg-[#07865e] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#056b4b] disabled:opacity-50"
+                  >
+                    Approve
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      const reason = window.prompt("Rejection reason:");
+                      if (reason && reason.trim()) {
+                        runAction("Journal rejected.", () =>
+                          rejectMutation.mutateAsync({ journalId: j.id, reason: reason.trim() })
+                        );
+                      }
+                    }}
+                    className="rounded-lg border border-[#f3c6cc] px-2.5 py-1 text-xs font-medium text-[#a32035] hover:bg-[#fdf2f4] disabled:opacity-50"
+                  >
+                    Reject
+                  </button>
+                </>
+              )}
+              {j.state === "approved" && canPost && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    runAction("Journal posted to general ledger.", () =>
+                      postMutation.mutateAsync(j.id)
+                    )
+                  }
+                  className="rounded-lg bg-[#16261e] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#243b30] disabled:opacity-50"
+                >
+                  Post
+                </button>
+              )}
+              {j.state === "posted" && canReverse && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    runAction("Draft reversing entry created.", () =>
+                      reverseMutation.mutateAsync(j.id)
+                    )
+                  }
+                  className="rounded-lg border border-[#d6e2dc] px-2.5 py-1 text-xs font-medium text-[#16261e] hover:bg-[#f5f8f6] disabled:opacity-50"
+                >
+                  Reverse
+                </button>
+              )}
+            </div>
+          );
+        },
+      },
     ],
-    []
+    [busy, canApprove, canPost, canWrite]
   );
 
   const pagination = query.data?.pagination;
@@ -68,11 +224,31 @@ export default function JournalsPage() {
     <div className="space-y-5">
       <PageHeader
         title="Journal entries"
-        subtitle="Double-entry ledger entries across Cash, Sales, Petty Cash, and Bank books."
+        subtitle="Create, submit, approve, post, and reverse double-entry ledger entries."
+        actions={
+          canWrite ? (
+            <Link href="/journals/new">
+              <Button variant="primary">
+                <Plus className="mr-1.5 h-4 w-4" />
+                New journal entry
+              </Button>
+            </Link>
+          ) : undefined
+        }
       />
-      <Card className="border-[#ccebd9] bg-[#f6fbf8] py-3">
-        <p className="text-xs leading-5 text-[#4a5c53]">Posted entries are the ledger source of truth. This list is read-only. Select a reference to find a related transaction; correct posted entries through a reversal or adjustment.</p>
-      </Card>
+
+      {feedback && (
+        <Card
+          className={
+            feedback.kind === "ok"
+              ? "border-[#ccebd9] bg-[#e9f6ef] py-2.5 text-xs font-medium text-[#056b4b]"
+              : "border-[#f3c6cc] bg-[#fdf2f4] py-2.5 text-xs font-medium text-[#a32035]"
+          }
+        >
+          {feedback.text}
+        </Card>
+      )}
+
       <Card>
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <div className="relative min-w-[220px] flex-1">

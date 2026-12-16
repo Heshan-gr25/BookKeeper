@@ -659,15 +659,31 @@ export function AdminSubscriptionDetailPanel({
                       </td>
                       <td className="py-3 pr-4">
                         {receiptHref ? (
-                          <a
-                            href={receiptHref}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 font-semibold text-[#07865e] no-underline hover:underline"
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await fetch(receiptHref, {
+                                  headers: {
+                                    Authorization: `Bearer ${accessToken}`,
+                                    "X-Auth-Scope": "admin",
+                                  },
+                                  credentials: "include",
+                                });
+                                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                                const blob = await res.blob();
+                                const url = URL.createObjectURL(blob);
+                                window.open(url, "_blank", "noopener,noreferrer");
+                                setTimeout(() => URL.revokeObjectURL(url), 60_000);
+                              } catch {
+                                onNotify("Could not load payment receipt.", true);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 font-semibold text-[#07865e] hover:underline"
                           >
                             View slip
                             <ExternalLink className="h-3 w-3" />
-                          </a>
+                          </button>
                         ) : (
                           <span className="text-[#829089]">None</span>
                         )}

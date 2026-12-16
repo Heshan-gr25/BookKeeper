@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/middleware"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/repository"
 )
@@ -29,10 +30,15 @@ type JournalStore interface {
 type JournalService struct {
 	journals JournalStore
 	workflow JournalApprovalWorkflow
+	audit    AuditLogger
 }
 
-func NewJournalService(journals JournalStore, workflow JournalApprovalWorkflow) *JournalService {
-	return &JournalService{journals: journals, workflow: workflow}
+func NewJournalService(journals JournalStore, workflow JournalApprovalWorkflow, audit ...AuditLogger) *JournalService {
+	svc := &JournalService{journals: journals, workflow: workflow}
+	if len(audit) > 0 {
+		svc.audit = audit[0]
+	}
+	return svc
 }
 
 // CreateJournalEntry creates a balanced draft in the authenticated tenant. Tenant and
@@ -43,7 +49,7 @@ func (s *JournalService) CreateJournalEntry(
 	actorEmail, actorRole string,
 	entry *models.JournalEntry,
 ) (*models.JournalEntry, error) {
-	if !models.HasPermission(actorRole, models.PermJournalWrite) {
+	if !middleware.ContextHasPermission(ctx, actorRole, models.PermJournalWrite) {
 		return nil, ErrAccountingForbidden
 	}
 	if entry == nil || actorID == uuid.Nil || tenantID == uuid.Nil {
@@ -101,6 +107,31 @@ func (s *JournalService) PostJournalEntry(
 	actorID, tenantID, entryID uuid.UUID,
 	actorEmail, actorRole string,
 ) (*models.JournalEntry, error) {
+	if !middleware.ContextHasPermission(ctx, actorRole, models.PermJournalPost) {
+		return nil, ErrAccountingForbidden
+	}
+	if actorID == uuid.Nil || tenantID == uuid.Nil || entryID == uuid.Nil {
+		return nil, ErrInvalidInput
+	}
+	// Support direct-post from draft when the branch has disabled require_journal_approval.
+	if directPoster, ok := s.journals.(interface {
+		DirectPostDraftIfAllowed(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (bool, error)
+	}); ok {
+		if entry, err := s.journals.FindByID(ctx, tenantID, entryID); err == nil && entry.State == models.JournalStateDraft {
+			posted, dErr := directPoster.DirectPostDraftIfAllowed(ctx, tenantID, entryID, actorID)
+			if dErr != nil {
+				return nil, dErr
+			}
+			if posted {
+				updated, fErr := s.journals.FindByID(ctx, tenantID, entryID)
+				if fErr != nil {
+					return nil, fErr
+				}
+				_ = s.logAccountingAudit(ctx, tenantID, actorID, actorEmail, actorRole, "ACC.JOURNAL_POSTED", updated, "UPDATE")
+				return updated, nil
+			}
+		}
+	}
 	if s.workflow == nil {
 		return nil, ErrWorkflowUnavailable
 	}
@@ -120,13 +151,100 @@ func (s *JournalService) CancelJournalEntry(
 		models.PermJournalWrite, s.workflow.CancelJournal)
 }
 
+// RejectJournalEntry moves a pending_approval journal entry back to draft with a rejection reason.
+func (s *JournalService) RejectJournalEntry(
+	ctx context.Context,
+	actorID, tenantID, entryID uuid.UUID,
+	actorEmail, actorRole, reason string,
+) (*models.JournalEntry, error) {
+	if !middleware.ContextHasPermission(ctx, actorRole, models.PermJournalApprove) {
+		return nil, ErrAccountingForbidden
+	}
+	if actorID == uuid.Nil || tenantID == uuid.Nil || entryID == uuid.Nil {
+		return nil, ErrInvalidInput
+	}
+	rejecter, ok := s.workflow.(interface {
+		RejectJournal(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, string, string) (*models.ApprovalRequest, error)
+	})
+	if !ok || rejecter == nil {
+		return nil, ErrWorkflowUnavailable
+	}
+	if _, err := rejecter.RejectJournal(ctx, actorID, tenantID, entryID, actorEmail, actorRole, reason); err != nil {
+		return nil, err
+	}
+	return s.journals.FindByID(ctx, tenantID, entryID)
+}
+
+// ReverseJournalEntry creates a balanced draft reversing entry for a posted journal entry.
+func (s *JournalService) ReverseJournalEntry(
+	ctx context.Context,
+	actorID, tenantID, entryID uuid.UUID,
+	actorEmail, actorRole string,
+) (*models.JournalEntry, error) {
+	if !middleware.ContextHasPermission(ctx, actorRole, models.PermJournalWrite) {
+		return nil, ErrAccountingForbidden
+	}
+	if actorID == uuid.Nil || tenantID == uuid.Nil || entryID == uuid.Nil {
+		return nil, ErrInvalidInput
+	}
+	orig, err := s.journals.FindByID(ctx, tenantID, entryID)
+	if err != nil {
+		return nil, err
+	}
+	if orig.State != models.JournalStatePosted {
+		return nil, ErrInvalidJournalState
+	}
+
+	reversedLines := make([]models.JournalLineItem, 0, len(orig.LineItems))
+	for _, line := range orig.LineItems {
+		dc := models.DebitCreditDebit
+		if line.DebitCredit == models.DebitCreditDebit {
+			dc = models.DebitCreditCredit
+		}
+		reversedLines = append(reversedLines, models.JournalLineItem{
+			AccountID:   line.AccountID,
+			Amount:      line.Amount,
+			DebitCredit: dc,
+			Description: line.Description,
+		})
+	}
+
+	ref := ""
+	if strings.TrimSpace(orig.Reference) != "" {
+		ref = "REV-" + strings.TrimSpace(orig.Reference)
+	}
+	desc := "Reversal of " + orig.Description
+	if len(desc) > 500 {
+		desc = desc[:500]
+	}
+
+	reversal := &models.JournalEntry{
+		TenantID:    tenantID,
+		BookID:      orig.BookID,
+		Date:        orig.Date,
+		Reference:   ref,
+		Description: desc,
+		State:       models.JournalStateDraft,
+		CreatedBy:   actorID,
+		ReversalOf:  &orig.ID,
+		LineItems:   reversedLines,
+	}
+	if err := s.journals.Create(ctx, reversal); err != nil {
+		return nil, err
+	}
+	if err := s.logAccountingAudit(ctx, tenantID, actorID, actorEmail, actorRole, "ACC.JOURNAL_REVERSED", reversal, "CREATE"); err != nil {
+		return nil, err
+	}
+	return reversal, nil
+}
+
 func (s *JournalService) transition(
 	ctx context.Context,
 	actorID, tenantID, entryID uuid.UUID,
 	actorEmail, actorRole, permission string,
 	transition func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, string) (*models.ApprovalRequest, error),
 ) (*models.JournalEntry, error) {
-	if !models.HasPermission(actorRole, permission) {
+	if !middleware.ContextHasPermission(ctx, actorRole, permission) {
 		return nil, ErrAccountingForbidden
 	}
 	if actorID == uuid.Nil || tenantID == uuid.Nil || entryID == uuid.Nil {
@@ -162,6 +280,36 @@ func journalCreatedAudit(
 			"state":         entry.State,
 		},
 	}
+}
+
+func (s *JournalService) logAccountingAudit(
+	ctx context.Context,
+	tenantID, actorID uuid.UUID,
+	email, role, eventType string,
+	entry *models.JournalEntry,
+	action string,
+) error {
+	if s.audit == nil {
+		return nil
+	}
+	return s.audit.Log(ctx, &models.AuditLog{
+		TenantID:     tenantID,
+		ActorID:      &actorID,
+		ActorEmail:   strings.TrimSpace(email),
+		ActorRole:    role,
+		EventType:    eventType,
+		ResourceType: "journal_entry",
+		ResourceID:   entry.ID.String(),
+		Action:       action,
+		Status:       "success",
+		Metadata: map[string]any{
+			"book_id":       entry.BookID.String(),
+			"reference":     entry.Reference,
+			"total_debits":  entry.TotalDebits.StringFixed(2),
+			"total_credits": entry.TotalCredits.StringFixed(2),
+			"state":         entry.State,
+		},
+	})
 }
 
 var _ JournalStore = (*repository.JournalRepository)(nil)

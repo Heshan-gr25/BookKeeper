@@ -292,6 +292,7 @@ export interface WorkspaceInvoiceItem {
 
 export interface WorkspaceTransactionItem {
   id: string;
+  journal_entry_id?: string;
   reference: string;
   description: string;
   transaction_date: string;

@@ -1,3 +1,4 @@
+-- +goose Up
 -- 027_receipt_ownership.sql
 -- Store immutable tenant ownership for uploaded subscription receipts.
 
@@ -23,3 +24,6 @@ CREATE POLICY subscription_receipts_tenant_isolation ON subscription_receipts
         current_setting('app.identity_access', true) = 'on'
         OR tenant_id::text = NULLIF(current_setting('app.tenant_id', true), '')
     );
+
+-- +goose Down
+DROP TABLE IF EXISTS subscription_receipts;

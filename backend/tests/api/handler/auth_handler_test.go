@@ -103,6 +103,16 @@ func TestLogoutWritesAuditEvent(t *testing.T) {
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cleanupCancel()
+		// Audited fixtures must survive until the disposable test database is removed.
+		// Deleting their users or tenants would mutate append-only audit history.
+		var hasAudit bool
+		if err := db.Pool.QueryRow(cleanupCtx, "SELECT EXISTS (SELECT 1 FROM audit_logs WHERE tenant_id = $1)", tenantID).Scan(&hasAudit); err != nil {
+			t.Errorf("check fixture audit history: %v", err)
+			return
+		}
+		if hasAudit {
+			return
+		}
 		if _, err := db.Pool.Exec(cleanupCtx, "DELETE FROM tenants WHERE id = $1", tenantID); err != nil {
 			t.Errorf("clean up logout tenant: %v", err)
 		}
@@ -114,7 +124,7 @@ func TestLogoutWritesAuditEvent(t *testing.T) {
 		t.Fatalf("create user fixture: %v", err)
 	}
 
-	rawToken := "logout-audit-test-token"
+	rawToken := "logout-audit-test-token-" + uuid.NewString()
 	if _, err := db.Pool.Exec(ctx, `
 		INSERT INTO refresh_tokens (user_id, tenant_id, token_hash, expires_at)
 		VALUES ($1, $2, $3, NOW() + INTERVAL '1 day')

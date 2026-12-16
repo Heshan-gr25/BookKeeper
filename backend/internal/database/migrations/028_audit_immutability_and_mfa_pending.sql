@@ -1,3 +1,4 @@
+-- +goose Up
 -- 028_audit_immutability_and_mfa_pending.sql
 -- 1. Enforce append-only immutability on audit_logs and prevent cascading deletes of audit history.
 -- 2. Add pending_mfa_secret and mfa_last_used_step on users for safe MFA rotation and TOTP replay protection.
@@ -6,12 +7,14 @@ ALTER TABLE users
     ADD COLUMN IF NOT EXISTS pending_mfa_secret TEXT,
     ADD COLUMN IF NOT EXISTS mfa_last_used_step BIGINT NOT NULL DEFAULT 0;
 
+-- +goose StatementBegin
 CREATE OR REPLACE FUNCTION prevent_audit_log_mutation()
 RETURNS TRIGGER AS $$
 BEGIN
     RAISE EXCEPTION 'audit_logs is append-only and cannot be modified or deleted';
 END;
 $$ LANGUAGE plpgsql;
+-- +goose StatementEnd
 
 DROP TRIGGER IF EXISTS trg_audit_logs_no_update ON audit_logs;
 CREATE TRIGGER trg_audit_logs_no_update
@@ -23,6 +26,7 @@ CREATE TRIGGER trg_audit_logs_no_delete
     BEFORE DELETE ON audit_logs
     FOR EACH ROW EXECUTE FUNCTION prevent_audit_log_mutation();
 
+-- +goose StatementBegin
 DO $$
 DECLARE
     fk_name TEXT;
@@ -44,3 +48,7 @@ BEGIN
         ADD CONSTRAINT audit_logs_tenant_id_fkey
         FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE RESTRICT;
 END $$;
+-- +goose StatementEnd
+
+-- +goose Down
+-- Retain audit history protections and MFA replay state on rollback.

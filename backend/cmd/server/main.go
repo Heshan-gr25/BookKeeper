@@ -90,7 +90,7 @@ func main() {
 	authSvc := service.NewAuthService(authRepo, jwtMgr, auditSvc, cfg.JWTRefreshTTLDays, cfg.AppEnv)
 	subSvc := service.NewSubscriptionService(subRepo, authRepo, auditSvc)
 	approvalSvc := service.NewApprovalService(approvalRepo, auditSvc)
-	journalSvc := service.NewJournalService(journalRepo, approvalSvc)
+	journalSvc := service.NewJournalService(journalRepo, approvalSvc, auditSvc)
 	invoiceSvc := service.NewInvoiceService(invoiceRepo, auditSvc)
 	workspaceSvc := service.NewWorkspaceService(workspaceRepo)
 

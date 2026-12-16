@@ -242,6 +242,553 @@ export function cancelWorkspaceJournal(
   );
 }
 
+export function rejectWorkspaceJournal(
+  accessToken: string,
+  journalId: string,
+  reason: string
+): Promise<JournalWorkflowResult> {
+  return postWorkspaceMutation(
+    accessToken,
+    `/api/v1/journals/${encodeURIComponent(journalId)}/reject`,
+    { reason }
+  );
+}
+
+export function reverseWorkspaceJournal(
+  accessToken: string,
+  journalId: string
+): Promise<JournalWorkflowResult> {
+  return postWorkspaceMutation(
+    accessToken,
+    `/api/v1/journals/${encodeURIComponent(journalId)}/reverse`
+  );
+}
+
+export type WorkspaceBookItem = {
+  id: string;
+  book_type: "cash" | "sales" | "petty_cash" | "bank";
+  name: string;
+  is_active: boolean;
+};
+
+export function listWorkspaceBooks(
+  accessToken: string
+): Promise<{ books: WorkspaceBookItem[] }> {
+  return apiFetch<{ books: WorkspaceBookItem[] }>("/api/v1/books", {
+    authScope: "workspace",
+    accessToken,
+  });
+}
+
+export type CreateAccountPayload = {
+  code: string;
+  name: string;
+  type: "asset" | "liability" | "equity" | "income" | "expense" | "cogs";
+  opening_balance?: string;
+};
+
+export function createWorkspaceAccount(
+  accessToken: string,
+  payload: CreateAccountPayload
+) {
+  return postWorkspaceMutation(accessToken, "/api/v1/accounts", payload);
+}
+
+export function updateWorkspaceAccount(
+  accessToken: string,
+  accountId: string,
+  payload: { name?: string; is_active?: boolean }
+) {
+  return apiFetch(`/api/v1/accounts/${encodeURIComponent(accountId)}`, {
+    method: "PATCH",
+    authScope: "workspace",
+    accessToken,
+    body: JSON.stringify(payload),
+  });
+}
+
+export type CreateJournalPayload = {
+  book_id: string;
+  entry_date: string;
+  reference: string;
+  description: string;
+  line_items: {
+    account_id: string;
+    amount: string;
+    debit_credit: "debit" | "credit";
+    description?: string;
+  }[];
+};
+
+export function createWorkspaceJournal(
+  accessToken: string,
+  payload: CreateJournalPayload
+) {
+  return postWorkspaceMutation(accessToken, "/api/v1/journals", payload);
+}
+
+export type CreateTransactionPayload = {
+  book_type: "cash" | "sales" | "petty_cash" | "bank";
+  transaction_date: string;
+  reference: string;
+  description: string;
+  debit_account_id: string;
+  credit_account_id: string;
+  amount: string;
+};
+
+export function createWorkspaceTransaction(
+  accessToken: string,
+  payload: CreateTransactionPayload
+) {
+  return postWorkspaceMutation(accessToken, "/api/v1/transactions", payload);
+}
+
+export type CreateCustomerPayload = {
+  code: string;
+  name: string;
+  email?: string;
+  phone?: string;
+  credit_limit?: string;
+};
+
+export function createWorkspaceCustomer(
+  accessToken: string,
+  payload: CreateCustomerPayload
+) {
+  return postWorkspaceMutation(accessToken, "/api/v1/customers", payload);
+}
+
+export function updateWorkspaceCustomer(
+  accessToken: string,
+  customerId: string,
+  payload: { name?: string; email?: string; phone?: string; credit_limit?: string; is_active?: boolean }
+) {
+  return apiFetch(`/api/v1/customers/${encodeURIComponent(customerId)}`, {
+    method: "PATCH",
+    authScope: "workspace",
+    accessToken,
+    body: JSON.stringify(payload),
+  });
+}
+
+export type CreateInvoicePayload = {
+  customer_id: string;
+  invoice_number: string;
+  invoice_date: string;
+  due_date: string;
+  lines: {
+    description: string;
+    quantity: string;
+    unit_price: string;
+    tax_rate?: string;
+  }[];
+};
+
+export function createWorkspaceInvoice(
+  accessToken: string,
+  payload: CreateInvoicePayload
+) {
+  return postWorkspaceMutation(accessToken, "/api/v1/invoices", payload);
+}
+
+export function sendWorkspaceInvoice(accessToken: string, invoiceId: string) {
+  return postWorkspaceMutation(accessToken, `/api/v1/invoices/${encodeURIComponent(invoiceId)}/send`);
+}
+
+export function cancelWorkspaceInvoice(accessToken: string, invoiceId: string) {
+  return postWorkspaceMutation(accessToken, `/api/v1/invoices/${encodeURIComponent(invoiceId)}/cancel`);
+}
+
+export function recordWorkspaceInvoicePayment(
+  accessToken: string,
+  invoiceId: string,
+  payload: { amount: string; payment_date: string; payment_method?: string; reference?: string }
+) {
+  return postWorkspaceMutation(
+    accessToken,
+    `/api/v1/invoices/${encodeURIComponent(invoiceId)}/payments`,
+    payload
+  );
+}
+
+export async function downloadWorkspaceInvoicePDF(
+  accessToken: string,
+  invoiceId: string,
+  invoiceNumber: string
+) {
+  const baseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
+  const res = await fetch(`${baseUrl}/api/v1/invoices/${encodeURIComponent(invoiceId)}/pdf`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    credentials: "include",
+  });
+  if (!res.ok) {
+    throw new Error("Could not download invoice PDF");
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `invoice-${invoiceNumber || invoiceId}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export type ReportAccountLine = {
+  account_id: string;
+  code: string;
+  name: string;
+  type: string;
+  debit_total: string;
+  credit_total: string;
+  balance: string;
+};
+
+export type TrialBalanceReport = {
+  as_of: string;
+  lines: ReportAccountLine[];
+  total_debits: string;
+  total_credits: string;
+  balanced: boolean;
+};
+
+export type ProfitAndLossReport = {
+  from: string;
+  to: string;
+  income: ReportAccountLine[];
+  cogs: ReportAccountLine[];
+  expenses: ReportAccountLine[];
+  total_income: string;
+  total_cogs: string;
+  gross_profit: string;
+  total_expenses: string;
+  net_profit: string;
+};
+
+export type BalanceSheetReport = {
+  as_of: string;
+  assets: ReportAccountLine[];
+  liabilities: ReportAccountLine[];
+  equity: ReportAccountLine[];
+  retained_earnings: string;
+  total_assets: string;
+  total_liabilities: string;
+  total_equity: string;
+  balanced: boolean;
+};
+
+export type CashFlowReport = {
+  from: string;
+  to: string;
+  books: {
+    book_type: string;
+    book_name: string;
+    inflows: string;
+    outflows: string;
+    net_flow: string;
+  }[];
+  total_inflows: string;
+  total_outflows: string;
+  net_cash_flow: string;
+};
+
+export function getTrialBalanceReport(accessToken: string, asOf?: string) {
+  const qs = asOf ? `?as_of=${encodeURIComponent(asOf)}` : "";
+  return apiFetch<TrialBalanceReport>(`/api/v1/reports/trial-balance${qs}`, {
+    authScope: "workspace",
+    accessToken,
+  });
+}
+
+export function getProfitAndLossReport(accessToken: string, from?: string, to?: string) {
+  const params = new URLSearchParams();
+  if (from) params.set("from", from);
+  if (to) params.set("to", to);
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  return apiFetch<ProfitAndLossReport>(`/api/v1/reports/profit-and-loss${qs}`, {
+    authScope: "workspace",
+    accessToken,
+  });
+}
+
+export function getBalanceSheetReport(accessToken: string, asOf?: string) {
+  const qs = asOf ? `?as_of=${encodeURIComponent(asOf)}` : "";
+  return apiFetch<BalanceSheetReport>(`/api/v1/reports/balance-sheet${qs}`, {
+    authScope: "workspace",
+    accessToken,
+  });
+}
+
+export function getCashFlowReport(accessToken: string, from?: string, to?: string) {
+  const params = new URLSearchParams();
+  if (from) params.set("from", from);
+  if (to) params.set("to", to);
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  return apiFetch<CashFlowReport>(`/api/v1/reports/cash-flow${qs}`, {
+    authScope: "workspace",
+    accessToken,
+  });
+}
+
+export type JournalDetailResponse = {
+  id: string;
+  reference: string;
+  description: string;
+  entry_date: string;
+  state: string;
+  total_debits: string;
+  total_credits: string;
+  line_items: {
+    id: string;
+    account_id: string;
+    amount: string;
+    debit_credit: "debit" | "credit";
+    description?: string;
+  }[];
+};
+
+export function getWorkspaceJournalById(
+  accessToken: string,
+  journalId: string,
+  branchId?: string
+): Promise<JournalDetailResponse> {
+  return apiFetch<JournalDetailResponse>(
+    `/api/v1/journals/${encodeURIComponent(journalId)}` + branchQuery(branchId),
+    {
+      authScope: "workspace",
+      accessToken,
+    }
+  );
+}
+
+export type BranchWorkflowSettings = {
+  require_journal_approval: boolean;
+  allow_branch_admin_self_approval: boolean;
+};
+
+export type BranchRoleCapabilityRow = {
+  role: string;
+  permissions: Record<string, boolean>;
+};
+
+export type BranchCapabilitiesMatrix = {
+  roles: BranchRoleCapabilityRow[];
+  workflow_settings: BranchWorkflowSettings;
+};
+
+export function getBranchCapabilities(
+  accessToken: string,
+  branchId?: string
+): Promise<BranchCapabilitiesMatrix> {
+  return apiFetch<BranchCapabilitiesMatrix>(
+    "/api/v1/branch/capabilities" + branchQuery(branchId),
+    {
+      authScope: "workspace",
+      accessToken,
+    }
+  );
+}
+
+export function saveBranchCapabilities(
+  accessToken: string,
+  payload: BranchCapabilitiesMatrix,
+  branchId?: string
+): Promise<BranchCapabilitiesMatrix> {
+  return apiFetch<BranchCapabilitiesMatrix>(
+    "/api/v1/branch/capabilities" + branchQuery(branchId),
+    {
+      method: "PUT",
+      authScope: "workspace",
+      accessToken,
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function resetBranchCapabilities(
+  accessToken: string,
+  branchId?: string
+): Promise<BranchCapabilitiesMatrix> {
+  return apiFetch<BranchCapabilitiesMatrix>(
+    "/api/v1/branch/capabilities" + branchQuery(branchId),
+    {
+      method: "DELETE",
+      authScope: "workspace",
+      accessToken,
+    }
+  );
+}
+
+export type WorkspaceSupplierItem = {
+  id: string;
+  code: string;
+  name: string;
+  email: string;
+  phone: string;
+  open_bills: number;
+  outstanding: string;
+  is_active: boolean;
+};
+
+export type WorkspaceBillItem = {
+  id: string;
+  bill_number: string;
+  supplier_name: string;
+  bill_date: string;
+  due_date: string;
+  description: string;
+  status: string;
+  total_amount: string;
+  paid_amount: string;
+  outstanding: string;
+};
+
+export function listWorkspaceSuppliers(accessToken: string, query?: PageQuery) {
+  return apiFetch<{ suppliers: WorkspaceSupplierItem[]; pagination: PageMeta }>(
+    `/api/v1/suppliers${buildPageQuery(query)}`,
+    { authScope: "workspace", accessToken }
+  );
+}
+
+export function createWorkspaceSupplier(
+  accessToken: string,
+  payload: { code: string; name: string; email?: string; phone?: string }
+) {
+  return postWorkspaceMutation(accessToken, "/api/v1/suppliers", payload);
+}
+
+export function updateWorkspaceSupplier(
+  accessToken: string,
+  supplierId: string,
+  payload: { is_active?: boolean; name?: string }
+) {
+  return apiFetch(`/api/v1/suppliers/${encodeURIComponent(supplierId)}`, {
+    method: "PATCH",
+    authScope: "workspace",
+    accessToken,
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listWorkspaceBills(accessToken: string, query?: PageQuery) {
+  return apiFetch<{ bills: WorkspaceBillItem[]; pagination: PageMeta }>(
+    `/api/v1/bills${buildPageQuery(query)}`,
+    { authScope: "workspace", accessToken }
+  );
+}
+
+export function createWorkspaceBill(
+  accessToken: string,
+  payload: {
+    supplier_id: string;
+    bill_number: string;
+    bill_date: string;
+    due_date: string;
+    description?: string;
+    total_amount: string;
+  }
+) {
+  return postWorkspaceMutation(accessToken, "/api/v1/bills", payload);
+}
+
+export function recordWorkspaceBillPayment(
+  accessToken: string,
+  billId: string,
+  amount: string
+) {
+  return postWorkspaceMutation(
+    accessToken,
+    `/api/v1/bills/${encodeURIComponent(billId)}/payments`,
+    { amount }
+  );
+}
+
+export type GovernancePolicy = {
+  tenant_id: string;
+  effective_source: "branch" | "business" | "firm" | "default";
+  approval_threshold_lkr: string;
+  require_cheque_approval: boolean;
+  require_outgoing_approval: boolean;
+  outgoing_threshold_lkr: string;
+  business_can_approve_limit_changes: boolean;
+  period_lock_date: string;
+  petty_cash_voucher_cap_lkr: string;
+  max_discount_percent: string;
+  enforce_credit_limit: boolean;
+  cash_variance_tolerance_lkr: string;
+};
+
+export type PolicyChangeRequestItem = {
+  id: string;
+  branch_tenant_id: string;
+  branch_name: string;
+  requested_by: string;
+  state: "pending_business" | "escalated_to_firm" | "approved" | "rejected";
+  proposed_threshold_lkr: string;
+  proposed_outgoing_threshold_lkr: string;
+  proposed_require_cheque_approval: boolean;
+  proposed_require_outgoing_approval: boolean;
+  reason: string;
+  review_note: string;
+  created_at: string;
+};
+
+export function getGovernancePolicy(accessToken: string): Promise<GovernancePolicy> {
+  return apiFetch<GovernancePolicy>("/api/v1/governance/policy", {
+    authScope: "workspace",
+    accessToken,
+  });
+}
+
+export function upsertGovernancePolicy(
+  accessToken: string,
+  payload: GovernancePolicy
+): Promise<GovernancePolicy> {
+  return apiFetch<GovernancePolicy>("/api/v1/governance/policy", {
+    method: "PUT",
+    authScope: "workspace",
+    accessToken,
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listPolicyChangeRequests(
+  accessToken: string
+): Promise<{ requests: PolicyChangeRequestItem[] }> {
+  return apiFetch<{ requests: PolicyChangeRequestItem[] }>("/api/v1/governance/policy-requests", {
+    authScope: "workspace",
+    accessToken,
+  });
+}
+
+export function createPolicyChangeRequest(
+  accessToken: string,
+  payload: {
+    proposed_threshold_lkr: string;
+    proposed_outgoing_threshold_lkr: string;
+    proposed_require_cheque_approval: boolean;
+    proposed_require_outgoing_approval: boolean;
+    reason: string;
+  }
+) {
+  return postWorkspaceMutation(accessToken, "/api/v1/governance/policy-requests", payload);
+}
+
+export function reviewPolicyChangeRequest(
+  accessToken: string,
+  requestId: string,
+  action: "approve" | "escalate" | "reject",
+  note?: string
+) {
+  return postWorkspaceMutation(
+    accessToken,
+    `/api/v1/governance/policy-requests/${encodeURIComponent(requestId)}/${action}`,
+    { note: note ?? "" }
+  );
+}
+
 export function setWorkspaceTenantStatus(accessToken: string, id: string, status: "active" | "inactive") {
   return apiFetch<AuthTenant>("/api/v1/tenants/" + encodeURIComponent(id) + "/status", {
     method: "PATCH", authScope: "workspace", accessToken, body: JSON.stringify({status}),

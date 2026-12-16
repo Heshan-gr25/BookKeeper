@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/middleware"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/repository"
 )
@@ -195,7 +196,7 @@ func (s *ApprovalService) transition(
 	} else if newState == models.ApprovalStatePosted {
 		permission = models.PermJournalPost
 	}
-	if !models.HasPermission(actorRole, permission) {
+	if !middleware.ContextHasPermission(ctx, actorRole, permission) {
 		return nil, ErrAccountingForbidden
 	}
 	if actorID == uuid.Nil || tenantID == uuid.Nil || (!byEntry && approvalID == uuid.Nil) || (byEntry && entryID == uuid.Nil) {
@@ -215,32 +216,22 @@ func (s *ApprovalService) transition(
 	if current.EntityType != "journal_entry" {
 		return nil, ErrUnsupportedApprovalEntity
 	}
-	sodOverride := false
-	if newState == models.ApprovalStateApproved {
-		isSelf := current.SubmittedBy == actorID
-		if !isSelf {
-			if finder, ok := s.repo.(interface {
-				FindJournalCreator(ctx context.Context, tenantID, entryID uuid.UUID) (uuid.UUID, error)
+	selfApprovedSolo := false
+	if newState == models.ApprovalStateApproved &&
+		current.SubmittedBy == actorID && actorRole != models.RoleFirmAdmin && actorRole != models.RoleProductOwner {
+		allowSolo := false
+		if actorRole == models.RoleBranchAdmin {
+			if reader, ok := s.repo.(interface {
+				GetBranchWorkflowSettings(context.Context, uuid.UUID) (models.BranchWorkflowSettings, error)
 			}); ok {
-				creatorID, cErr := finder.FindJournalCreator(ctx, tenantID, current.EntityID)
-				if cErr != nil && !errors.Is(cErr, repository.ErrNotFound) {
-					return nil, cErr
-				}
-				if cErr == nil && creatorID == actorID {
-					isSelf = true
+				if settings, sErr := reader.GetBranchWorkflowSettings(ctx, tenantID); sErr == nil && settings.AllowBranchAdminSelfApproval {
+					allowSolo = true
+					selfApprovedSolo = true
 				}
 			}
 		}
-		if isSelf {
-			if actorRole != models.RoleFirmAdmin && actorRole != models.RoleProductOwner {
-				return nil, ErrSelfApproval
-			}
-			sodOverride = true
-		}
-	}
-	if newState == models.ApprovalStateCancelled && current.State == models.ApprovalStateApproved {
-		if !models.HasPermission(actorRole, models.PermJournalApprove) && !models.HasPermission(actorRole, models.PermJournalPost) {
-			return nil, ErrAccountingForbidden
+		if !allowSolo {
+			return nil, ErrSelfApproval
 		}
 	}
 	if !models.CanTransitionApproval(current.State, newState) {
@@ -252,8 +243,8 @@ func (s *ApprovalService) transition(
 	audit.Metadata["approval_id"] = current.ID.String()
 	audit.Metadata["from_state"] = current.State
 	audit.Metadata["to_state"] = newState
-	if sodOverride {
-		audit.Metadata["sod_override"] = true
+	if selfApprovedSolo {
+		audit.Metadata["self_approved_solo_branch"] = true
 	}
 	if rejectionReason != "" {
 		audit.Metadata["reason"] = rejectionReason

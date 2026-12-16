@@ -7,7 +7,7 @@ import { adminCreateUser, type AuthTenant } from "@/lib/api/client";
 import { generateCompliantPassword, strongPasswordSchema } from "@/lib/validation/schemas";
 import { CustomSelect } from "../ui/custom-select";
 import { useCreationInvitation } from "../invite-user";
-import { Drawer } from "../ui/drawer";
+import { ResponsiveModal } from "../ui/responsive-modal";
 import { PasswordStrengthChecklist } from "../ui/password-strength";
 import { Button, Input } from "../ui/primitives";
 import { ROLE_LABELS } from "./admin-types";
@@ -94,7 +94,7 @@ export function CreateUserDrawer({
   }
 
   return (
-    <Drawer
+    <ResponsiveModal
       open={open}
       onClose={closeCreate}
       title={invitation.recovery ? "User created" : "Create User"}
@@ -183,6 +183,6 @@ export function CreateUserDrawer({
         </fieldset>
         </form>
       )}
-    </Drawer>
+    </ResponsiveModal>
   );
 }

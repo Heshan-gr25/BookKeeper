@@ -257,45 +257,105 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 						r.With(middleware.RequirePermission(models.PermJournalApprove)).
 							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Post("/journals/{id}/approve", deps.JournalHandler.Approve)
-						r.With(middleware.RequirePermission(models.PermJournalPost)).
+						r.With(middleware.RequirePermission(models.PermJournalApprove)).
 							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
+							Post("/journals/{id}/reject", deps.JournalHandler.Reject)
+						r.With(middleware.RequirePermission(models.PermJournalPost)).
 							Post("/journals/{id}/post", deps.JournalHandler.Post)
 						r.With(middleware.RequirePermission(models.PermJournalWrite)).
-							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
 							Post("/journals/{id}/cancel", deps.JournalHandler.Cancel)
+						r.With(middleware.RequireAnyPermission(models.PermJournalReverse, models.PermJournalWrite)).
+							Post("/journals/{id}/reverse", deps.JournalHandler.Reverse)
 					})
 				}
 
-				// Workspace Read Endpoints (tenant-scoped & role-permission-gated live PostgreSQL datasets)
+				// Workspace Read & Account Write Endpoints (tenant-scoped & role-permission-gated live PostgreSQL datasets)
 				if deps.WorkspaceHandler != nil {
 					r.Group(func(r chi.Router) {
 						r.Use(deps.AuthHandler.ApprovalBranch)
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite, models.PermCashBookWrite, models.PermSalesWrite)).
+							Get("/books", deps.WorkspaceHandler.ListBooks)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite)).
 							Get("/accounts", deps.WorkspaceHandler.ListAccounts)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite, models.PermJournalApprove)).
 							Get("/journals", deps.WorkspaceHandler.ListJournals)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite)).
 							Get("/customers", deps.WorkspaceHandler.ListCustomers)
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite)).
+							Get("/suppliers", deps.WorkspaceHandler.ListSuppliers)
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite)).
+							Get("/bills", deps.WorkspaceHandler.ListBills)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite)).
 							Get("/invoices", deps.WorkspaceHandler.ListInvoices)
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite)).
+							Get("/invoices/{id}/pdf", deps.WorkspaceHandler.DownloadInvoicePDF)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermCashBookWrite, models.PermJournalWrite, models.PermSalesWrite)).
 							Get("/transactions", deps.WorkspaceHandler.ListTransactions)
-					})
-				}
+						r.With(middleware.RequirePermission(models.PermReportsView)).
+							Get("/reports/trial-balance", deps.WorkspaceHandler.GetTrialBalance)
+						r.With(middleware.RequirePermission(models.PermReportsView)).
+							Get("/reports/profit-and-loss", deps.WorkspaceHandler.GetProfitAndLoss)
+						r.With(middleware.RequirePermission(models.PermReportsView)).
+							Get("/reports/balance-sheet", deps.WorkspaceHandler.GetBalanceSheet)
+						r.With(middleware.RequirePermission(models.PermReportsView)).
+							Get("/reports/cash-flow", deps.WorkspaceHandler.GetCashFlow)
+						r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).
+							Get("/branch/capabilities", deps.WorkspaceHandler.GetBranchCapabilities)
+						r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).
+							Get("/governance/policy", deps.WorkspaceHandler.GetGovernancePolicy)
+						r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).
+							Get("/governance/policy-requests", deps.WorkspaceHandler.ListPolicyChangeRequests)
 
-				if deps.InvoiceHandler != nil {
-					r.Group(func(r chi.Router) {
-						r.Use(deps.AuthHandler.ApprovalBranch)
-						if deps.SubscriptionChecker != nil {
-							r.Use(middleware.RequireActiveSubscription(deps.SubscriptionChecker))
-						}
-						r.With(middleware.RequirePermission(models.PermSalesWrite)).
-							Post("/invoices", deps.InvoiceHandler.CreateDraft)
-						r.With(middleware.RequirePermission(models.PermSalesWrite)).
-							Post("/invoices/{id}/send", deps.InvoiceHandler.Send)
-						r.With(middleware.RequireAnyPermission(models.PermCashBookWrite, models.PermSalesWrite)).
-							With(middleware.RequireSubscriptionFeature(deps.SubscriptionFeatureChecker, "approval_workflow")).
-							Post("/invoices/{id}/record-payment", deps.InvoiceHandler.RecordPayment)
+						r.Group(func(r chi.Router) {
+							if deps.SubscriptionChecker != nil {
+								r.Use(middleware.RequireActiveSubscription(deps.SubscriptionChecker))
+							}
+							r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).
+								Put("/branch/capabilities", deps.WorkspaceHandler.SaveBranchCapabilities)
+							r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).
+								Delete("/branch/capabilities", deps.WorkspaceHandler.ResetBranchCapabilities)
+							r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner)).
+								Put("/governance/policy", deps.WorkspaceHandler.UpsertGovernancePolicy)
+							r.With(middleware.RequireRoles(models.RoleBranchAdmin, models.RoleBusinessOwner, models.RoleFirmAdmin, models.RoleProductOwner)).
+								Post("/governance/policy-requests", deps.WorkspaceHandler.CreatePolicyChangeRequest)
+							r.With(middleware.RequireRoles(models.RoleBusinessOwner, models.RoleFirmAdmin, models.RoleProductOwner)).
+								Post("/governance/policy-requests/{id}/approve", deps.WorkspaceHandler.ReviewPolicyChangeRequest("approved"))
+							r.With(middleware.RequireRoles(models.RoleBusinessOwner, models.RoleFirmAdmin, models.RoleProductOwner)).
+								Post("/governance/policy-requests/{id}/escalate", deps.WorkspaceHandler.ReviewPolicyChangeRequest("escalated_to_firm"))
+							r.With(middleware.RequireRoles(models.RoleBusinessOwner, models.RoleFirmAdmin, models.RoleProductOwner)).
+								Post("/governance/policy-requests/{id}/reject", deps.WorkspaceHandler.ReviewPolicyChangeRequest("rejected"))
+							r.With(middleware.RequireAnyPermission(models.PermAccountsManage, models.PermJournalWrite)).
+								Post("/accounts", deps.WorkspaceHandler.CreateAccount)
+							r.With(middleware.RequireAnyPermission(models.PermAccountsManage, models.PermJournalWrite)).
+								Patch("/accounts/{id}", deps.WorkspaceHandler.UpdateAccount)
+							r.With(middleware.RequireAnyPermission(
+								models.PermJournalWrite,
+								models.PermCashBookWrite,
+								models.PermSalesWrite,
+								models.PermPettyCashManage,
+								models.PermBankReconcile,
+							)).Post("/transactions", deps.WorkspaceHandler.CreateTransaction)
+							r.With(middleware.RequireAnyPermission(models.PermSalesWrite, models.PermJournalWrite)).
+								Post("/customers", deps.WorkspaceHandler.CreateCustomer)
+							r.With(middleware.RequireAnyPermission(models.PermSalesWrite, models.PermJournalWrite)).
+								Patch("/customers/{id}", deps.WorkspaceHandler.UpdateCustomer)
+							r.With(middleware.RequireAnyPermission(models.PermSalesWrite, models.PermJournalWrite)).
+								Post("/invoices", deps.WorkspaceHandler.CreateInvoice)
+							r.With(middleware.RequireAnyPermission(models.PermSalesWrite, models.PermJournalWrite)).
+								Post("/invoices/{id}/send", deps.WorkspaceHandler.SendInvoice)
+							r.With(middleware.RequireAnyPermission(models.PermInvoicesCancel, models.PermSalesWrite, models.PermJournalWrite)).
+								Post("/invoices/{id}/cancel", deps.WorkspaceHandler.CancelInvoice)
+							r.With(middleware.RequireAnyPermission(models.PermInvoicesPayment, models.PermSalesWrite, models.PermCashBookWrite, models.PermJournalWrite)).
+								Post("/invoices/{id}/payments", deps.WorkspaceHandler.RecordInvoicePayment)
+							r.With(middleware.RequirePermission(models.PermJournalWrite)).
+								Post("/suppliers", deps.WorkspaceHandler.CreateSupplier)
+							r.With(middleware.RequirePermission(models.PermJournalWrite)).
+								Patch("/suppliers/{id}", deps.WorkspaceHandler.UpdateSupplier)
+							r.With(middleware.RequirePermission(models.PermJournalWrite)).
+								Post("/bills", deps.WorkspaceHandler.CreateBill)
+							r.With(middleware.RequireAnyPermission(models.PermJournalWrite, models.PermCashBookWrite)).
+								Post("/bills/{id}/payments", deps.WorkspaceHandler.RecordBillPayment)
+						})
 					})
 				}
 			})

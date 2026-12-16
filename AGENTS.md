@@ -40,12 +40,6 @@ git push -u origin <type>/<task-name>
 - After merging, verify the integrated application still works, fix regressions before dependent work, and update relevant development docs.
 - AI agents must respect others' work, inspect Git status before edits, and never overwrite or discard changes or resolve ambiguous conflicts unilaterally. Do not commit/push without explicit request or merge without authorization; never commit or push directly to `develop`.
 - Keep changes focused; explain before making changes outside the assigned scope.
-- If sharing a feature branch is unavoidable, name one integrator, communicate before pushing, run `git pull --no-rebase` before starting work, and never force-push; prefer separate branches and pull requests instead.
-- Re-check remote work before reviewing or merging a pull request: `git fetch origin && git log --oneline --decorate HEAD..origin/develop`.
-- Never report uncommitted or unpushed changes as completed project work.
-- Report integrated work from `origin/develop`; report feature-branch commits, open pull requests, and local changes separately as in progress.
-- Use Git author attribution for implementation contributions and GitHub PR merge attribution for merge/release contributions; do not add merge-identity commits together as separate developer work.
-- Before a status update, check branch divergence and remote branches with `git status --short --branch`, `git branch -r`, `git rev-list --left-right --count HEAD...origin/develop`, and `git shortlog -sne --since="<start-date>" origin/develop`.
 
 ## Stack
 - Backend: Go 1.22+, Chi, pgx, sqlc, Goose migrations, shopspring/decimal
@@ -104,3 +98,4 @@ git push -u origin <type>/<task-name>
 - **Frontend styling:** Use Tailwind CSS and shared primitives in `web/components/ui/primitives.tsx` (`Card`, `Button`, `Input`, `StatusBadge`, `PageHeader`, `EmptyState`). Avoid adding inline `style={{}}` objects or growing `web/app/globals.css`.
 - **Backend layering & pagination:** Never embed raw SQL in HTTP handlers; always route `handler → service → repository → models`. All list endpoints must accept `limit`, `offset`, `search`, and `status` via `models.ParsePageParams`, return `models.PageMeta`, and use grouped CTEs/joins instead of per-row correlated subqueries.
 - **Backend storage, migrations & protection:** Persist uploads through `internal/storage` (`ReceiptStore`), never direct `os.Create` in handlers. Keep migrations advisory-locked (`database.RunMigrations`), and support `AUTO_MIGRATE=false` with `go run ./cmd/migrate` for multi-replica deployments. Rate-limit public auth routes (`middleware.RateLimit`) and cache hot subscription checks (`middleware.CachedSubscriptionChecker`).
+- **Docker restart after changes:** After making backend, frontend, or database migration changes, restart and rebuild the local stack by default using `docker compose --profile full up -d --build` from the repository root (`Book-Keeper-Workspace`) and verify services are healthy with `docker compose --profile full ps`.

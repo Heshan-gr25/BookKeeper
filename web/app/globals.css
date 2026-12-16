@@ -1061,16 +1061,9 @@ select:focus-visible {
   padding: 17px 18px 14px;
 }
 
-.cashflow-card .card-heading,
-.cashflow-card .card-heading > div:first-child,
-.cashflow-card .chart-summary {
-  min-width: 0;
-}
-
-.cashflow-card .card-heading .bk-select {
-  min-width: 0;
-  flex: 0 0 auto;
-  max-width: 100%;
+.accounts-card {
+  display: flex;
+  flex-direction: column;
 }
 
 .card-heading,
@@ -1344,6 +1337,16 @@ select:focus-visible {
   display: flex;
   height: 15px;
   align-items: center;
+  gap: 9px;
+  border: 1px solid #edf0ee;
+  border-radius: 11px;
+  padding: 8px 9px;
+  transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
+}
+
+.account-item:not(.featured):hover {
+  border-color: #d6e4dc;
+  background: #fafcfb;
 }
 
 .chart-x-label {
@@ -1652,8 +1655,133 @@ select:focus-visible {
   color: var(--green-dark);
 }
 
+.accounts-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 13px;
+  border-top: 1px solid #f0f3f1;
+}
+
 .account-link {
-  margin-top: 13px;
+  margin-top: 0;
+}
+
+.accounts-count {
+  color: #8f9b94;
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.accounts-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 6px;
+  padding: 18px 14px 20px;
+  margin-bottom: 12px;
+  border: 1px dashed #dde6e0;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #fafcfb 0%, #f4f8f5 100%);
+}
+
+.accounts-empty-icon {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: 11px;
+  background: #e6f4ec;
+  color: var(--green);
+  margin-bottom: 4px;
+}
+
+.accounts-empty strong {
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.accounts-empty p {
+  margin: 0;
+  max-width: 240px;
+  color: #7c8982;
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.accounts-empty-cta {
+  margin-top: 8px;
+  min-height: 30px;
+  padding: 6px 12px;
+  font-size: 10px;
+  gap: 5px;
+}
+
+.account-skeleton-item {
+  display: flex;
+  min-height: 58px;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid #edf0ee;
+  border-radius: 11px;
+  padding: 8px 10px;
+  background: #fafcfb;
+}
+
+.account-skeleton-icon,
+.account-skeleton-line,
+.account-skeleton-amount {
+  display: block;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #eef2ef 25%, #e4ebe6 50%, #eef2ef 75%);
+  background-size: 200% 100%;
+  animation: account-shimmer 1.4s ease-in-out infinite;
+}
+
+.account-skeleton-icon {
+  width: 31px;
+  height: 31px;
+  border-radius: 9px;
+  flex: 0 0 auto;
+}
+
+.account-skeleton-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.account-skeleton-line.wide {
+  width: 58%;
+  height: 10px;
+}
+
+.account-skeleton-line.narrow {
+  width: 32%;
+  height: 8px;
+}
+
+.account-skeleton-amount {
+  width: 56px;
+  height: 12px;
+  flex: 0 0 auto;
+}
+
+@keyframes account-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
 }
 
 .activity-card {
@@ -2266,6 +2394,12 @@ select:focus-visible {
   letter-spacing: -0.04em;
 }
 
+html:has(.modal-backdrop),
+body:has(.modal-backdrop) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 .modal-backdrop {
   position: fixed;
   z-index: 50;
@@ -2274,6 +2408,7 @@ select:focus-visible {
   place-items: center;
   background: rgba(21, 37, 29, 0.36);
   padding: 20px;
+  overscroll-behavior: contain;
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   animation: backdrop-enter var(--duration-overlay) var(--ease-out);
@@ -2281,6 +2416,9 @@ select:focus-visible {
 
 .modal {
   width: min(100%, 480px);
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border: 1px solid rgba(255, 255, 255, 0.85);
   border-radius: 18px;
   background: #fff;

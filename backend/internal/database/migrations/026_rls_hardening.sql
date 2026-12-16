@@ -1,3 +1,4 @@
+-- +goose Up
 -- 026_rls_hardening.sql
 -- Remove fail-open (app.tenant_id IS NULL OR = '') RLS bypasses across tenant tables,
 -- require explicit app.tenant_id or authorized app.identity_access = 'on',
@@ -109,3 +110,6 @@ CREATE POLICY invoices_tenant_isolation ON invoices
 ALTER TABLE invoices FORCE ROW LEVEL SECURITY;
 
 ALTER TABLE users FORCE ROW LEVEL SECURITY;
+
+-- +goose Down
+-- Retain tenant isolation when rolling back this schema version.

@@ -166,6 +166,16 @@ func createApprovalFixture(t *testing.T, ctx context.Context, db *database.DB, s
 	t.Cleanup(func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		// Audited fixtures must survive until the disposable test database is removed.
+		// Deleting their users or tenants would mutate append-only audit history.
+		var hasAudit bool
+		if err := db.Pool.QueryRow(cleanupCtx, "SELECT EXISTS (SELECT 1 FROM audit_logs WHERE tenant_id = $1)", tenantID).Scan(&hasAudit); err != nil {
+			t.Errorf("check fixture audit history: %v", err)
+			return
+		}
+		if hasAudit {
+			return
+		}
 		for _, query := range []string{
 			"DELETE FROM approval_requests WHERE tenant_id = $1",
 			"DELETE FROM journal_entries WHERE tenant_id = $1",
