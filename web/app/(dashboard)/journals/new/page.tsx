@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, CheckCircle2, Plus, Scale, Trash2 } from "lucide-react";
+import { CheckCircle2, Plus, Scale, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import {
@@ -12,7 +12,17 @@ import {
 } from "@/hooks/use-workspace-queries";
 import { Button, Card, Input, PageHeader } from "@/components/ui/primitives";
 import { CustomSelect } from "@/components/ui/custom-select";
-import { formatLKR } from "@/components/admin/admin-types";
+import {
+  centsToDecimal,
+  decimalToCents,
+  draftAmount,
+  financialValue,
+  centsAdd,
+  centsCompare,
+  centsSubtract,
+} from "@/features/workspace/branch-books";
+import { useWorkspaceSubscription } from "@/hooks/use-workspace-queries";
+import { getWorkspaceAccessMessage, getWorkspaceAccessState } from "@/lib/subscription-access";
 
 type DraftLine = {
   account_id: string;
@@ -23,10 +33,19 @@ type DraftLine = {
 
 export default function NewJournalPage() {
   const router = useRouter();
-  const { accessToken } = useWorkspaceSession();
+  const { accessToken, user } = useWorkspaceSession();
+  const canWrite = user?.permissions?.includes("journal:write") ?? false;
+  const subscription = useWorkspaceSubscription(accessToken);
+  const access = getWorkspaceAccessState(
+    subscription.data,
+    subscription.error,
+    subscription.isPending,
+  );
 
   const [bookId, setBookId] = useState("");
-  const [entryDate, setEntryDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [entryDate, setEntryDate] = useState(() =>
+    new Date().toISOString().slice(0, 10),
+  );
   const [reference, setReference] = useState("");
   const [description, setDescription] = useState("");
   const [lines, setLines] = useState<DraftLine[]>([
@@ -36,20 +55,59 @@ export default function NewJournalPage() {
   const [error, setError] = useState<string | null>(null);
 
   const booksQuery = useWorkspaceBooks(accessToken);
-  const accountsQuery = useWorkspaceAccounts(accessToken, { limit: 200, offset: 0 });
+  const accountsQuery = useWorkspaceAccounts(accessToken, {
+    limit: 200,
+    offset: 0,
+  });
   const createMutation = useCreateWorkspaceJournalMutation(accessToken);
 
   const activeBooks = booksQuery.data?.books ?? [];
-  const activeAccounts = (accountsQuery.data?.accounts ?? []).filter((a) => a.is_active);
+  const activeAccounts = (accountsQuery.data?.accounts ?? []).filter(
+    (a) => a.is_active,
+  );
 
-  const totalDebits = lines
-    .filter((l) => l.debit_credit === "debit")
-    .reduce((sum, l) => sum + (parseFloat(l.amount) || 0), 0);
-  const totalCredits = lines
-    .filter((l) => l.debit_credit === "credit")
-    .reduce((sum, l) => sum + (parseFloat(l.amount) || 0), 0);
-  const difference = Math.abs(totalDebits - totalCredits);
-  const isBalanced = totalDebits > 0 && difference < 0.005;
+  const linesWithAmounts = lines.map((line) => ({
+    ...line,
+    normalizedAmount: draftAmount(line.amount),
+  }));
+  const debitCents = linesWithAmounts
+    .filter((line) => line.debit_credit === "debit")
+    .reduce((sum, line) => centsAdd(sum, decimalToCents(line.normalizedAmount)), "0");
+  const creditCents = linesWithAmounts
+    .filter((line) => line.debit_credit === "credit")
+    .reduce((sum, line) => centsAdd(sum, decimalToCents(line.normalizedAmount)), "0");
+  const isBalanced =
+    centsCompare(debitCents, "0") > 0 &&
+    centsCompare(debitCents, creditCents) === 0 &&
+    linesWithAmounts.every((line) => line.account_id && line.normalizedAmount);
+  const differenceCents =
+    centsCompare(debitCents, creditCents) >= 0
+      ? centsSubtract(debitCents, creditCents)
+      : centsSubtract(creditCents, debitCents);
+
+  if (subscription.isPending) {
+    return (
+      <div className="mx-auto max-w-5xl">
+        <PageHeader title="New journal entry" subtitle="Checking workspace access." />
+        <p role="status">Checking workspace access…</p>
+      </div>
+    );
+  }
+  if (!access.canWrite || !canWrite) {
+    return (
+      <div className="mx-auto max-w-5xl">
+        <PageHeader
+          title="New journal entry"
+          subtitle="This action is not available for the current account."
+          backHref="/journals"
+          backLabel="Back to Journal Entries"
+        />
+        <Card role="alert">
+          {getWorkspaceAccessMessage(access) || "You do not have permission to create journal entries."}
+        </Card>
+      </div>
+    );
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -72,18 +130,20 @@ export default function NewJournalPage() {
         line_items: lines.map((l) => ({
           account_id: l.account_id,
           debit_credit: l.debit_credit,
-          amount: Number(l.amount).toFixed(2),
+          amount: draftAmount(l.amount) ?? "0.00",
           description: l.description.trim() || undefined,
         })),
       });
       router.push("/journals");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create journal entry.");
+      setError(
+        err instanceof Error ? err.message : "Could not create journal entry.",
+      );
     }
   };
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5 pb-24 md:pb-8">
+    <div className="@container/journal mx-auto min-w-0 max-w-5xl [overflow-wrap:anywhere] [&_.bk-select-menu]:min-w-full! [&_.bk-select-menu]:w-full! [&_.bk-select-option-label]:whitespace-normal! [&_.bk-select-option-label]:[overflow-wrap:anywhere] [&_.bk-select]:min-w-0! [&_.bk-select-trigger]:min-w-0! [&_.bk-select-trigger]:min-h-11! [&_input]:min-h-11 [&_input]:min-w-0 [&_input]:scroll-mb-24 space-y-5 pb-24 md:pb-8">
       <PageHeader
         title="New journal entry"
         subtitle="Record a balanced multi-line double-entry journal draft."
@@ -92,25 +152,60 @@ export default function NewJournalPage() {
       />
 
       {error && (
-        <Card className="border-[#f3c6cc] bg-[#fdf2f4] py-2.5 text-xs font-medium text-[#a32035]">
+        <Card
+          role="alert"
+          className="border-[#f3c6cc] bg-[#fdf2f4] py-2.5 text-xs font-medium text-[#a32035]"
+        >
           {error}
         </Card>
       )}
 
       <form onSubmit={handleSubmit} className="space-y-5">
+        {booksQuery.isError ? (
+          <div role="alert" className="text-sm">
+            Could not load books.{" "}
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => void booksQuery.refetch()}
+            >
+              Retry books
+            </Button>
+          </div>
+        ) : (
+          (booksQuery.isLoading || !activeBooks.length) && (
+            <p role="status">
+              {booksQuery.isLoading ? "Loading books…" : "No books available."}
+            </p>
+          )
+        )}
         <Card className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <h2 className="text-sm font-bold">Entry details</h2>
+          <div className="grid gap-4 @lg/journal:grid-cols-2">
             <div>
-              <label className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Book</label>
+              <label className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
+                Book
+              </label>
               <CustomSelect
+                ariaLabel="Book"
+                variant="form"
                 value={bookId || activeBooks[0]?.id || ""}
                 onChange={setBookId}
-                options={activeBooks.map((b) => ({ value: b.id, label: b.name }))}
+                options={activeBooks.map((b) => ({
+                  value: b.id,
+                  label: b.name,
+                }))}
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Entry date</label>
+              <label
+                className="mb-1.5 block text-xs font-semibold text-[#4a5c53]"
+                htmlFor="entryDate"
+              >
+                Entry date
+              </label>
               <Input
+                id="entryDate"
                 type="date"
                 required
                 value={entryDate}
@@ -118,16 +213,28 @@ export default function NewJournalPage() {
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Reference</label>
+              <label
+                className="mb-1.5 block text-xs font-semibold text-[#4a5c53]"
+                htmlFor="reference"
+              >
+                Reference
+              </label>
               <Input
+                id="reference"
                 value={reference}
                 onChange={(e) => setReference(e.target.value)}
                 placeholder="e.g. JRN-2026-001"
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Description</label>
+              <label
+                className="mb-1.5 block text-xs font-semibold text-[#4a5c53]"
+                htmlFor="description"
+              >
+                Description
+              </label>
               <Input
+                id="description"
                 required
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
@@ -138,10 +245,14 @@ export default function NewJournalPage() {
         </Card>
 
         <Card className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap gap-3 items-center justify-between">
             <div>
-              <h2 className="text-sm font-bold text-[#16261e]">Line items</h2>
-              <p className="text-xs text-[#6b7d73]">Add at least two balanced debit and credit lines.</p>
+              <h2 className="text-sm font-bold text-[#16261e]">
+                Line items · {lines.length}
+              </h2>
+              <p className="text-xs text-[#6b7d73]">
+                Add at least two balanced debit and credit lines.
+              </p>
             </div>
             <Button
               type="button"
@@ -149,7 +260,12 @@ export default function NewJournalPage() {
               onClick={() =>
                 setLines((prev) => [
                   ...prev,
-                  { account_id: "", debit_credit: "debit", amount: "", description: "" },
+                  {
+                    account_id: "",
+                    debit_credit: "debit",
+                    amount: "",
+                    description: "",
+                  },
                 ])
               }
             >
@@ -158,8 +274,30 @@ export default function NewJournalPage() {
             </Button>
           </div>
 
+          {accountsQuery.isError ? (
+            <div role="alert" className="text-sm">
+              Could not load accounts.{" "}
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => void accountsQuery.refetch()}
+              >
+                Retry accounts
+              </Button>
+            </div>
+          ) : (
+            <p role="status" className="text-xs">
+              {accountsQuery.isLoading
+                ? "Loading accounts…"
+                : !activeAccounts.length
+                  ? "No active accounts in the loaded results."
+                  : accountsQuery.data?.pagination?.has_more
+                    ? "Only active accounts from the first 200 results are shown."
+                    : null}
+            </p>
+          )}
           {/* Desktop header */}
-          <div className="hidden grid-cols-12 gap-3 border-b border-[#e8efeb] pb-2 text-[11px] font-semibold uppercase tracking-wide text-[#7c8982] md:grid">
+          <div className="hidden grid-cols-12 gap-3 border-b border-[#e8efeb] pb-2 text-[11px] font-semibold uppercase tracking-wide text-[#7c8982] @4xl/journal:grid">
             <div className="col-span-5">Account</div>
             <div className="col-span-2">Type</div>
             <div className="col-span-2">Amount (LKR)</div>
@@ -171,17 +309,26 @@ export default function NewJournalPage() {
             {lines.map((line, idx) => (
               <div
                 key={idx}
-                className="grid grid-cols-1 gap-3 rounded-xl border border-[#e8efeb] bg-[#fafcfb] p-3 md:grid-cols-12 md:items-center md:border-0 md:bg-transparent md:p-0"
+                role="group"
+                aria-label={`Line ${idx + 1}`}
+                className="grid grid-cols-1 gap-3 rounded-xl border border-[#e8efeb] bg-[#fafcfb] p-3 @4xl/journal:grid-cols-12 @4xl/journal:items-center @4xl/journal:border-0 @4xl/journal:bg-transparent @4xl/journal:p-0"
               >
-                <div className="md:col-span-5">
-                  <label className="mb-1 block text-[11px] font-semibold text-[#5c6f64] md:hidden">
+                <div className="text-xs font-bold @4xl/journal:hidden">
+                  Line {idx + 1}
+                </div>
+                <div className="@4xl/journal:col-span-5">
+                  <label className="mb-1 block text-[11px] font-semibold text-[#5c6f64] @4xl/journal:hidden">
                     Account
                   </label>
                   <CustomSelect
+                    ariaLabel={`Account for line ${idx + 1}`}
+                    variant="form"
                     value={line.account_id}
                     onChange={(val) =>
                       setLines((prev) =>
-                        prev.map((l, i) => (i === idx ? { ...l, account_id: val } : l))
+                        prev.map((l, i) =>
+                          i === idx ? { ...l, account_id: val } : l,
+                        ),
                       )
                     }
                     options={[
@@ -193,20 +340,25 @@ export default function NewJournalPage() {
                     ]}
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-3 md:col-span-4 md:grid-cols-4">
-                  <div className="md:col-span-2">
-                    <label className="mb-1 block text-[11px] font-semibold text-[#5c6f64] md:hidden">
+                <div className="grid grid-cols-1 @sm/journal:grid-cols-2 gap-3 @4xl/journal:col-span-4 @4xl/journal:grid-cols-4">
+                  <div className="@4xl/journal:col-span-2">
+                    <label className="mb-1 block text-[11px] font-semibold text-[#5c6f64] @4xl/journal:hidden">
                       Type
                     </label>
                     <CustomSelect
+                      ariaLabel={`Type for line ${idx + 1}`}
+                      variant="form"
                       value={line.debit_credit}
                       onChange={(val) =>
                         setLines((prev) =>
                           prev.map((l, i) =>
                             i === idx
-                              ? { ...l, debit_credit: val as "debit" | "credit" }
-                              : l
-                          )
+                              ? {
+                                  ...l,
+                                  debit_credit: val as "debit" | "credit",
+                                }
+                              : l,
+                          ),
                         )
                       }
                       options={[
@@ -215,11 +367,17 @@ export default function NewJournalPage() {
                       ]}
                     />
                   </div>
-                  <div className="md:col-span-2">
-                    <label className="mb-1 block text-[11px] font-semibold text-[#5c6f64] md:hidden">
+                  <div className="@4xl/journal:col-span-2">
+                    <label
+                      htmlFor={`amount-${idx}`}
+                      className="mb-1 block text-[11px] font-semibold text-[#5c6f64] @4xl/journal:hidden"
+                    >
                       Amount (LKR)
                     </label>
                     <Input
+                      id={`amount-${idx}`}
+                      aria-label={`Amount (LKR) for line ${idx + 1}`}
+                      className="tabular-nums"
                       type="number"
                       step="0.01"
                       min="0.01"
@@ -228,33 +386,44 @@ export default function NewJournalPage() {
                       value={line.amount}
                       onChange={(e) =>
                         setLines((prev) =>
-                          prev.map((l, i) => (i === idx ? { ...l, amount: e.target.value } : l))
+                          prev.map((l, i) =>
+                            i === idx ? { ...l, amount: e.target.value } : l,
+                          ),
                         )
                       }
                     />
                   </div>
                 </div>
-                <div className="md:col-span-2">
-                  <label className="mb-1 block text-[11px] font-semibold text-[#5c6f64] md:hidden">
+                <div className="@4xl/journal:col-span-2">
+                  <label
+                    htmlFor={`memo-${idx}`}
+                    className="mb-1 block text-[11px] font-semibold text-[#5c6f64] @4xl/journal:hidden"
+                  >
                     Line memo (optional)
                   </label>
                   <Input
+                    id={`memo-${idx}`}
+                    aria-label={`Line memo (optional) for line ${idx + 1}`}
                     placeholder="Optional memo"
                     value={line.description}
                     onChange={(e) =>
                       setLines((prev) =>
-                        prev.map((l, i) => (i === idx ? { ...l, description: e.target.value } : l))
+                        prev.map((l, i) =>
+                          i === idx ? { ...l, description: e.target.value } : l,
+                        ),
                       )
                     }
                   />
                 </div>
-                <div className="flex justify-end md:col-span-1">
+                <div className="flex justify-end @4xl/journal:col-span-1">
                   {lines.length > 2 && (
                     <button
                       type="button"
-                      onClick={() => setLines((prev) => prev.filter((_, i) => i !== idx))}
+                      onClick={() =>
+                        setLines((prev) => prev.filter((_, i) => i !== idx))
+                      }
                       aria-label={`Remove line ${idx + 1}`}
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#829089] hover:bg-[#fdf2f4] hover:text-[#a32035]"
+                      className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-[#829089] hover:bg-[#fdf2f4] hover:text-[#a32035]"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
@@ -270,30 +439,36 @@ export default function NewJournalPage() {
               <div>
                 <span className="text-[#6b7d73]">Total Debits: </span>
                 <span className="font-mono font-bold text-[#16261e]">
-                  {formatLKR(totalDebits.toFixed(2))}
+                  {financialValue(centsToDecimal(debitCents))}
                 </span>
               </div>
               <div>
                 <span className="text-[#6b7d73]">Total Credits: </span>
                 <span className="font-mono font-bold text-[#16261e]">
-                  {formatLKR(totalCredits.toFixed(2))}
+                  {financialValue(centsToDecimal(creditCents))}
                 </span>
               </div>
-              {!isBalanced && totalDebits + totalCredits > 0 && (
+              {!isBalanced &&
+                centsCompare(centsAdd(debitCents, creditCents), "0") > 0 && (
                 <div>
                   <span className="text-[#a32035]">Difference: </span>
                   <span className="font-mono font-bold text-[#a32035]">
-                    {formatLKR(difference.toFixed(2))}
+                    {financialValue(centsToDecimal(differenceCents))}
                   </span>
                 </div>
               )}
             </div>
             <div
+              role="status"
               className={`inline-flex items-center gap-1.5 font-semibold ${
                 isBalanced ? "text-[#07865e]" : "text-[#a32035]"
               }`}
             >
-              {isBalanced ? <CheckCircle2 className="h-4 w-4" /> : <Scale className="h-4 w-4" />}
+              {isBalanced ? (
+                <CheckCircle2 className="h-4 w-4" />
+              ) : (
+                <Scale className="h-4 w-4" />
+              )}
               {isBalanced ? "Balanced" : "Out of balance"}
             </div>
           </div>
@@ -305,7 +480,10 @@ export default function NewJournalPage() {
                 Cancel
               </Button>
             </Link>
-            <Button type="submit" disabled={!isBalanced || createMutation.isPending}>
+            <Button
+              type="submit"
+              disabled={!isBalanced || createMutation.isPending}
+            >
               {createMutation.isPending ? "Saving..." : "Save draft"}
             </Button>
           </div>

@@ -106,10 +106,12 @@ export function listWorkspaceInvoices(
 
 export function listWorkspaceTransactions(
   accessToken: string,
-  params?: PageQuery
+  params?: PageQuery & { book?: CreateTransactionPayload["book_type"] }
 ): Promise<{ transactions: WorkspaceTransactionItem[]; pagination?: PageMeta }> {
+  const query = new URLSearchParams(buildPageQuery(params));
+  if (params?.book) query.set("book", params.book);
   return apiFetch<{ transactions: WorkspaceTransactionItem[]; pagination?: PageMeta }>(
-    `/api/v1/transactions${buildPageQuery(params)}`,
+    `/api/v1/transactions${query.size ? "?" + query : ""}`,
     {
       accessToken,
       authScope: "workspace",

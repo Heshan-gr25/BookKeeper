@@ -255,3 +255,14 @@ export const journalEntrySchema = z
   );
 
 export type JournalEntryFormValues = z.infer<typeof journalEntrySchema>;
+
+export const transactionDraftSchema = z.object({
+  transaction_date: z.string().min(1, "Select a transaction date."),
+  reference: z.string().trim(),
+  description: z.string().trim().min(1, "Enter a description."),
+  debit_account_id: z.string().min(1, "Choose a debit account."),
+  credit_account_id: z.string().min(1, "Choose a credit account."),
+  amount: z.string().min(1, "Enter a positive amount with up to two decimal places."),
+}).refine(entry => entry.debit_account_id !== entry.credit_account_id, {
+  message: "Debit and credit accounts must be different.",
+});

@@ -1,0 +1,103 @@
+import { useMemo, useState } from "react";
+import { CustomSelect } from "@/components/ui/custom-select";
+import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
+import { StatusBadge } from "@/components/ui/primitives";
+import { bookLabel, compareAmounts, financialValue } from "@/features/workspace/branch-books";
+import type { WorkspaceTransactionItem as Entry } from "@/lib/api/types";
+import type { ReactNode } from "react";
+
+const reference = (entry: Entry) => entry.reference || entry.id.slice(0, 8);
+const amount = (entry: Entry) => <strong className="tabular-nums">{financialValue(entry.amount)}</strong>;
+
+const columns: DataTableColumn<Entry & { amountRank: number }>[] = [
+  {
+    accessorKey: "reference",
+    header: "Reference",
+    cell: ({ row }) => <strong>{reference(row.original)}</strong>,
+  },
+  { accessorKey: "transaction_date", header: "Date" },
+  { accessorKey: "description", header: "Description" },
+  { accessorKey: "book_type", header: "Book", cell: ({ row }) => bookLabel(row.original.book_type) },
+  {
+    accessorKey: "amountRank",
+    header: "Amount",
+    align: "right",
+    cell: ({ row }) => amount(row.original),
+  },
+  { accessorKey: "state", header: "Status", cell: ({ row }) => <StatusBadge status={row.original.state} /> },
+];
+
+export function TransactionRecords({
+  entries,
+  action,
+}: {
+  entries: Entry[];
+  action?: (entry: Entry) => ReactNode;
+}) {
+  const [order, setOrder] = useState("Default order");
+  const ranked = useMemo(() => {
+    const sorted = [...new Set(entries.map((entry) => entry.amount))].sort(compareAmounts);
+    const ranks = new Map(sorted.map((value, index) => [value, index]));
+    return entries.map((entry) => ({ ...entry, amountRank: ranks.get(entry.amount) ?? sorted.length }));
+  }, [entries]);
+  const mobile =
+    order === "Default order"
+      ? ranked
+      : [...ranked].sort((a, b) =>
+          order === "Lowest first" ? a.amountRank - b.amountRank : b.amountRank - a.amountRank,
+        );
+  return (
+    <div className="@container/records min-w-0 [overflow-wrap:anywhere]">
+      <div className="hidden @4xl/records:block [&_td]:max-w-64 [&_td:nth-child(2)]:whitespace-nowrap [&_td:nth-child(5)]:whitespace-nowrap [&_td:nth-child(5)]:max-w-none">
+        <p className="mb-2 text-xs">Column sorting applies to this page.</p>
+        <DataTable
+          columns={
+            action
+              ? [
+                  ...columns,
+                  {
+                    id: "actions",
+                    header: "Actions",
+                    cell: ({ row }) => action(row.original),
+                  },
+                ]
+              : columns
+          }
+          data={ranked}
+          pageSize={entries.length}
+        />
+      </div>
+      {entries.length > 1 && (
+        <div className="space-y-1 text-sm @4xl/records:hidden">
+          Sort amount on this page
+          <CustomSelect
+            ariaLabel="Sort amount on this page"
+            variant="form"
+            value={order}
+            options={["Default order", "Lowest first", "Highest first"]}
+            onChange={setOrder}
+          />
+        </div>
+      )}
+      <ul className="divide-y divide-(--line) @4xl/records:hidden">
+        {mobile.map((entry) => (
+          <li key={entry.id} className="space-y-2 py-4 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <strong>{reference(entry)}</strong>
+              <time dateTime={entry.transaction_date}>{entry.transaction_date}</time>
+            </div>
+            <p>{entry.description}</p>
+            <div className="flex flex-wrap justify-between gap-2">
+              <span>{bookLabel(entry.book_type)}</span>
+              {amount(entry)}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <StatusBadge status={entry.state} />
+              {action?.(entry)}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

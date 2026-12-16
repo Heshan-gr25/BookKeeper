@@ -2,18 +2,32 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Plus, Receipt, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { Plus, Receipt, Trash2 } from "lucide-react";
+import { useRef, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import {
   useCreateWorkspaceInvoiceMutation,
   useWorkspaceCustomers,
+  useWorkspaceSubscription,
 } from "@/hooks/use-workspace-queries";
 import { Button, Card, Input, PageHeader } from "@/components/ui/primitives";
 import { CustomSelect } from "@/components/ui/custom-select";
-import { formatLKR } from "@/components/admin/admin-types";
+import {
+  centsToDecimal,
+  decimalToCents,
+  draftAmount,
+  financialValue,
+  taxPercentToBasisPoints,
+  normalizePaymentAmount,
+  taxPercentDecimal,
+  centsAdd,
+  centsMultiply,
+  centsForTax,
+} from "@/features/workspace/branch-books";
+import { getWorkspaceAccessMessage, getWorkspaceAccessState } from "@/lib/subscription-access";
 
 type DraftInvoiceLine = {
+  key: number;
   description: string;
   quantity: string;
   unit_price: string;
@@ -22,47 +36,120 @@ type DraftInvoiceLine = {
 
 export default function NewInvoicePage() {
   const router = useRouter();
-  const { accessToken } = useWorkspaceSession();
+  const { accessToken, user } = useWorkspaceSession();
+  const canWrite =
+    (user?.permissions?.includes("sales:write") ||
+      user?.permissions?.includes("journal:write")) ??
+    false;
+  const subscription = useWorkspaceSubscription(accessToken);
+  const access = getWorkspaceAccessState(
+    subscription.data,
+    subscription.error,
+    subscription.isPending,
+  );
 
   const [customerId, setCustomerId] = useState("");
   const [invoiceNumber, setInvoiceNumber] = useState("");
-  const [invoiceDate, setInvoiceDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [invoiceDate, setInvoiceDate] = useState(() =>
+    new Date().toISOString().slice(0, 10),
+  );
   const [dueDate, setDueDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() + 30);
     return d.toISOString().slice(0, 10);
   });
+  const sequence = useRef(1);
   const [lines, setLines] = useState<DraftInvoiceLine[]>([
-    { description: "", quantity: "1", unit_price: "", tax_rate: "0" },
+    { key: 0, description: "", quantity: "1", unit_price: "", tax_rate: "0" },
   ]);
   const [error, setError] = useState<string | null>(null);
 
-  const customersQuery = useWorkspaceCustomers(accessToken, { limit: 200, offset: 0 });
+  const customersQuery = useWorkspaceCustomers(accessToken, {
+    limit: 200,
+    offset: 0,
+  });
   const createMutation = useCreateWorkspaceInvoiceMutation(accessToken);
 
-  const activeCustomers = (customersQuery.data?.customers ?? []).filter((c) => c.is_active);
+  const activeCustomers = (customersQuery.data?.customers ?? []).filter(
+    (c) => c.is_active,
+  );
 
   const totals = lines.reduce(
     (acc, line) => {
-      const qty = parseFloat(line.quantity) || 0;
-      const unit = parseFloat(line.unit_price) || 0;
-      const taxPct = parseFloat(line.tax_rate) || 0;
-      const sub = qty * unit;
-      const tax = sub * (taxPct / 100);
+      const quantity = /^\d+$/.test(line.quantity) ? line.quantity : "0";
+      const unit = draftAmount(line.unit_price);
+      const unitCents = decimalToCents(unit);
+      const subtotalCents = centsMultiply(unitCents, quantity);
+      const taxBasisPoints = taxPercentToBasisPoints(line.tax_rate);
+      const taxCents =
+        taxBasisPoints === null
+          ? "0"
+          : centsForTax(subtotalCents, taxBasisPoints);
       return {
-        subtotal: acc.subtotal + sub,
-        tax: acc.tax + tax,
-        total: acc.total + sub + tax,
+        subtotalCents: centsAdd(acc.subtotalCents, subtotalCents),
+        taxCents: centsAdd(acc.taxCents, taxCents),
       };
     },
-    { subtotal: 0, tax: 0, total: 0 }
+    { subtotalCents: "0", taxCents: "0" },
   );
+  const totalCents = centsAdd(totals.subtotalCents, totals.taxCents);
+
+  if (subscription.isPending) {
+    return (
+      <div className="mx-auto min-w-0 max-w-5xl">
+        <PageHeader
+          title="New invoice"
+          subtitle="Checking workspace access."
+          backHref="/invoices"
+          backLabel="Back to Invoices"
+        />
+        <p role="status">Checking workspace access…</p>
+      </div>
+    );
+  }
+  if (!access.canWrite || !canWrite) {
+    return (
+      <div className="mx-auto min-w-0 max-w-5xl space-y-5">
+        <PageHeader
+          title="New invoice"
+          subtitle="This action is not available for the current account."
+          backHref="/invoices"
+          backLabel="Back to Invoices"
+        />
+        <Card role="alert">
+          {getWorkspaceAccessMessage(access) ||
+            "You do not have permission to create invoices."}
+        </Card>
+      </div>
+    );
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (createMutation.isPending) return;
     setError(null);
     if (!customerId) {
       setError("Select a customer for this invoice.");
+      return;
+    }
+    const normalizedLines = lines.map((line) => ({
+      ...line,
+      unitPrice: normalizePaymentAmount(line.unit_price),
+      taxRate: taxPercentDecimal(line.tax_rate),
+    }));
+    if (
+      normalizedLines.some(
+        (line) =>
+          !line.description.trim() ||
+          !/^\d+$/.test(line.quantity) ||
+          Number(line.quantity) < 1 ||
+          !line.unitPrice ||
+          line.taxRate === null,
+      )
+    ) {
+      setError(
+        "Check each line: description, quantity, unit price and tax rate are required.",
+      );
       return;
     }
     try {
@@ -71,21 +158,23 @@ export default function NewInvoicePage() {
         invoice_number: invoiceNumber.trim(),
         invoice_date: invoiceDate,
         due_date: dueDate,
-        lines: lines.map((l) => ({
+        lines: normalizedLines.map((l) => ({
           description: l.description.trim(),
-          quantity: l.quantity || "1",
-          unit_price: Number(l.unit_price || 0).toFixed(2),
-          tax_rate: l.tax_rate || "0",
+          quantity: l.quantity,
+          unit_price: l.unitPrice!,
+          tax_rate: l.taxRate!,
         })),
       });
       router.push("/invoices");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create invoice.");
+      setError(
+        err instanceof Error ? err.message : "Could not create invoice.",
+      );
     }
   };
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5 pb-24 md:pb-8">
+    <div className="@container/invoice mx-auto min-w-0 max-w-5xl [overflow-wrap:anywhere] [&_input]:min-h-11 [&_input]:min-w-0 [&_input]:scroll-mb-24 [&_.bk-select-trigger]:min-h-11! [&_.bk-select-menu]:min-w-full! [&_.bk-select-menu]:w-full! [&_.bk-select-option-label]:whitespace-normal! space-y-5 pb-24 md:pb-8">
       <PageHeader
         title="New invoice"
         subtitle="Create a customer invoice with line items, tax calculations, and payment terms."
@@ -94,28 +183,68 @@ export default function NewInvoicePage() {
       />
 
       {error && (
-        <Card className="border-[#f3c6cc] bg-[#fdf2f4] py-2.5 text-xs font-medium text-[#a32035]">
+        <Card
+          role="alert"
+          className="border-[#f3c6cc] bg-[#fdf2f4] py-2.5 text-xs font-medium text-[#a32035]"
+        >
           {error}
         </Card>
       )}
 
       <form onSubmit={handleSubmit} className="space-y-5">
         <Card className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <h2 className="text-sm font-bold">Invoice details</h2>
+          <p className="text-xs">Fields marked * are required.</p>
+          {customersQuery.isError ? (
+            <div role="alert" className="text-sm">
+              Could not load customers.{" "}
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => void customersQuery.refetch()}
+              >
+                Retry
+              </Button>
+            </div>
+          ) : (
+            <p role="status" className="text-xs">
+              {customersQuery.isPending
+                ? "Loading customers…"
+                : !activeCustomers.length
+                  ? "No active customers in these results."
+                  : customersQuery.data?.pagination?.has_more
+                    ? "Showing active customers from the first 200 records."
+                    : null}
+            </p>
+          )}
+          <div className="grid gap-4 @lg/invoice:grid-cols-2">
             <div className="sm:col-span-2 lg:col-span-1">
-              <label className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Customer</label>
+              <label className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
+                Customer *
+              </label>
               <CustomSelect
+                ariaLabel="Customer"
+                variant="form"
                 value={customerId}
                 onChange={setCustomerId}
                 options={[
                   { value: "", label: "Select customer..." },
-                  ...activeCustomers.map((c) => ({ value: c.id, label: `${c.code} · ${c.name}` })),
+                  ...activeCustomers.map((c) => ({
+                    value: c.id,
+                    label: `${c.code} · ${c.name}`,
+                  })),
                 ]}
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Invoice #</label>
+              <label
+                className="mb-1.5 block text-xs font-semibold text-[#4a5c53]"
+                htmlFor="invoiceNumber"
+              >
+                Invoice # *
+              </label>
               <Input
+                id="invoiceNumber"
                 required
                 value={invoiceNumber}
                 onChange={(e) => setInvoiceNumber(e.target.value)}
@@ -123,8 +252,14 @@ export default function NewInvoicePage() {
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Issued</label>
+              <label
+                className="mb-1.5 block text-xs font-semibold text-[#4a5c53]"
+                htmlFor="invoiceDate"
+              >
+                Issued *
+              </label>
               <Input
+                id="invoiceDate"
                 type="date"
                 required
                 value={invoiceDate}
@@ -132,8 +267,14 @@ export default function NewInvoicePage() {
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Due date</label>
+              <label
+                className="mb-1.5 block text-xs font-semibold text-[#4a5c53]"
+                htmlFor="dueDate"
+              >
+                Due date *
+              </label>
               <Input
+                id="dueDate"
                 type="date"
                 required
                 value={dueDate}
@@ -144,20 +285,31 @@ export default function NewInvoicePage() {
         </Card>
 
         <Card className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center gap-3 justify-between">
             <div>
-              <h2 className="text-sm font-bold text-[#16261e]">Line items</h2>
-              <p className="text-xs text-[#6b7d73]">Add products or services billed on this invoice.</p>
+              <h2 className="text-sm font-bold text-[#16261e]">
+                Line items · {lines.length}
+              </h2>
+              <p className="text-xs text-[#6b7d73]">
+                Add products or services billed on this invoice.
+              </p>
             </div>
             <Button
               type="button"
               variant="secondary"
-              onClick={() =>
+              onClick={() => {
+                const key = sequence.current++;
                 setLines((prev) => [
                   ...prev,
-                  { description: "", quantity: "1", unit_price: "", tax_rate: "0" },
-                ])
-              }
+                  {
+                    key,
+                    description: "",
+                    quantity: "1",
+                    unit_price: "",
+                    tax_rate: "0",
+                  },
+                ]);
+              }}
             >
               <Plus className="mr-1.5 h-3.5 w-3.5" />
               Add line
@@ -165,7 +317,7 @@ export default function NewInvoicePage() {
           </div>
 
           {/* Desktop header */}
-          <div className="hidden grid-cols-12 gap-3 border-b border-[#e8efeb] pb-2 text-[11px] font-semibold uppercase tracking-wide text-[#7c8982] md:grid">
+          <div className="hidden grid-cols-12 gap-3 border-b border-[#e8efeb] pb-2 text-[11px] font-semibold uppercase tracking-wide text-[#7c8982] @4xl/invoice:grid">
             <div className="col-span-5">Item / Service</div>
             <div className="col-span-2">Qty</div>
             <div className="col-span-2">Unit price (LKR)</div>
@@ -176,30 +328,47 @@ export default function NewInvoicePage() {
           <div className="space-y-3">
             {lines.map((line, idx) => (
               <div
-                key={idx}
-                className="grid grid-cols-1 gap-3 rounded-xl border border-[#e8efeb] bg-[#fafcfb] p-3 md:grid-cols-12 md:items-center md:border-0 md:bg-transparent md:p-0"
+                key={line.key}
+                role="group"
+                aria-label={`Invoice line ${idx + 1}`}
+                className="grid grid-cols-1 gap-3 rounded-xl border border-[#e8efeb] bg-[#fafcfb] p-3 @4xl/invoice:grid-cols-12 @4xl/invoice:items-center @4xl/invoice:border-0 @4xl/invoice:bg-transparent @4xl/invoice:p-0"
               >
-                <div className="md:col-span-5">
-                  <label className="mb-1 block text-[11px] font-semibold text-[#5c6f64] md:hidden">
-                    Item or service
+                <strong className="@4xl/invoice:hidden text-xs">
+                  Line {idx + 1}
+                </strong>
+                <div className="@4xl/invoice:col-span-5">
+                  <label
+                    className="mb-1 block text-[11px] font-semibold text-[#5c6f64] @4xl/invoice:hidden"
+                    htmlFor={`description-${line.key}`}
+                  >
+                    Item or service *
                   </label>
                   <Input
+                    id={`description-${line.key}`}
+                    aria-label={`Item or service for line ${idx + 1}`}
                     required
                     placeholder="Item or service description"
                     value={line.description}
                     onChange={(e) =>
                       setLines((prev) =>
-                        prev.map((l, i) => (i === idx ? { ...l, description: e.target.value } : l))
+                        prev.map((l, i) =>
+                          i === idx ? { ...l, description: e.target.value } : l,
+                        ),
                       )
                     }
                   />
                 </div>
-                <div className="grid grid-cols-3 gap-2.5 md:col-span-6 md:grid-cols-6">
-                  <div className="md:col-span-2">
-                    <label className="mb-1 block text-[11px] font-semibold text-[#5c6f64] md:hidden">
-                      Qty
+                <div className="grid grid-cols-1 @sm/invoice:grid-cols-3 gap-2.5 @4xl/invoice:col-span-6 @4xl/invoice:grid-cols-6">
+                  <div className="@4xl/invoice:col-span-2">
+                    <label
+                      className="mb-1 block text-[11px] font-semibold text-[#5c6f64] @4xl/invoice:hidden"
+                      htmlFor={`quantity-${line.key}`}
+                    >
+                      Qty *
                     </label>
                     <Input
+                      id={`quantity-${line.key}`}
+                      aria-label={`Qty for line ${idx + 1}`}
                       type="number"
                       step="1"
                       min="1"
@@ -208,16 +377,23 @@ export default function NewInvoicePage() {
                       value={line.quantity}
                       onChange={(e) =>
                         setLines((prev) =>
-                          prev.map((l, i) => (i === idx ? { ...l, quantity: e.target.value } : l))
+                          prev.map((l, i) =>
+                            i === idx ? { ...l, quantity: e.target.value } : l,
+                          ),
                         )
                       }
                     />
                   </div>
-                  <div className="md:col-span-2">
-                    <label className="mb-1 block text-[11px] font-semibold text-[#5c6f64] md:hidden">
-                      Unit LKR
+                  <div className="@4xl/invoice:col-span-2">
+                    <label
+                      className="mb-1 block text-[11px] font-semibold text-[#5c6f64] @4xl/invoice:hidden"
+                      htmlFor={`unit_price-${line.key}`}
+                    >
+                      Unit LKR *
                     </label>
                     <Input
+                      id={`unit_price-${line.key}`}
+                      aria-label={`Unit LKR for line ${idx + 1}`}
                       type="number"
                       step="0.01"
                       min="0"
@@ -226,16 +402,25 @@ export default function NewInvoicePage() {
                       value={line.unit_price}
                       onChange={(e) =>
                         setLines((prev) =>
-                          prev.map((l, i) => (i === idx ? { ...l, unit_price: e.target.value } : l))
+                          prev.map((l, i) =>
+                            i === idx
+                              ? { ...l, unit_price: e.target.value }
+                              : l,
+                          ),
                         )
                       }
                     />
                   </div>
-                  <div className="md:col-span-2">
-                    <label className="mb-1 block text-[11px] font-semibold text-[#5c6f64] md:hidden">
+                  <div className="@4xl/invoice:col-span-2">
+                    <label
+                      className="mb-1 block text-[11px] font-semibold text-[#5c6f64] @4xl/invoice:hidden"
+                      htmlFor={`tax_rate-${line.key}`}
+                    >
                       Tax %
                     </label>
                     <Input
+                      id={`tax_rate-${line.key}`}
+                      aria-label={`Tax % for line ${idx + 1}`}
                       type="number"
                       step="0.01"
                       min="0"
@@ -243,19 +428,23 @@ export default function NewInvoicePage() {
                       value={line.tax_rate}
                       onChange={(e) =>
                         setLines((prev) =>
-                          prev.map((l, i) => (i === idx ? { ...l, tax_rate: e.target.value } : l))
+                          prev.map((l, i) =>
+                            i === idx ? { ...l, tax_rate: e.target.value } : l,
+                          ),
                         )
                       }
                     />
                   </div>
                 </div>
-                <div className="flex justify-end md:col-span-1">
+                <div className="flex justify-end @4xl/invoice:col-span-1">
                   {lines.length > 1 && (
                     <button
                       type="button"
-                      onClick={() => setLines((prev) => prev.filter((_, i) => i !== idx))}
+                      onClick={() =>
+                        setLines((prev) => prev.filter((_, i) => i !== idx))
+                      }
                       aria-label={`Remove line ${idx + 1}`}
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#829089] hover:bg-[#fdf2f4] hover:text-[#a32035]"
+                      className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-[#829089] hover:bg-[#fdf2f4] hover:text-[#a32035]"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
@@ -265,27 +454,27 @@ export default function NewInvoicePage() {
             ))}
           </div>
 
-          {/* Totals Summary */}
+          <h3 className="text-sm font-semibold">Draft totals</h3>
           <div className="flex flex-col items-end gap-1.5 rounded-xl border border-[#e4ebe7] bg-[#f5f8f6] px-4 py-3 text-xs">
-            <div className="flex w-full max-w-[260px] justify-between text-[#5c6f64]">
+            <div className="flex flex-wrap gap-x-3 w-full max-w-[260px] tabular-nums justify-between text-[#5c6f64]">
               <span>Subtotal</span>
               <span className="font-mono font-semibold text-[#16261e]">
-                {formatLKR(totals.subtotal.toFixed(2))}
+                {financialValue(centsToDecimal(totals.subtotalCents))}
               </span>
             </div>
-            <div className="flex w-full max-w-[260px] justify-between text-[#5c6f64]">
+            <div className="flex flex-wrap gap-x-3 w-full max-w-[260px] tabular-nums justify-between text-[#5c6f64]">
               <span>Tax</span>
               <span className="font-mono font-semibold text-[#16261e]">
-                {formatLKR(totals.tax.toFixed(2))}
+                {financialValue(centsToDecimal(totals.taxCents))}
               </span>
             </div>
-            <div className="mt-1 flex w-full max-w-[260px] justify-between border-t border-[#d6e2dc] pt-1.5 text-sm font-bold text-[#16261e]">
+            <div className="mt-1 flex flex-wrap gap-x-3 w-full max-w-[260px] tabular-nums justify-between border-t border-[#d6e2dc] pt-1.5 text-sm font-bold text-[#16261e]">
               <span className="inline-flex items-center gap-1.5">
                 <Receipt className="h-4 w-4 text-[#07865e]" />
                 Total
               </span>
               <span className="font-mono text-[#056b4b]">
-                {formatLKR(totals.total.toFixed(2))}
+                {financialValue(centsToDecimal(totalCents))}
               </span>
             </div>
           </div>
@@ -298,7 +487,9 @@ export default function NewInvoicePage() {
               </Button>
             </Link>
             <Button type="submit" disabled={createMutation.isPending}>
-              {createMutation.isPending ? "Creating..." : "Create draft invoice"}
+              {createMutation.isPending
+                ? "Creating..."
+                : "Create draft invoice"}
             </Button>
           </div>
         </Card>
@@ -310,7 +501,11 @@ export default function NewInvoicePage() {
               Cancel
             </Button>
           </Link>
-          <Button type="submit" disabled={createMutation.isPending} className="h-11 flex-1">
+          <Button
+            type="submit"
+            disabled={createMutation.isPending}
+            className="h-11 flex-1"
+          >
             {createMutation.isPending ? "Creating..." : "Create draft"}
           </Button>
         </div>

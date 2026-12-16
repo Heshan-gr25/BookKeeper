@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   approveWorkspaceApproval,
   approveWorkspaceJournal,
@@ -27,6 +27,7 @@ import {
   listWorkspaceInvoices,
   listWorkspaceJournals,
   getWorkspaceSubscription,
+  getCashFlowReport,
   listWorkspaceTenants,
   listWorkspaceTransactions,
   listWorkspaceUsers,
@@ -87,15 +88,29 @@ export function useWorkspaceInvoices(accessToken: string | null, params?: PageQu
   });
 }
 
-export function useWorkspaceTransactions(accessToken: string | null, params?: PageQuery) {
+export function useWorkspaceTransactions(accessToken: string | null, params?: Parameters<typeof listWorkspaceTransactions>[1], scope?: string) {
   return useQuery({
-    queryKey: workspaceKeys.transactions(params),
+    queryKey: [...workspaceKeys.transactions(params), scope],
     queryFn: () => listWorkspaceTransactions(accessToken!, params),
     enabled: Boolean(accessToken),
   });
 }
 
-export  function useWorkspaceApprovals(accessToken: string | null, enabled = true, branchId?: string) {
+export function usePendingJournalCount(token: string | null, scope: string) {
+  return useQuery({
+    queryKey: [...workspaceKeys.all, "journals", "pending-count", scope],
+    queryFn: token ? () => listWorkspaceJournals(token, {status: "pending_approval", limit: 1, offset: 0}) : skipToken,
+  });
+}
+
+export function usePostedBookFlow(token: string | null, scope: string, from: string, to: string) {
+  return useQuery({
+    queryKey: [...workspaceKeys.all, "posted-flow", scope, from, to],
+    queryFn: token ? () => getCashFlowReport(token, from, to) : skipToken,
+  });
+}
+
+export function useWorkspaceApprovals(accessToken: string | null, enabled = true, branchId?: string) {
   return useQuery({
     queryKey: [...workspaceKeys.approvals(), branchId],
     queryFn: () => listWorkspaceApprovals(accessToken!, branchId),
@@ -126,6 +141,7 @@ function useWorkspaceWorkflowMutation<TVariables, TResult>(
     },
     onSuccess: async () => {
       await Promise.all([
+        queryClient.invalidateQueries({ queryKey: workspaceKeys.all }),
         queryClient.invalidateQueries({ queryKey: workspaceKeys.approvals() }),
         queryClient.invalidateQueries({ queryKey: workspaceKeys.journals() }),
       ]);

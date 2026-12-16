@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Download, Plus, Search } from "lucide-react";
+import { Download, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import {
@@ -12,23 +12,36 @@ import {
 } from "@/hooks/use-workspace-queries";
 import { downloadWorkspaceInvoicePDF } from "@/lib/api/workspace";
 import type { WorkspaceInvoiceItem } from "@/lib/api/types";
-import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
-import { Button, Card, Input, PageHeader, StatusBadge } from "@/components/ui/primitives";
-import { CustomSelect } from "@/components/ui/custom-select";
-import { formatLKR } from "@/components/admin/admin-types";
+import { Register } from "@/components/branch/register";
+import { PaymentDialog } from "@/components/branch/payment-dialog";
+import { useLedgerFilters } from "@/components/branch/ledger-records";
+import type { DataTableColumn } from "@/components/ui/data-table";
+import {
+  Button,
+  Card,
+  PageHeader,
+  StatusBadge,
+} from "@/components/ui/primitives";
+
+import { financialValue } from "@/features/workspace/branch-books";
 
 const PAGE_SIZE = 25;
 
 export default function InvoicesPage() {
   const { accessToken, user } = useWorkspaceSession();
   const perms = user?.permissions ?? [];
-  const canWrite = perms.includes("sales:write") || perms.includes("journal:write");
+  const canWrite =
+    perms.includes("sales:write") || perms.includes("journal:write");
   const canPay = canWrite || perms.includes("cashbook:write");
 
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
-  const [offset, setOffset] = useState(0);
-  const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const filters = useLedgerFilters();
+  const { offset, search, status: statusFilter } = filters;
+  const [feedback, setFeedback] = useState<{
+    kind: "ok" | "err";
+    text: string;
+  } | null>(null);
+  const [paymentInvoice, setPaymentInvoice] =
+    useState<WorkspaceInvoiceItem | null>(null);
 
   const query = useWorkspaceInvoices(accessToken, {
     limit: PAGE_SIZE,
@@ -41,7 +54,8 @@ export default function InvoicesPage() {
   const cancelMutation = useCancelWorkspaceInvoiceMutation(accessToken);
   const payMutation = useRecordWorkspaceInvoicePaymentMutation(accessToken);
 
-  const busy = sendMutation.isPending || cancelMutation.isPending || payMutation.isPending;
+  const busy =
+    sendMutation.isPending || cancelMutation.isPending || payMutation.isPending;
 
   const runAction = async (okText: string, fn: () => Promise<unknown>) => {
     setFeedback(null);
@@ -72,26 +86,53 @@ export default function InvoicesPage() {
         ),
       },
       { accessorKey: "customer_name", header: "Customer" },
-      { accessorKey: "invoice_date", header: "Issued" },
-      { accessorKey: "due_date", header: "Due" },
+      { accessorKey: "invoice_date", header: "Invoice date" },
+      {
+        accessorKey: "due_date",
+        header: "Due date",
+        cell: ({ row }) => row.original.due_date || "Unavailable",
+      },
       {
         accessorKey: "total_amount",
+        align: "right",
         header: "Total",
         cell: ({ row }) => (
-          <span className="font-mono text-xs">{formatLKR(row.original.total_amount)}</span>
+          <span className="font-mono text-xs">
+            {financialValue(row.original.total_amount)}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "paid_amount",
+        header: "Paid",
+        align: "right",
+        cell: ({ row }) => (
+          <span className="font-mono text-xs">
+            {financialValue(row.original.paid_amount)}
+          </span>
         ),
       },
       {
         accessorKey: "outstanding",
+        align: "right",
         header: "Outstanding",
         cell: ({ row }) => (
-          <span className="font-mono text-xs">{formatLKR(row.original.outstanding)}</span>
+          <span className="font-mono text-xs">
+            {financialValue(row.original.outstanding)}
+          </span>
         ),
       },
       {
         accessorKey: "status",
         header: "Status",
-        cell: ({ row }) => <StatusBadge status={row.original.status} />,
+        cell: ({ row }) => (
+          <>
+            <StatusBadge status={row.original.status} />
+            {row.original.status === "partial" && (
+              <span className="block text-xs">Partially paid</span>
+            )}
+          </>
+        ),
       },
       {
         id: "actions",
@@ -105,8 +146,9 @@ export default function InvoicesPage() {
                   type="button"
                   disabled={busy}
                   onClick={() =>
-                    runAction(`Invoice ${inv.invoice_number} marked as sent.`, () =>
-                      sendMutation.mutateAsync(inv.id)
+                    runAction(
+                      `Invoice ${inv.invoice_number} marked as sent.`,
+                      () => sendMutation.mutateAsync(inv.id),
                     )
                   }
                   className="rounded-lg bg-[#07865e] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#056b4b] disabled:opacity-50"
@@ -114,50 +156,43 @@ export default function InvoicesPage() {
                   Send
                 </button>
               )}
-              {(inv.status === "sent" || inv.status === "partial") && canPay && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    const amt = window.prompt(
-                      `Payment amount in LKR (outstanding: ${inv.outstanding}):`,
-                      inv.outstanding
-                    );
-                    if (amt && Number(amt) > 0) {
-                      runAction(`Payment recorded for ${inv.invoice_number}.`, () =>
-                        payMutation.mutateAsync({
-                          invoiceId: inv.id,
-                          amount: Number(amt).toFixed(2),
-                          payment_date: new Date().toISOString().slice(0, 10),
-                        })
-                      );
+              {(inv.status === "sent" || inv.status === "partial") &&
+                canPay && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setPaymentInvoice(inv)}
+                    className="rounded-lg bg-[#16261e] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#243b30] disabled:opacity-50"
+                  >
+                    Record payment
+                  </button>
+                )}
+              {(inv.status === "draft" || inv.status === "sent") &&
+                canWrite && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      runAction(
+                        `Invoice ${inv.invoice_number} cancelled.`,
+                        () => cancelMutation.mutateAsync(inv.id),
+                      )
                     }
-                  }}
-                  className="rounded-lg bg-[#16261e] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#243b30] disabled:opacity-50"
-                >
-                  Record payment
-                </button>
-              )}
-              {(inv.status === "draft" || inv.status === "sent") && canWrite && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() =>
-                    runAction(`Invoice ${inv.invoice_number} cancelled.`, () =>
-                      cancelMutation.mutateAsync(inv.id)
-                    )
-                  }
-                  className="rounded-lg border border-[#f3c6cc] px-2.5 py-1 text-xs font-medium text-[#a32035] hover:bg-[#fdf2f4] disabled:opacity-50"
-                >
-                  Cancel
-                </button>
-              )}
+                    className="rounded-lg border border-[#f3c6cc] px-2.5 py-1 text-xs font-medium text-[#a32035] hover:bg-[#fdf2f4] disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                )}
               <button
                 type="button"
                 onClick={() => {
                   if (!accessToken) return;
                   runAction(`Downloaded PDF for ${inv.invoice_number}.`, () =>
-                    downloadWorkspaceInvoicePDF(accessToken, inv.id, inv.invoice_number)
+                    downloadWorkspaceInvoicePDF(
+                      accessToken,
+                      inv.id,
+                      inv.invoice_number,
+                    ),
                   );
                 }}
                 className="inline-flex items-center gap-1 rounded-lg border border-[#d6e2dc] px-2.5 py-1 text-xs font-medium text-[#16261e] hover:bg-[#f5f8f6]"
@@ -170,13 +205,13 @@ export default function InvoicesPage() {
         },
       },
     ],
-    [accessToken, busy, canPay, canWrite]
+    [accessToken, busy, canPay, canWrite],
   );
 
   const pagination = query.data?.pagination;
 
   return (
-    <div className="space-y-5">
+    <div className="mx-auto min-w-0 max-w-screen-2xl space-y-5 [overflow-wrap:anywhere]">
       <PageHeader
         title="Invoices"
         subtitle="Create customer invoices, send them, record payments, and download PDF copies."
@@ -191,9 +226,9 @@ export default function InvoicesPage() {
           ) : undefined
         }
       />
-
       {feedback && (
         <Card
+          role={feedback.kind === "ok" ? "status" : "alert"}
           className={
             feedback.kind === "ok"
               ? "border-[#ccebd9] bg-[#e9f6ef] py-2.5 text-xs font-medium text-[#056b4b]"
@@ -203,57 +238,57 @@ export default function InvoicesPage() {
           {feedback.text}
         </Card>
       )}
-
-      <Card>
-        <div className="mb-4 flex flex-wrap items-center gap-3">
-          <div className="relative min-w-[220px] flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#829089]" />
-            <Input
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setOffset(0);
-              }}
-              placeholder="Search by invoice number or customer..."
-              className="pl-9"
-            />
-          </div>
-          <div className="w-[180px]">
-            <CustomSelect
-              value={statusFilter}
-              onChange={(val) => {
-                setStatusFilter(val);
-                setOffset(0);
-              }}
-              options={[
-                { value: "", label: "All statuses" },
-                { value: "draft", label: "Draft" },
-                { value: "sent", label: "Sent" },
-                { value: "partial", label: "Partial" },
-                { value: "paid", label: "Paid" },
-                { value: "cancelled", label: "Cancelled" },
-              ]}
-            />
-          </div>
-        </div>
-
-        <DataTable
+      {busy && <p role="status">Updating invoice…</p>}{" "}
+      <Card className="min-w-0">
+        <Register
+          label="invoices"
+          searchLabel="Search by invoice number or customer"
+          filters={filters}
+          options={[
+            { value: "", label: "All statuses" },
+            { value: "draft", label: "Draft" },
+            { value: "sent", label: "Sent" },
+            { value: "partial", label: "Partially paid" },
+            { value: "paid", label: "Paid" },
+            { value: "cancelled", label: "Cancelled" },
+          ]}
           columns={columns}
-          data={query.data?.invoices ?? []}
-          loading={query.isLoading}
-          emptyTitle="No invoices found"
-          serverPagination={
-            pagination
-              ? {
-                  total: pagination.total,
-                  limit: pagination.limit,
-                  offset: pagination.offset,
-                  onPageChange: setOffset,
-                }
-              : undefined
-          }
+          rows={query.data?.invoices ?? []}
+          page={pagination}
+          pending={query.isPending}
+          error={query.error}
+          retry={() => void query.refetch()}
         />
       </Card>
+      {paymentInvoice && (
+        <PaymentDialog
+          open
+          title={`Record payment · ${paymentInvoice.invoice_number}`}
+          reference={paymentInvoice.invoice_number}
+          outstanding={paymentInvoice.outstanding}
+          pending={payMutation.isPending}
+          showPaymentDate
+          onClose={() => setPaymentInvoice(null)}
+          onSubmit={async (amount, paymentDate) => {
+            try {
+              await payMutation.mutateAsync({
+                invoiceId: paymentInvoice.id,
+                amount,
+                payment_date: paymentDate,
+              });
+              setFeedback({
+                kind: "ok",
+                text: `Payment recorded for ${paymentInvoice.invoice_number}.`,
+              });
+              setPaymentInvoice(null);
+            } catch (err) {
+              throw err instanceof Error
+                ? err
+                : new Error("Could not record payment.");
+            }
+          }}
+        />
+      )}
     </div>
   );
 }
