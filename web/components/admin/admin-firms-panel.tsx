@@ -335,10 +335,12 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
               <RefreshCw className={`h-3.5 w-3.5 ${firmsQuery.isFetching ? "animate-spin" : ""}`} />
               Refresh
             </Button>
-            <Button variant="primary" onClick={openOnboardDrawer}>
-              <Plus className="h-4 w-4" />
-              Onboard Firm
-            </Button>
+            <Link href="/admin/firms/new">
+              <Button variant="primary">
+                <Plus className="h-4 w-4" />
+                Onboard Firm
+              </Button>
+            </Link>
           </div>
         }
       />
