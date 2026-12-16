@@ -24,7 +24,17 @@ Book-Keeper: multi-tenant SaaS accounting platform (Sri Lanka, LKR, 15% VAT defa
 - Resolve conflicts only after understanding both sides; do not blindly accept either side or overwrite others' work. Split independent modules where possible and run relevant tests after resolution.
 - Workflow: inspect and preserve the worktree → sync `develop` → branch → implement to project standards → test → conventional commit → push task branch → open a focused PR with a clear title/description → review code, architecture, security, tests, and compatibility → resolve feedback → merge only after approval and passing checks → delete branch.
 
-Standard commands:
+### Starting and integrating each task
+- These rules apply even when only one person is working. Separate branches can diverge and conflict without another contributor pushing.
+- Before switching branches, inspect the worktree and check for an unfinished merge, rebase, or cherry-pick. Complete the existing integration before starting another task; never discard changes or abort an operation without authorization. Preserve unfinished work before switching, and obtain explicit authorization before committing or pushing it.
+- Start each independent task from freshly fetched `origin/develop`. Do not branch from an old task, backup, or saved-workspace branch, or reuse a branch after its PR has merged. Confirm the latest `origin/develop` is an ancestor of the new task branch (`git merge-base --is-ancestor origin/develop HEAD`). If local `develop` cannot fast-forward, investigate rather than reset it or force the update.
+- Check the latest `develop` CI results before starting dependent work. Fix failing migrations, builds, or tests through a focused task branch and PR before building dependent changes on top. Report blockers explicitly.
+- Before opening or updating a PR, fetch again. If `develop` advanced, merge `origin/develop` into the task branch, resolve conflicts there after reviewing both implementations, and rerun relevant checks. For published branches, prefer this merge over rewriting history.
+- Pushing a task branch does not integrate it into `develop`. Push only the task branch, then open a PR targeting `develop`; never merge into local `develop` and push that as a substitute for a PR. Wait for required checks and approval, and obtain explicit authorization before merging.
+- After an authorized PR merge, sync local `develop` with `git pull --ff-only origin develop` and start the next task on a new branch. Verify the integrated application before dependent work.
+- Verify GitHub protection or rulesets actually enforce PRs, one approval, and `Backend CI` and `Frontend CI` for `develop`; instructions in this file alone do not enforce them. Report missing protection and do not bypass the workflow while it is absent.
+
+Standard commands (only after preserving unfinished work and completing any in-progress Git operation; commit and push require explicit authorization):
 ```sh
 git status --short --branch
 git fetch origin
