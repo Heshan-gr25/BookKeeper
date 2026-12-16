@@ -167,7 +167,7 @@ function Register({
   const label = book ? bookLabel(book) : "All books";
   const showActions = canSubmit && entries.some((entry) => entry.state === "draft" && entry.journal_entry_id);
   return (
-    <div className="mx-auto min-w-0 max-w-screen-2xl space-y-4 [overflow-wrap:anywhere]">
+    <div className="@container/register mx-auto min-w-0 max-w-screen-2xl space-y-4 [overflow-wrap:anywhere]">
       <PageHeader
         title="Transactions"
         subtitle={[tenant?.name, label].filter(Boolean).join(" · ")}
@@ -194,7 +194,7 @@ function Register({
         <div
           role="group"
           aria-label="Accounting book"
-          className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap [&>button:first-child]:col-span-2"
+          className="grid grid-cols-2 gap-2 @lg/register:flex @lg/register:flex-wrap [&>button:first-child]:col-span-2"
         >
           {[{ value: "", label: "All books" }, ...books].map((tab) => (
             <Button
@@ -212,7 +212,7 @@ function Register({
       )}
       {book && book !== "sales" && user?.permissions?.includes("reports:view") && <BookSummary book={book} />}
       <Card className="min-w-0 space-y-4">
-        <div className="grid min-w-0 items-end gap-3 md:grid-cols-[minmax(0,1fr)_12rem_auto]">
+        <div className="grid min-w-0 items-end gap-3 @2xl/register:grid-cols-[minmax(0,1fr)_12rem_auto]">
           <label className="grid min-w-0 gap-1 text-sm">
             Search transactions
             <Input

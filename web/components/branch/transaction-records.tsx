@@ -34,8 +34,8 @@ export function TransactionRecords({
   action?: (entry: Entry) => ReactNode;
 }) {
   return (
-    <div className="min-w-0 [overflow-wrap:anywhere]">
-      <div className="hidden xl:block [&_td]:max-w-64 [&_td:nth-child(2)]:whitespace-nowrap [&_td:nth-child(5)]:whitespace-nowrap [&_td:nth-child(5)]:max-w-none">
+    <div className="@container/records min-w-0 [overflow-wrap:anywhere]">
+      <div className="hidden @4xl/records:block [&_td]:max-w-64 [&_td:nth-child(2)]:whitespace-nowrap [&_td:nth-child(5)]:whitespace-nowrap [&_td:nth-child(5)]:max-w-none">
         <p className="mb-2 text-xs">Column sorting applies to this page.</p>
         <DataTable
           columns={
@@ -54,7 +54,7 @@ export function TransactionRecords({
           pageSize={entries.length}
         />
       </div>
-      <ul className="divide-y divide-(--line) xl:hidden">
+      <ul className="divide-y divide-(--line) @4xl/records:hidden">
         {entries.map((entry) => (
           <li key={entry.id} className="space-y-2 py-4 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">

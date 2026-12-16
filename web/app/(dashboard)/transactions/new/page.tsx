@@ -151,7 +151,7 @@ export default function NewTransactionPage() {
   });
 
   return (
-    <div className="mx-auto min-w-0 max-w-5xl space-y-5 pb-8 [overflow-wrap:anywhere] [&_input]:min-h-11 [&_.bk-select-trigger]:min-h-11 [&_.bk-select-menu]:max-w-full! [&_.bk-select-menu]:min-w-full! [&_.bk-select-menu]:max-h-[45dvh]! [&_.bk-select-option]:h-auto! [&_.bk-select-option]:min-h-11 [&_.bk-select-option-label]:whitespace-normal!">
+    <div className="@container/draft mx-auto min-w-0 max-w-5xl space-y-5 pb-8 [overflow-wrap:anywhere] [&_input]:min-h-11 [&_.bk-select-trigger]:min-h-11 [&_.bk-select-menu]:max-w-full! [&_.bk-select-menu]:min-w-full! [&_.bk-select-menu]:max-h-[45dvh]! [&_.bk-select-option]:h-auto! [&_.bk-select-option]:min-h-11 [&_.bk-select-option-label]:whitespace-normal!">
       {back}
       {error && (
         <div ref={alertRef} role="alert" tabIndex={-1}>
@@ -173,7 +173,7 @@ export default function NewTransactionPage() {
       )}
       <form
         onSubmit={handleSubmit}
-        className="grid min-w-0 grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_320px]"
+        className="grid min-w-0 grid-cols-1 gap-5 @4xl/draft:grid-cols-[minmax(0,1fr)_320px]"
       >
         <Card className="min-w-0 space-y-6">
           <fieldset className="min-w-0 space-y-6" disabled={createMutation.isPending}>
@@ -182,7 +182,7 @@ export default function NewTransactionPage() {
                 Transaction details
               </div>
 
-              <div className="grid gap-4 grid-cols-1 md:grid-cols-2">
+              <div className="grid gap-4 grid-cols-1 @xl/draft:grid-cols-2">
                 <div>
                   <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Accounting book</span>
                   <CustomSelect
@@ -204,7 +204,7 @@ export default function NewTransactionPage() {
                 </div>
               </div>
 
-              <div className="grid gap-4 grid-cols-1 md:grid-cols-2">
+              <div className="grid gap-4 grid-cols-1 @xl/draft:grid-cols-2">
                 <div>
                   <label htmlFor="reference" className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
                     Reference
@@ -261,7 +261,7 @@ export default function NewTransactionPage() {
                 </button>
               </div>
 
-              <div className="grid gap-4 grid-cols-1 md:grid-cols-2">
+              <div className="grid gap-4 grid-cols-1 @xl/draft:grid-cols-2">
                 <div>
                   <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Debit account</span>
                   <CustomSelect
@@ -358,7 +358,7 @@ export default function NewTransactionPage() {
           )}
         </Card>
 
-        <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end xl:col-span-2">
+        <div className="flex flex-col-reverse gap-3 @md/draft:flex-row @md/draft:justify-end @4xl/draft:col-span-2">
           <Button
             className="min-h-11"
             disabled={createMutation.isPending}

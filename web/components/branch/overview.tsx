@@ -129,7 +129,7 @@ function Recent({ entries, open }: { entries: WorkspaceTransactionItem[]; open: 
         <Button onClick={open}>Open register</Button>
       </div>
       {entries.length > 0 && (
-        <div className="grid gap-3 md:grid-cols-[1fr_13rem]">
+        <div className="grid gap-3 @2xl/overview:grid-cols-[1fr_13rem]">
           <Input
             type="search"
             aria-label="Search recent transactions"
@@ -232,7 +232,7 @@ export function BranchOverview({
     );
 
   return (
-    <div className="mx-auto grid min-w-0 max-w-screen-2xl grid-cols-1 gap-4 [overflow-wrap:anywhere]">
+    <div className="@container/overview mx-auto grid min-w-0 max-w-screen-2xl grid-cols-1 gap-4 [overflow-wrap:anywhere]">
       <section className="page-heading flex-wrap! gap-3! mb-0!">
         <div className="min-w-0">
           <div className="eyebrow flex-wrap!">{formatDashboardDate()}</div>
@@ -262,7 +262,7 @@ export function BranchOverview({
           </span>
           <CustomSelect
             ariaLabel="Reporting period"
-            className="w-full! sm:w-48! [&_.bk-select-trigger]:min-h-11 [&_.bk-select-trigger]:w-full [&_.bk-select-menu]:min-w-full!"
+            className="w-full! @lg/overview:w-48! [&_.bk-select-trigger]:min-h-11 [&_.bk-select-trigger]:w-full [&_.bk-select-menu]:min-w-full!"
             align="right"
             value={period}
             options={["This month", "Last 6 months", "This year"]}
@@ -274,8 +274,8 @@ export function BranchOverview({
         aria-label="Branch summary"
         className={
           largeAmount
-            ? "grid grid-cols-1 gap-4 md:grid-cols-2"
-            : "grid grid-cols-1 gap-4 min-[520px]:grid-cols-2 xl:grid-cols-4"
+            ? "grid grid-cols-1 gap-4 @2xl/overview:grid-cols-2"
+            : "grid grid-cols-1 gap-4 @lg/overview:grid-cols-2 @4xl/overview:grid-cols-4"
         }
       >
         {reports && (
@@ -335,7 +335,7 @@ export function BranchOverview({
           </Card>
         ))}
       {role !== "Viewer" && (
-        <section aria-label="Quick actions" className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap">
+        <section aria-label="Quick actions" className="grid grid-cols-1 gap-2 @lg/overview:flex @lg/overview:flex-wrap">
           {preview("invoice", "New invoice", "sales:write")}
           {preview("cash-sale", "Record sale", "cashbook:write")}
           {preview("expense", "Add expense", "journal:write")}
@@ -366,7 +366,7 @@ export function BranchOverview({
         </section>
       )}
       {accounts && (
-        <section className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
+        <section className="grid min-w-0 grid-cols-1 gap-4 @2xl/overview:grid-cols-2">
           {reports && (
             <Card className="min-w-0 space-y-4">
               <h2 className="font-semibold">Cash flow by book</h2>
