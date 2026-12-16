@@ -1,16 +1,13 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import {
-  BookOpen,
-  Building2,
-  CreditCard,
   Eye,
   EyeOff,
   KeyRound,
   LockKeyhole,
   Mail,
-  ScrollText,
   ShieldCheck,
 } from "lucide-react";
 import { useState } from "react";
@@ -21,13 +18,6 @@ interface AdminLoginViewProps {
   onLogin: (email: string, password: string, totpCode?: string) => Promise<void>;
   authError: string;
 }
-
-const BACKOFFICE_ICONS = [
-  { key: "firms", title: "Firms", Icon: Building2 },
-  { key: "subscriptions", title: "Subscriptions", Icon: CreditCard },
-  { key: "audit", title: "Audit logs", Icon: ScrollText },
-  { key: "security", title: "Security", Icon: ShieldCheck },
-];
 
 export function AdminLoginView({ onLogin, authError }: AdminLoginViewProps) {
   const [showPassword, setShowPassword] = useState(false);
@@ -55,53 +45,31 @@ export function AdminLoginView({ onLogin, authError }: AdminLoginViewProps) {
   }
 
   return (
-    <div className="auth-page">
+    <div className="auth-page auth-login">
       <aside className="auth-story">
         <div className="auth-brand-lockup">
-          <span className="brand-mark">
-            <BookOpen size={19} strokeWidth={2.5} />
-          </span>
-          <span className="brand-name">
-            <strong>bookkeeper</strong>
-            <small>PLATFORM BACKOFFICE</small>
-          </span>
+          <Image
+            className="auth-logo"
+            src="/brand/logo.png"
+            alt="Book-Keeper — Finance, in good order"
+            width={2172}
+            height={724}
+            preload
+            unoptimized
+          />
         </div>
 
         <div className="auth-story-content">
-          <span className="auth-kicker">
-            <span className="live-dot" /> PRODUCT OWNER BACKOFFICE
-          </span>
           <h1>
             Platform control.
             <br />
-            Every firm in sight.
+            Every firm in <span className="auth-highlight">sight.</span>
           </h1>
+          <span className="auth-story-accent" aria-hidden="true" />
           <p>
             Onboard Sri Lankan accounting firms, verify subscription payments, and monitor
             platform-wide security and compliance logs.
           </p>
-          <div className="auth-story-card">
-            <div className="auth-story-card-top">
-              <span className="auth-story-icon">
-                <ShieldCheck size={18} />
-              </span>
-              <span>
-                <strong>Centralized governance</strong>
-                <small>
-                  Manage multi-tenant workspaces, billing approvals, and audit trails from one
-                  console.
-                </small>
-              </span>
-            </div>
-            <div className="auth-role-stack" aria-hidden="true">
-              {BACKOFFICE_ICONS.map(({ key, title, Icon }) => (
-                <span key={key} title={title}>
-                  <Icon size={14} />
-                </span>
-              ))}
-              <small>Product Owner only · Full audit trail</small>
-            </div>
-          </div>
         </div>
 
         <div className="auth-story-footer">
@@ -156,17 +124,9 @@ export function AdminLoginView({ onLogin, authError }: AdminLoginViewProps) {
                 />
                 <button
                   type="button"
+                  className="auth-password-toggle"
                   aria-label={showPassword ? "Hide password" : "Show password"}
                   onClick={() => setShowPassword((prev) => !prev)}
-                  style={{
-                    background: "transparent",
-                    border: 0,
-                    padding: 4,
-                    cursor: "pointer",
-                    display: "inline-flex",
-                    color: "inherit",
-                    opacity: 0.7,
-                  }}
                 >
                   {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                 </button>
