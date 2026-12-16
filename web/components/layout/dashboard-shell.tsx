@@ -1,8 +1,9 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { BookOpen, CircleHelp, Menu, X } from "lucide-react";
+import { CircleHelp, Menu, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import { AccountMenu } from "@/components/account-menu";
@@ -63,14 +64,15 @@ export function DashboardShell({ children }: { children: ReactNode }) {
 
       <aside className="sidebar">
         <div className="brand-lockup">
-          <Link href="/" className="flex items-center gap-3 min-w-0">
-            <div className="brand-mark" aria-hidden="true">
-              <BookOpen size={19} strokeWidth={2.5} />
-            </div>
-            <div className="brand-name">
-              <span>bookkeeper</span>
-              <small>FINANCE, IN GOOD ORDER</small>
-            </div>
+          <Link href="/" className="flex min-w-0 flex-1 items-center">
+            <Image
+              src="/brand/logo.png"
+              alt="Book-Keeper — Finance, in good order"
+              width={2172}
+              height={724}
+              className="h-auto w-full max-w-[190px]"
+              unoptimized
+            />
           </Link>
           <button
             type="button"

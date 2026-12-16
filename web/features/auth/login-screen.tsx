@@ -85,7 +85,7 @@ export function LoginScreen({
         <div className="auth-brand-lockup">
           <Image
             className="auth-logo"
-            src="/brand/logo.png"
+            src="/brand/logo-white.png"
             alt="Book-Keeper — Finance, in good order"
             width={2172}
             height={724}
