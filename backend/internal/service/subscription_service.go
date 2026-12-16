@@ -306,6 +306,11 @@ func (s *SubscriptionService) SetStatus(ctx context.Context, actorID, actorTenan
 	return sub, nil
 }
 
+// RecordReceiptOwnership persists immutable tenant ownership for a newly uploaded receipt.
+func (s *SubscriptionService) RecordReceiptOwnership(ctx context.Context, filename string, tenantID, uploadedBy uuid.UUID) error {
+	return s.repo.RecordReceiptOwnership(ctx, filename, tenantID, uploadedBy)
+}
+
 // CanAccessReceipt verifies that only a Product Owner or a user within the receipt's owning tenant hierarchy can download it.
 func (s *SubscriptionService) CanAccessReceipt(ctx context.Context, actorRole string, actorTenantID uuid.UUID, filename string) error {
 	if actorRole == models.RoleProductOwner {

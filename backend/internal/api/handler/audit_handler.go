@@ -53,14 +53,14 @@ func (h *AuditHandler) List(w http.ResponseWriter, r *http.Request) {
 		_ = cw.Write([]string{"timestamp", "event_type", "actor_email", "actor_role", "resource_type", "resource_id", "action", "status"})
 		for _, item := range logs {
 			_ = cw.Write([]string{
-				item.CreatedAt.UTC().Format(time.RFC3339),
-				item.EventType,
-				item.ActorEmail,
-				item.ActorRole,
-				item.ResourceType,
-				item.ResourceID,
-				item.Action,
-				item.Status,
+				auditCSVCell(item.CreatedAt.UTC().Format(time.RFC3339)),
+				auditCSVCell(item.EventType),
+				auditCSVCell(item.ActorEmail),
+				auditCSVCell(item.ActorRole),
+				auditCSVCell(item.ResourceType),
+				auditCSVCell(item.ResourceID),
+				auditCSVCell(item.Action),
+				auditCSVCell(item.Status),
 			})
 		}
 		cw.Flush()

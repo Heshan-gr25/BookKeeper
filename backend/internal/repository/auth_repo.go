@@ -427,7 +427,7 @@ func (r *AuthRepository) ResetLoginFailuresAndTouchLastLogin(ctx context.Context
 	})
 }
 
-// UpdatePasswordHashAndRevokeTokens replaces a user's bcrypt hash and invalidates all active refresh tokens.
+// UpdatePasswordHashAndRevokeTokens replaces a user's bcrypt hash and invalidates all active refresh and password-reset tokens.
 func (r *AuthRepository) UpdatePasswordHashAndRevokeTokens(ctx context.Context, tenantID, userID uuid.UUID, newHash string) error {
 	return r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `
@@ -437,9 +437,15 @@ func (r *AuthRepository) UpdatePasswordHashAndRevokeTokens(ctx context.Context, 
 		`, userID, newHash); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			UPDATE refresh_tokens SET revoked_at = NOW()
 			WHERE user_id = $1 AND revoked_at IS NULL
+		`, userID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE password_reset_tokens SET used_at = NOW()
+			WHERE user_id = $1 AND used_at IS NULL
 		`, userID)
 		return err
 	})
@@ -843,7 +849,75 @@ func (r *AuthRepository) AdminResetPassword(ctx context.Context, userID uuid.UUI
 	if err != nil {
 		return err
 	}
+	_, err = tx.Exec(ctx, `
+		UPDATE password_reset_tokens
+		SET used_at = NOW()
+		WHERE user_id = $1 AND used_at IS NULL
+	`, userID)
+	if err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
+}
+
+// RevokeSubtreeTokens revokes all active refresh tokens and unused password-reset tokens
+// for users in rootTenantID and all of its descendant tenants.
+func (r *AuthRepository) RevokeSubtreeTokens(ctx context.Context, rootTenantID uuid.UUID) error {
+	tx, beginErr := r.db.BeginIdentityTx(ctx)
+	if beginErr != nil {
+		return beginErr
+	}
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx, `
+		WITH RECURSIVE tree AS (
+			SELECT id FROM tenants WHERE id = $1
+			UNION ALL
+			SELECT t.id FROM tenants t INNER JOIN tree ON t.parent_id = tree.id
+		)
+		UPDATE refresh_tokens
+		SET revoked_at = NOW()
+		WHERE tenant_id IN (SELECT id FROM tree) AND revoked_at IS NULL
+	`, rootTenantID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		WITH RECURSIVE tree AS (
+			SELECT id FROM tenants WHERE id = $1
+			UNION ALL
+			SELECT t.id FROM tenants t INNER JOIN tree ON t.parent_id = tree.id
+		)
+		UPDATE password_reset_tokens
+		SET used_at = NOW()
+		WHERE tenant_id IN (SELECT id FROM tree) AND used_at IS NULL
+	`, rootTenantID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// CancelPendingUserInvitation cancels a pending user invitation and clears its invitation token.
+func (r *AuthRepository) CancelPendingUserInvitation(ctx context.Context, tenantID, userID uuid.UUID) error {
+	return r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE users
+			SET status = 'inactive',
+			    invitation_hash = NULL,
+			    invitation_expires_at = NULL
+			WHERE id = $1 AND tenant_id = $2 AND status = 'pending'
+		`, userID, tenantID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE password_reset_tokens SET used_at = NOW()
+			WHERE user_id = $1 AND used_at IS NULL
+		`, userID)
+		return err
+	})
 }
 
 // ListDescendantUsers returns all users in rootTenantID and its recursive child tenants.

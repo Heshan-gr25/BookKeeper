@@ -286,7 +286,8 @@ const maxReceiptBytes = 5 << 20 // 5 MB
 
 // UploadReceipt handles POST /api/v1/subscriptions/receipts (multipart form field "receipt", PDF/PNG/JPG up to 5 MB).
 func (h *SubscriptionHandler) UploadReceipt(w http.ResponseWriter, r *http.Request) {
-	if _, ok := middleware.FromContext(r.Context()); !ok {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
@@ -314,6 +315,10 @@ func (h *SubscriptionHandler) UploadReceipt(w http.ResponseWriter, r *http.Reque
 	receiptURL, err := h.store.Save(r.Context(), filename, file)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to store receipt"})
+		return
+	}
+	if err := h.subService.RecordReceiptOwnership(r.Context(), filename, ac.TenantID, ac.UserID); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to record receipt ownership"})
 		return
 	}
 
