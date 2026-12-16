@@ -1312,6 +1312,7 @@ export default function AppDashboard() {
             <ReportsPage role={role} dataByModule={previewModules} onExport={exportPreview} />
           ) : (
             <ModulePage
+              branchView={!isPlatformRole}
               title={activePage}
               description={pageDescriptions[activePage] ?? "Manage your branch workspace and team."}
               data={pageData}
@@ -2008,6 +2009,7 @@ function WorkflowDialog({
                   ) : field.type === "file" ? (
                     <input
                       type="file"
+                      className={action === "bank-statement-import" || action === "opening-import" ? "w-full min-w-0 max-w-full" : undefined}
                       accept={field.accept}
                       required={field.required}
                       onChange={(event) => setFile(event.target.files?.[0] ?? null)}
@@ -2026,6 +2028,14 @@ function WorkflowDialog({
                 </label>
               ))}
             </div>
+            {!live && (action === "bank-statement-import" || action === "opening-import") && (
+              <div role="status" className="space-y-1 text-xs [overflow-wrap:anywhere]">
+                <p>{file ? file.name : "Choose a local file"} · Maximum 5 MB</p>
+                {action === "bank-statement-import" && <p>Include date, description and amount columns. Add a reference for matching.</p>}
+                {action === "opening-import" && <p>Include code, account and balance columns.</p>}
+                {saving && <p>Reading file…</p>}
+              </div>
+            )}
             {error && <p className="form-error" role="alert">{error}</p>}
             <div className="preview-warning">
               <ShieldCheck size={16} />
@@ -2072,6 +2082,7 @@ function isNumericModuleColumn(column: string) {
 }
 
 function ModulePage({
+  branchView,
   title,
   description,
   data,
@@ -2082,6 +2093,7 @@ function ModulePage({
   onRowAction,
   onExport,
 }: {
+  branchView: boolean;
   title: string;
   description: string;
   data?: { columns: string[]; rows: string[][] };
@@ -2193,10 +2205,15 @@ function ModulePage({
     "Bank reconciliation",
     "Invoices",
   ].includes(title);
+  const statement = title === "Customer statements" || title === "Supplier statements";
+  const bank = title === "Bank reconciliation";
+  const closing = title === "Month-end close";
+  const preview = branchView && (statement || bank || closing || ["Branch settings", "Sales returns", "Daily summary", "Sales reports"].includes(title));
+  const filtered = query || statusFilter !== "All statuses" || actorFilter !== "All users";
   const ledgerHeading = title === "Sales journal" ? "Sales journal entries" : title;
 
   return (
-    <section className={`module-page module-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}${usesLedgerCardLayout ? " module-ledger" : ""}`}>
+    <section className={`${branchView ? "min-w-0 [overflow-wrap:anywhere] [&_.module-heading]:flex-wrap! [&_.heading-actions]:flex-wrap! [&_.module-tools]:flex-wrap! [&_.table-search]:min-w-0! [&_.module-cell-text]:whitespace-normal! [&_.module-cell-text]:overflow-visible! [&_.module-cell-text]:max-w-none! [&_.module-table-card]:min-w-0 [&_.table-scroll]:overflow-x-auto! [&_.module-table]:w-full [&_.module-table]:min-w-[40rem] [&_.module-table_td]:tabular-nums" : ""} module-page module-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}${usesLedgerCardLayout ? " module-ledger" : ""}`}>
       <div className="page-heading module-heading">
         <div>
           <div className="eyebrow"><span className="live-dot" /> {workspaceName.toUpperCase()}</div>
@@ -2213,6 +2230,15 @@ function ModulePage({
           ))}
         </div>
       </div>
+      {preview && (
+        <div className="card space-y-1 p-4 text-sm">
+          <h2 className="font-semibold">{statement ? "Statement preview" : "Browser preview"}</h2>
+          {statement ? <p>Official statements are unavailable. The preview has no verified reporting period or transaction history. Print and CSV use the filtered sample rows.</p>
+            : bank ? <p>CSV matching is local to this view. Reviewing a match does not reconcile a bank account.</p>
+            : closing ? <p>{rows.length ? "Complete every checklist item before confirming the preview." : "No checklist items are loaded. Closing readiness is unknown."} This preview cannot close a ledger period.</p>
+            : <p>Changes stay in this browser view. Printed and exported records are for review only.</p>}
+        </div>
+      )}
       <div className="module-summary-grid">
         {summary.map((item, index) => {
           const summaryIcon = usesLedgerCardLayout ? moduleSummaryIcons[item.label] : undefined;
@@ -2241,13 +2267,14 @@ function ModulePage({
           <div>
             {!usesLedgerCardLayout && <span className="section-kicker">{workspaceName.toUpperCase()}</span>}
             <h2>{ledgerHeading}</h2>
-            <p className="table-result-count">Showing {filteredRows.length} of {rows.length} records</p>
+            <p className="table-result-count" role={branchView?"status":undefined}>Showing {filteredRows.length} of {rows.length} records</p>
           </div>
           <div className="module-tools">
             <label className="table-search">
               <Search size={15} />
               <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Search ${title.toLowerCase()}`} aria-label={`Search ${title}`} />
             </label>
+            {branchView && filtered && <button className="button button-secondary" type="button" onClick={() => {setQuery(""); setStatusFilter("All statuses"); setActorFilter("All users");}}>Clear filters</button>}
             {(statuses.length > 0 || usesLedgerCardLayout) && statusIndex >= 0 && (
               <CustomSelect
                 ariaLabel={`Filter ${title} by status`}
@@ -2273,14 +2300,14 @@ function ModulePage({
           </div>
         </div>
         {data ? (
-          <div className="table-scroll">
+          <div className="table-scroll" {...(branchView?{tabIndex:0,role:"region","aria-label":`${title} records`}:{})}>
             <table className="module-table has-row-actions">
               <thead>
                 <tr>
                   {data.columns.map((column, index) => (
                     <th
                       key={column}
-                      className={usesLedgerCardLayout && isNumericModuleColumn(column) ? "module-numeric-heading" : undefined}
+                      className={(usesLedgerCardLayout || (branchView && statement)) && isNumericModuleColumn(column) ? "module-numeric-heading" : undefined}
                       scope="col"
                       aria-sort={sortColumn === index ? (sortAscending ? "ascending" : "descending") : "none"}
                     >
@@ -2303,6 +2330,7 @@ function ModulePage({
                       const cellClassName = [
                         isStatus && "module-status-cell",
                         usesLedgerCardLayout && isNumeric && "module-numeric-cell",
+                        branchView && statement && index > 0 && "text-right! tabular-nums whitespace-nowrap!",
                       ].filter(Boolean).join(" ");
                       return (
                         <td className={cellClassName || undefined} key={`${row[0]}-${index}`}>
@@ -2315,7 +2343,7 @@ function ModulePage({
                 ))}
               </tbody>
             </table>
-            {filteredRows.length === 0 && <div className="empty-search"><Search size={19} /><strong>No matching records</strong><span>Adjust your search or status filter.</span></div>}
+            {filteredRows.length === 0 && <div className="empty-search"><Search size={19} /><strong>{branchView && !rows.length ? (statement ? "No statement preview available" : "No records available") : "No matching records"}</strong><span>{branchView && !rows.length ? (bank ? "Import a CSV to review rows locally." : "There are no rows to display.") : "Adjust your search or status filter."}</span></div>}
           </div>
         ) : (
           <div className="module-placeholder"><span className="module-placeholder-icon"><Settings2 size={21} /></span><h3>{title} workspace</h3><p>No sample records are available for this screen yet.</p></div>

@@ -16,7 +16,13 @@ import {
   type BranchCapabilitiesMatrix,
   type GovernancePolicy,
 } from "@/lib/api/workspace";
-import { Button, Card, Input, PageHeader, StatusBadge } from "@/components/ui/primitives";
+import {
+  Button,
+  Card,
+  Input,
+  PageHeader,
+  StatusBadge,
+} from "@/components/ui/primitives";
 import { formatLKR } from "@/components/admin/admin-types";
 
 type ModuleTab = "accounting" | "cash_bank" | "sales" | "reports_admin";
@@ -41,12 +47,14 @@ const MODULE_TABS: {
       {
         key: "accounts:manage",
         label: "Allow Chart of Accounts Management",
-        description: "Create, edit, and activate/deactivate branch posting accounts.",
+        description:
+          "Create, edit, and activate/deactivate branch posting accounts.",
       },
       {
         key: "journal:write",
         label: "Allow Journal Entry Drafting & Submission",
-        description: "Create balanced draft journals and submit or cancel them.",
+        description:
+          "Create balanced draft journals and submit or cancel them.",
       },
       {
         key: "journal:approve",
@@ -56,7 +64,8 @@ const MODULE_TABS: {
       {
         key: "journal:post",
         label: "Allow Posting to General Ledger",
-        description: "Finalize approved entries into immutable general ledger records.",
+        description:
+          "Finalize approved entries into immutable general ledger records.",
       },
       {
         key: "journal:reverse",
@@ -77,12 +86,14 @@ const MODULE_TABS: {
       {
         key: "pettycash:manage",
         label: "Allow Petty Cash Management",
-        description: "Record petty cash expenses, allocations, and replenishments.",
+        description:
+          "Record petty cash expenses, allocations, and replenishments.",
       },
       {
         key: "bank:reconcile",
         label: "Allow Bank Book & Reconciliation",
-        description: "Record bank deposits, withdrawals, and bank statement matching.",
+        description:
+          "Record bank deposits, withdrawals, and bank statement matching.",
       },
     ],
   },
@@ -93,12 +104,14 @@ const MODULE_TABS: {
       {
         key: "sales:write",
         label: "Allow Customers, Invoices & Sales Book",
-        description: "Create customers, issue invoices, send invoices, and record sales.",
+        description:
+          "Create customers, issue invoices, send invoices, and record sales.",
       },
       {
         key: "invoices:payment",
         label: "Allow Invoice Payment Collection",
-        description: "Record full or partial customer payments against sent invoices.",
+        description:
+          "Record full or partial customer payments against sent invoices.",
       },
       {
         key: "invoices:cancel",
@@ -114,17 +127,20 @@ const MODULE_TABS: {
       {
         key: "reports:view",
         label: "Allow Financial Reports View",
-        description: "View Trial Balance, Profit & Loss, Balance Sheet, and Cash Flow.",
+        description:
+          "View Trial Balance, Profit & Loss, Balance Sheet, and Cash Flow.",
       },
       {
         key: "audit:view",
         label: "Allow Branch Audit Log View",
-        description: "Inspect branch activity and financial transition audit trails.",
+        description:
+          "Inspect branch activity and financial transition audit trails.",
       },
       {
         key: "users:manage",
         label: "Allow Branch User Management",
-        description: "Invite, activate, and manage staff accounts in this branch.",
+        description:
+          "Invite, activate, and manage staff accounts in this branch.",
       },
     ],
   },
@@ -137,7 +153,10 @@ export default function BranchPermissionsPage() {
   const [draft, setDraft] = useState<BranchCapabilitiesMatrix | null>(null);
   const [policyDraft, setPolicyDraft] = useState<GovernancePolicy | null>(null);
   const [requestReason, setRequestReason] = useState("");
-  const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<{
+    kind: "ok" | "err";
+    text: string;
+  } | null>(null);
 
   const isUpperTier =
     user?.role === "firm_admin" ||
@@ -171,31 +190,43 @@ export default function BranchPermissionsPage() {
   }, [policyQuery.data]);
 
   const savePolicyMutation = useMutation({
-    mutationFn: (p: GovernancePolicy) => upsertGovernancePolicy(accessToken!, p),
+    mutationFn: (p: GovernancePolicy) =>
+      upsertGovernancePolicy(accessToken!, p),
     onSuccess: (updated) => {
       setPolicyDraft(updated);
-      queryClient.invalidateQueries({ queryKey: ["workspace", "governance-policy"] });
+      queryClient.invalidateQueries({
+        queryKey: ["workspace", "governance-policy"],
+      });
       setFeedback({ kind: "ok", text: "Financial governance policy updated." });
     },
     onError: (err) =>
       setFeedback({
         kind: "err",
-        text: err instanceof Error ? err.message : "Could not save governance policy.",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Could not save governance policy.",
       }),
   });
 
   const submitRequestMutation = useMutation({
     mutationFn: () =>
       createPolicyChangeRequest(accessToken!, {
-        proposed_threshold_lkr: policyDraft?.approval_threshold_lkr ?? "1000000.00",
-        proposed_outgoing_threshold_lkr: policyDraft?.outgoing_threshold_lkr ?? "100000.00",
-        proposed_require_cheque_approval: policyDraft?.require_cheque_approval ?? true,
-        proposed_require_outgoing_approval: policyDraft?.require_outgoing_approval ?? true,
+        proposed_threshold_lkr:
+          policyDraft?.approval_threshold_lkr ?? "1000000.00",
+        proposed_outgoing_threshold_lkr:
+          policyDraft?.outgoing_threshold_lkr ?? "100000.00",
+        proposed_require_cheque_approval:
+          policyDraft?.require_cheque_approval ?? true,
+        proposed_require_outgoing_approval:
+          policyDraft?.require_outgoing_approval ?? true,
         reason: requestReason.trim(),
       }),
     onSuccess: () => {
       setRequestReason("");
-      queryClient.invalidateQueries({ queryKey: ["workspace", "policy-requests"] });
+      queryClient.invalidateQueries({
+        queryKey: ["workspace", "policy-requests"],
+      });
       setFeedback({
         kind: "ok",
         text: "Limit change request submitted to Business Owner / Firm Admin for approval.",
@@ -204,22 +235,41 @@ export default function BranchPermissionsPage() {
     onError: (err) =>
       setFeedback({
         kind: "err",
-        text: err instanceof Error ? err.message : "Could not submit limit change request.",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Could not submit limit change request.",
       }),
   });
 
   const reviewRequestMutation = useMutation({
-    mutationFn: (input: { id: string; action: "approve" | "escalate" | "reject"; note?: string }) =>
-      reviewPolicyChangeRequest(accessToken!, input.id, input.action, input.note),
+    mutationFn: (input: {
+      id: string;
+      action: "approve" | "escalate" | "reject";
+      note?: string;
+    }) =>
+      reviewPolicyChangeRequest(
+        accessToken!,
+        input.id,
+        input.action,
+        input.note,
+      ),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["workspace", "policy-requests"] });
-      queryClient.invalidateQueries({ queryKey: ["workspace", "governance-policy"] });
+      queryClient.invalidateQueries({
+        queryKey: ["workspace", "policy-requests"],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["workspace", "governance-policy"],
+      });
       setFeedback({ kind: "ok", text: "Policy change request updated." });
     },
     onError: (err) => {
       setFeedback({
         kind: "err",
-        text: err instanceof Error ? err.message : "Failed to update policy change request.",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Failed to update policy change request.",
       });
     },
   });
@@ -229,13 +279,22 @@ export default function BranchPermissionsPage() {
       saveBranchCapabilities(accessToken!, payload),
     onSuccess: (updated) => {
       setDraft(updated);
-      queryClient.setQueryData(["workspace", "branch-capabilities", tenant?.id], updated);
-      setFeedback({ kind: "ok", text: "Branch role capabilities saved and enforced immediately." });
+      queryClient.setQueryData(
+        ["workspace", "branch-capabilities", tenant?.id],
+        updated,
+      );
+      setFeedback({
+        kind: "ok",
+        text: "Branch role capabilities saved and enforced immediately.",
+      });
     },
     onError: (err) => {
       setFeedback({
         kind: "err",
-        text: err instanceof Error ? err.message : "Could not save role capabilities.",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Could not save role capabilities.",
       });
     },
   });
@@ -244,13 +303,22 @@ export default function BranchPermissionsPage() {
     mutationFn: () => resetBranchCapabilities(accessToken!),
     onSuccess: (updated) => {
       setDraft(updated);
-      queryClient.setQueryData(["workspace", "branch-capabilities", tenant?.id], updated);
-      setFeedback({ kind: "ok", text: "Branch role capabilities reset to system defaults." });
+      queryClient.setQueryData(
+        ["workspace", "branch-capabilities", tenant?.id],
+        updated,
+      );
+      setFeedback({
+        kind: "ok",
+        text: "Branch role capabilities reset to system defaults.",
+      });
     },
     onError: (err) => {
       setFeedback({
         kind: "err",
-        text: err instanceof Error ? err.message : "Could not reset role capabilities.",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Could not reset role capabilities.",
       });
     },
   });
@@ -272,27 +340,40 @@ export default function BranchPermissionsPage() {
         ...prev,
         roles: prev.roles.map((r) =>
           r.role === roleKey
-            ? { ...r, permissions: { ...r.permissions, [permKey]: !r.permissions[permKey] } }
-            : r
+            ? {
+                ...r,
+                permissions: {
+                  ...r.permissions,
+                  [permKey]: !r.permissions[permKey],
+                },
+              }
+            : r,
         ),
       };
     });
   };
 
-  const currentTab = MODULE_TABS.find((t) => t.id === activeTab) ?? MODULE_TABS[0];
+  const currentTab =
+    MODULE_TABS.find((t) => t.id === activeTab) ?? MODULE_TABS[0];
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-5 [overflow-wrap:anywhere] [&_input:not([type=checkbox])]:min-w-0">
       <PageHeader
         title={`${tenant?.name ?? "Branch"} : Role Capabilities`}
         subtitle="Configure branch-specific role permissions and practical approval rules without affecting other branches."
         actions={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button
               variant="secondary"
-              disabled={!draft || resetMutation.isPending || saveMutation.isPending}
+              disabled={
+                !draft || resetMutation.isPending || saveMutation.isPending
+              }
               onClick={() => {
-                if (window.confirm("Reset all role capabilities for this branch to defaults?")) {
+                if (
+                  window.confirm(
+                    "Reset all role capabilities for this branch to defaults?",
+                  )
+                ) {
                   resetMutation.mutate();
                 }
               }}
@@ -301,7 +382,9 @@ export default function BranchPermissionsPage() {
               Reset defaults
             </Button>
             <Button
-              disabled={!draft || saveMutation.isPending || resetMutation.isPending}
+              disabled={
+                !draft || saveMutation.isPending || resetMutation.isPending
+              }
               onClick={() => draft && saveMutation.mutate(draft)}
             >
               <Save className="mr-1.5 h-4 w-4" />
@@ -328,6 +411,7 @@ export default function BranchPermissionsPage() {
           <button
             key={tab.id}
             type="button"
+            aria-pressed={activeTab === tab.id}
             onClick={() => setActiveTab(tab.id)}
             className={`border-b-2 px-4 py-2.5 text-xs font-semibold transition-colors ${
               activeTab === tab.id
@@ -340,7 +424,12 @@ export default function BranchPermissionsPage() {
         ))}
       </div>
 
-      <Card className="overflow-x-auto p-0">
+      <Card
+        tabIndex={0}
+        role="region"
+        aria-label="Role comparison"
+        className="min-w-0 overflow-x-auto p-0"
+      >
         {query.isError ? (
           <div role="alert" className="p-6 text-sm text-[#b91c1c]">
             {query.error instanceof Error
@@ -348,9 +437,14 @@ export default function BranchPermissionsPage() {
               : "You do not have permission to view branch role capabilities."}
           </div>
         ) : query.isLoading || !draft ? (
-          <div className="p-6 text-sm text-[#6b7d73]">Loading branch role capabilities...</div>
+          <div className="p-6 text-sm text-[#6b7d73]">
+            Loading branch role capabilities...
+          </div>
         ) : (
-          <table className="w-full text-left text-sm">
+          <table
+            aria-label="Branch role capabilities"
+            className="w-full min-w-[44rem] text-left text-sm"
+          >
             <thead className="border-b border-[#e8eeea] bg-[#f5f8f6] text-xs font-semibold text-[#4a5c53]">
               <tr>
                 <th className="px-5 py-3.5">Capabilities</th>
@@ -376,7 +470,11 @@ export default function BranchPermissionsPage() {
                         <input
                           type="checkbox"
                           aria-label={`${cap.label} for ${col.label}`}
-                          title={locked ? "Locked to prevent Branch Admin lockout" : undefined}
+                          title={
+                            locked
+                              ? "Locked to prevent Branch Admin lockout"
+                              : undefined
+                          }
                           disabled={locked}
                           checked={checked}
                           onChange={() => toggleCapability(col.key, cap.key)}
@@ -417,8 +515,8 @@ export default function BranchPermissionsPage() {
                 Require journal approval before posting
               </p>
               <p className="text-xs text-[#6b7d73]">
-                Turn off for small/solo branches where entries should be posted directly without a
-                separate approval step.
+                Turn off for small/solo branches where entries should be posted
+                directly without a separate approval step.
               </p>
             </div>
           </label>
@@ -442,8 +540,8 @@ export default function BranchPermissionsPage() {
                 Allow Branch Admin self-approval (solo branch mode)
               </p>
               <p className="text-xs text-[#6b7d73]">
-                Permits a Branch Admin to approve and post their own submitted entries when no
-                second approver is available in this branch.
+                Permits a Branch Admin to approve and post their own submitted
+                entries when no second approver is available in this branch.
               </p>
             </div>
           </label>
@@ -463,7 +561,8 @@ export default function BranchPermissionsPage() {
                 <span className="font-semibold capitalize text-[#16261e]">
                   {policyDraft.effective_source}
                 </span>
-                . Entries over the threshold, cheques, and high outgoings always require approval.
+                . Entries over the threshold, cheques, and high outgoings always
+                require approval.
               </p>
             </div>
             {isUpperTier && (
@@ -472,38 +571,55 @@ export default function BranchPermissionsPage() {
                 disabled={savePolicyMutation.isPending}
                 onClick={() => savePolicyMutation.mutate(policyDraft)}
               >
-                {savePolicyMutation.isPending ? "Saving..." : "Save Policy Directly"}
+                {savePolicyMutation.isPending
+                  ? "Saving..."
+                  : "Save Policy Directly"}
               </Button>
             )}
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">
+              <label
+                className="mb-1 block text-xs font-semibold text-[#4a5c53]"
+                htmlFor="approval_threshold_lkr"
+              >
                 Mandatory approval threshold (LKR)
               </label>
               <Input
+                id="approval_threshold_lkr"
                 type="number"
                 step="0.01"
                 value={policyDraft.approval_threshold_lkr}
                 onChange={(e) =>
-                  setPolicyDraft({ ...policyDraft, approval_threshold_lkr: e.target.value })
+                  setPolicyDraft({
+                    ...policyDraft,
+                    approval_threshold_lkr: e.target.value,
+                  })
                 }
               />
               <p className="mt-1 text-[11px] text-[#6b7d73]">
-                Default: LKR 1,000,000.00. Any entry at or above this amount must be approved.
+                Default: LKR 1,000,000.00. Any entry at or above this amount
+                must be approved.
               </p>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">
+              <label
+                className="mb-1 block text-xs font-semibold text-[#4a5c53]"
+                htmlFor="outgoing_threshold_lkr"
+              >
                 Outgoing / expense approval threshold (LKR)
               </label>
               <Input
+                id="outgoing_threshold_lkr"
                 type="number"
                 step="0.01"
                 value={policyDraft.outgoing_threshold_lkr}
                 onChange={(e) =>
-                  setPolicyDraft({ ...policyDraft, outgoing_threshold_lkr: e.target.value })
+                  setPolicyDraft({
+                    ...policyDraft,
+                    outgoing_threshold_lkr: e.target.value,
+                  })
                 }
               />
               <p className="mt-1 text-[11px] text-[#6b7d73]">
@@ -512,42 +628,63 @@ export default function BranchPermissionsPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">
+              <label
+                className="mb-1 block text-xs font-semibold text-[#4a5c53]"
+                htmlFor="period_lock_date"
+              >
                 Period lock date (no backdating)
               </label>
               <Input
+                id="period_lock_date"
                 type="date"
                 value={policyDraft.period_lock_date}
                 onChange={(e) =>
-                  setPolicyDraft({ ...policyDraft, period_lock_date: e.target.value })
+                  setPolicyDraft({
+                    ...policyDraft,
+                    period_lock_date: e.target.value,
+                  })
                 }
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">
+              <label
+                className="mb-1 block text-xs font-semibold text-[#4a5c53]"
+                htmlFor="petty_cash_voucher_cap_lkr"
+              >
                 Petty cash voucher cap (LKR)
               </label>
               <Input
+                id="petty_cash_voucher_cap_lkr"
                 type="number"
                 step="0.01"
                 value={policyDraft.petty_cash_voucher_cap_lkr}
                 onChange={(e) =>
-                  setPolicyDraft({ ...policyDraft, petty_cash_voucher_cap_lkr: e.target.value })
+                  setPolicyDraft({
+                    ...policyDraft,
+                    petty_cash_voucher_cap_lkr: e.target.value,
+                  })
                 }
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">
+              <label
+                className="mb-1 block text-xs font-semibold text-[#4a5c53]"
+                htmlFor="cash_variance_tolerance_lkr"
+              >
                 Cash close variance tolerance (LKR)
               </label>
               <Input
+                id="cash_variance_tolerance_lkr"
                 type="number"
                 step="0.01"
                 value={policyDraft.cash_variance_tolerance_lkr}
                 onChange={(e) =>
-                  setPolicyDraft({ ...policyDraft, cash_variance_tolerance_lkr: e.target.value })
+                  setPolicyDraft({
+                    ...policyDraft,
+                    cash_variance_tolerance_lkr: e.target.value,
+                  })
                 }
               />
             </div>
@@ -559,7 +696,10 @@ export default function BranchPermissionsPage() {
                 type="checkbox"
                 checked={policyDraft.require_cheque_approval}
                 onChange={(e) =>
-                  setPolicyDraft({ ...policyDraft, require_cheque_approval: e.target.checked })
+                  setPolicyDraft({
+                    ...policyDraft,
+                    require_cheque_approval: e.target.checked,
+                  })
                 }
                 className="h-4 w-4 rounded border-[#cbd6d0] accent-[#07865e]"
               />
@@ -570,7 +710,10 @@ export default function BranchPermissionsPage() {
                 type="checkbox"
                 checked={policyDraft.require_outgoing_approval}
                 onChange={(e) =>
-                  setPolicyDraft({ ...policyDraft, require_outgoing_approval: e.target.checked })
+                  setPolicyDraft({
+                    ...policyDraft,
+                    require_outgoing_approval: e.target.checked,
+                  })
                 }
                 className="h-4 w-4 rounded border-[#cbd6d0] accent-[#07865e]"
               />
@@ -581,7 +724,10 @@ export default function BranchPermissionsPage() {
                 type="checkbox"
                 checked={policyDraft.enforce_credit_limit}
                 onChange={(e) =>
-                  setPolicyDraft({ ...policyDraft, enforce_credit_limit: e.target.checked })
+                  setPolicyDraft({
+                    ...policyDraft,
+                    enforce_credit_limit: e.target.checked,
+                  })
                 }
                 className="h-4 w-4 rounded border-[#cbd6d0] accent-[#07865e]"
               />
@@ -596,16 +742,22 @@ export default function BranchPermissionsPage() {
               </p>
               <div className="flex flex-wrap gap-2">
                 <Input
+                  aria-label="Request reason"
                   value={requestReason}
                   onChange={(e) => setRequestReason(e.target.value)}
                   placeholder="Explain why this branch needs a limit or control change..."
                   className="flex-1 min-w-[240px] bg-white"
                 />
                 <Button
-                  disabled={requestReason.trim().length < 3 || submitRequestMutation.isPending}
+                  disabled={
+                    requestReason.trim().length < 3 ||
+                    submitRequestMutation.isPending
+                  }
                   onClick={() => submitRequestMutation.mutate()}
                 >
-                  {submitRequestMutation.isPending ? "Sending..." : "Submit Request"}
+                  {submitRequestMutation.isPending
+                    ? "Sending..."
+                    : "Submit Request"}
                 </Button>
               </div>
             </div>
@@ -618,7 +770,10 @@ export default function BranchPermissionsPage() {
               </h4>
               <div className="divide-y divide-[#eef3f0] rounded-xl border border-[#e8eeea]">
                 {(requestsQuery.data?.requests ?? []).map((req) => (
-                  <div key={req.id} className="flex flex-wrap items-center justify-between gap-3 p-3 text-xs">
+                  <div
+                    key={req.id}
+                    className="flex flex-wrap items-center justify-between gap-3 p-3 text-xs"
+                  >
                     <div className="space-y-0.5">
                       <p className="font-semibold text-[#16261e]">
                         {req.branch_name || "Branch"} · Threshold:{" "}
@@ -630,12 +785,16 @@ export default function BranchPermissionsPage() {
                     <div className="flex items-center gap-2">
                       <StatusBadge status={req.state} />
                       {isUpperTier &&
-                        (req.state === "pending_business" || req.state === "escalated_to_firm") && (
+                        (req.state === "pending_business" ||
+                          req.state === "escalated_to_firm") && (
                           <>
                             <button
                               type="button"
                               onClick={() =>
-                                reviewRequestMutation.mutate({ id: req.id, action: "approve" })
+                                reviewRequestMutation.mutate({
+                                  id: req.id,
+                                  action: "approve",
+                                })
                               }
                               className="rounded-lg bg-[#07865e] px-2.5 py-1 font-medium text-white hover:bg-[#056b4b]"
                             >
@@ -659,7 +818,10 @@ export default function BranchPermissionsPage() {
                             <button
                               type="button"
                               onClick={() =>
-                                reviewRequestMutation.mutate({ id: req.id, action: "reject" })
+                                reviewRequestMutation.mutate({
+                                  id: req.id,
+                                  action: "reject",
+                                })
                               }
                               className="rounded-lg border border-[#f3c6cc] px-2.5 py-1 font-medium text-[#a32035] hover:bg-[#fdf2f4]"
                             >

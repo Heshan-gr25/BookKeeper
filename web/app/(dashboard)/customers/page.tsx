@@ -1,6 +1,7 @@
 "use client";
 
-import { Plus, Search, X } from "lucide-react";
+import { BranchDialog } from "@/components/branch/branch-dialog";
+import { Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import {
@@ -9,32 +10,45 @@ import {
   useWorkspaceCustomers,
 } from "@/hooks/use-workspace-queries";
 import type { WorkspaceCustomerItem } from "@/lib/api/types";
-import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
-import { Button, Card, Input, PageHeader, StatusBadge } from "@/components/ui/primitives";
-import { ResponsiveModal } from "@/components/ui/responsive-modal";
-import { formatLKR } from "@/components/admin/admin-types";
+import { Register } from "@/components/branch/register";
+import { useLedgerFilters } from "@/components/branch/ledger-records";
+import type { DataTableColumn } from "@/components/ui/data-table";
+import {
+  Button,
+  Card,
+  Input,
+  PageHeader,
+  StatusBadge,
+} from "@/components/ui/primitives";
+
+import { financialValue } from "@/features/workspace/branch-books";
 
 const PAGE_SIZE = 25;
 
 export default function CustomersPage() {
   const { accessToken, user } = useWorkspaceSession();
   const perms = user?.permissions ?? [];
-  const canWrite = perms.includes("sales:write") || perms.includes("journal:write");
+  const canWrite =
+    perms.includes("sales:write") || perms.includes("journal:write");
 
-  const [search, setSearch] = useState("");
-  const [offset, setOffset] = useState(0);
+  const filters = useLedgerFilters();
+  const { offset, search } = filters;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [creditLimit, setCreditLimit] = useState("0.00");
-  const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<{
+    kind: "ok" | "err";
+    text: string;
+  } | null>(null);
 
   const query = useWorkspaceCustomers(accessToken, {
     limit: PAGE_SIZE,
     offset,
     search: search || undefined,
+    status: filters.status || undefined,
   });
   const createMutation = useCreateWorkspaceCustomerMutation(accessToken);
   const updateMutation = useUpdateWorkspaceCustomerMutation(accessToken);
@@ -90,7 +104,9 @@ export default function CustomersPage() {
         accessorKey: "code",
         header: "Code",
         cell: ({ row }) => (
-          <span className="font-mono text-xs font-semibold text-[#16261e]">{row.original.code}</span>
+          <span className="font-mono text-xs font-semibold text-[#16261e]">
+            {row.original.code}
+          </span>
         ),
       },
       { accessorKey: "name", header: "Customer name" },
@@ -98,22 +114,37 @@ export default function CustomersPage() {
       { accessorKey: "phone", header: "Phone" },
       {
         accessorKey: "credit_limit",
+        align: "right",
         header: "Credit limit",
         cell: ({ row }) => (
-          <span className="font-mono text-xs">{formatLKR(row.original.credit_limit)}</span>
+          <span className="font-mono text-xs">
+            {financialValue(row.original.credit_limit)}
+          </span>
         ),
       },
       {
         accessorKey: "outstanding",
+        align: "right",
         header: "Outstanding",
         cell: ({ row }) => (
-          <span className="font-mono text-xs">{formatLKR(row.original.outstanding)}</span>
+          <span className="font-mono text-xs">
+            {financialValue(row.original.outstanding)}
+          </span>
         ),
+      },
+      {
+        accessorKey: "open_invoices",
+        header: "Open invoices",
+        cell: ({ row }) => row.original.open_invoices ?? "Unavailable",
       },
       {
         accessorKey: "is_active",
         header: "Status",
-        cell: ({ row }) => <StatusBadge status={row.original.is_active ? "active" : "inactive"} />,
+        cell: ({ row }) => (
+          <StatusBadge
+            status={row.original.is_active ? "active" : "inactive"}
+          />
+        ),
       },
       ...(canWrite
         ? [
@@ -123,6 +154,10 @@ export default function CustomersPage() {
               cell: ({ row }: { row: { original: WorkspaceCustomerItem } }) => (
                 <button
                   type="button"
+                  aria-label={
+                    (row.original.is_active ? "Deactivate " : "Activate ") +
+                    row.original.code
+                  }
                   disabled={updateMutation.isPending}
                   onClick={() => handleToggleActive(row.original)}
                   className="rounded-lg border border-[#d6e2dc] px-2.5 py-1 text-xs font-medium text-[#16261e] hover:bg-[#f5f8f6] disabled:opacity-50"
@@ -134,19 +169,25 @@ export default function CustomersPage() {
           ]
         : []),
     ],
-    [canWrite, updateMutation.isPending]
+    [canWrite, updateMutation.isPending],
   );
 
   const pagination = query.data?.pagination;
 
   return (
-    <div className="space-y-5">
+    <div className="mx-auto min-w-0 max-w-screen-2xl space-y-5 [overflow-wrap:anywhere]">
       <PageHeader
         title="Customers"
         subtitle="Manage branch customers, credit limits, and open receivable exposure."
         actions={
           canWrite ? (
-            <Button variant="primary" onClick={() => setDrawerOpen(true)}>
+            <Button
+              variant="primary"
+              onClick={() => {
+                setFeedback(null);
+                setDrawerOpen(true);
+              }}
+            >
               <Plus className="mr-1.5 h-4 w-4" />
               New customer
             </Button>
@@ -154,8 +195,9 @@ export default function CustomersPage() {
         }
       />
 
-      {feedback && (
+      {feedback && !drawerOpen && (
         <Card
+          role={feedback.kind === "ok" ? "status" : "alert"}
           className={
             feedback.kind === "ok"
               ? "border-[#ccebd9] bg-[#e9f6ef] py-2.5 text-xs font-medium text-[#056b4b]"
@@ -166,51 +208,49 @@ export default function CustomersPage() {
         </Card>
       )}
 
-      <Card>
-        <div className="mb-4 flex flex-wrap items-center gap-3">
-          <div className="relative min-w-[220px] flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#829089]" />
-            <Input
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setOffset(0);
-              }}
-              placeholder="Search by customer code, name, or email..."
-              className="pl-9"
-            />
-          </div>
-        </div>
-
-        <DataTable
+      <Card className="min-w-0">
+        <Register
+          label="customers"
+          searchLabel="Search by customer code or name"
+          filters={filters}
+          options={[
+            { value: "", label: "All statuses" },
+            { value: "active", label: "Active" },
+            { value: "inactive", label: "Inactive" },
+          ]}
+          detailTitle="Customer details"
           columns={columns}
-          data={query.data?.customers ?? []}
-          loading={query.isLoading}
-          emptyTitle="No customers found"
-          serverPagination={
-            pagination
-              ? {
-                  total: pagination.total,
-                  limit: pagination.limit,
-                  offset: pagination.offset,
-                  onPageChange: setOffset,
-                }
-              : undefined
-          }
+          rows={query.data?.customers ?? []}
+          page={pagination}
+          pending={query.isPending}
+          error={query.error}
+          retry={() => void query.refetch()}
         />
       </Card>
 
-      <ResponsiveModal
+      <BranchDialog
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         title="New customer"
         subtitle="Add a customer profile for invoicing and statements."
       >
         <form onSubmit={handleCreate} className="space-y-4">
+          {feedback?.kind === "err" && (
+            <p role="alert" className="text-sm">
+              {feedback.text}
+            </p>
+          )}
+          <p className="text-xs">Fields marked * are required.</p>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">Customer code</label>
+              <label
+                className="mb-1 block text-xs font-semibold text-[#4a5c53]"
+                htmlFor="code"
+              >
+                Customer code *
+              </label>
               <Input
+                id="code"
                 required
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
@@ -218,8 +258,14 @@ export default function CustomersPage() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">Credit limit (LKR)</label>
+              <label
+                className="mb-1 block text-xs font-semibold text-[#4a5c53]"
+                htmlFor="creditLimit"
+              >
+                Credit limit (LKR)
+              </label>
               <Input
+                id="creditLimit"
                 type="number"
                 step="0.01"
                 min="0"
@@ -229,8 +275,14 @@ export default function CustomersPage() {
             </div>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">Customer name</label>
+            <label
+              className="mb-1 block text-xs font-semibold text-[#4a5c53]"
+              htmlFor="name"
+            >
+              Customer name *
+            </label>
             <Input
+              id="name"
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -239,8 +291,14 @@ export default function CustomersPage() {
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">Email</label>
+              <label
+                className="mb-1 block text-xs font-semibold text-[#4a5c53]"
+                htmlFor="email"
+              >
+                Email
+              </label>
               <Input
+                id="email"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -248,8 +306,14 @@ export default function CustomersPage() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#4a5c53]">Phone</label>
+              <label
+                className="mb-1 block text-xs font-semibold text-[#4a5c53]"
+                htmlFor="phone"
+              >
+                Phone
+              </label>
               <Input
+                id="phone"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="+94 11 234 5678"
@@ -265,12 +329,16 @@ export default function CustomersPage() {
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={createMutation.isPending} className="h-11 sm:h-auto">
+            <Button
+              type="submit"
+              disabled={createMutation.isPending}
+              className="h-11 sm:h-auto"
+            >
               {createMutation.isPending ? "Saving..." : "Create customer"}
             </Button>
           </div>
         </form>
-      </ResponsiveModal>
+      </BranchDialog>
     </div>
   );
 }

@@ -48,6 +48,13 @@ export function draftAmount(value: string) {
   return integer + "." + cents;
 }
 
+export function normalizePaymentAmount(value: string) {
+  const normalized = value.trim();
+  if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return null;
+  const [whole, fraction = ""] = normalized.split(".");
+  return `${whole}.${fraction.padEnd(2, "0")}`;
+}
+
 // Rank the loaded decimal strings so DataTable's text comparator never orders money.
 export function compareAmounts(a: string, b: string) {
   const parts = (s: string) => /^(-?)(\d+)(?:\.(\d+))?$/.exec(s);
