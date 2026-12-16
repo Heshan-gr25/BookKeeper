@@ -975,3 +975,48 @@ export function getNextDocumentNumber(
     },
   );
 }
+
+export interface WorkspaceSubscriptionPlan {
+  id: string;
+  code: string;
+  name: string;
+  description?: string;
+  price_lkr: string;
+  billing_interval: string;
+  is_active: boolean;
+}
+
+export interface WorkspaceSubscriptionPayment {
+  id: string;
+  tenant_id: string;
+  amount_lkr: string;
+  payment_method: string;
+  reference_number: string;
+  period_months: number;
+  status: string;
+  receipt_url?: string;
+  created_at: string;
+}
+
+export function listWorkspaceSubscriptionPlans(
+  accessToken: string,
+): Promise<{ plans: WorkspaceSubscriptionPlan[] }> {
+  return apiFetch<{ plans: WorkspaceSubscriptionPlan[] }>("/api/v1/subscriptions/plans", {
+    authScope: "workspace",
+    accessToken,
+  });
+}
+
+export function listWorkspaceSubscriptionPayments(
+  accessToken: string,
+  tenantId?: string,
+): Promise<{ payments: WorkspaceSubscriptionPayment[] }> {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : "";
+  return apiFetch<{ payments: WorkspaceSubscriptionPayment[] }>(
+    `/api/v1/subscriptions/payments${qs}`,
+    {
+      authScope: "workspace",
+      accessToken,
+    },
+  );
+}
