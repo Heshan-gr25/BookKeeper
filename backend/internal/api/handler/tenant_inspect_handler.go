@@ -396,7 +396,7 @@ func (h *TenantInspectHandler) UpdateTenantStatus(w http.ResponseWriter, r *http
 	var req struct {
 		Status string `json:"status"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := DecodeJSON(w, r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
@@ -415,6 +415,38 @@ func (h *TenantInspectHandler) UpdateTenantStatus(w http.ResponseWriter, r *http
 		}
 		if err != nil {
 			return err
+		}
+		if status != "active" {
+			tx, txErr := h.db.BeginIdentityTx(ctx)
+			if txErr != nil {
+				return txErr
+			}
+			defer tx.Rollback(ctx)
+			if _, err := tx.Exec(ctx, `
+				WITH RECURSIVE tree AS (
+					SELECT id FROM tenants WHERE id = $1
+					UNION ALL
+					SELECT t.id FROM tenants t INNER JOIN tree ON t.parent_id = tree.id
+				)
+				UPDATE refresh_tokens SET revoked_at = NOW()
+				WHERE tenant_id IN (SELECT id FROM tree) AND revoked_at IS NULL
+			`, tenantID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `
+				WITH RECURSIVE tree AS (
+					SELECT id FROM tenants WHERE id = $1
+					UNION ALL
+					SELECT t.id FROM tenants t INNER JOIN tree ON t.parent_id = tree.id
+				)
+				UPDATE password_reset_tokens SET used_at = NOW()
+				WHERE tenant_id IN (SELECT id FROM tree) AND used_at IS NULL
+			`, tenantID); err != nil {
+				return err
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return err
+			}
 		}
 		if h.audit == nil {
 			return errors.New("audit unavailable")

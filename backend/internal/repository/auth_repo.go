@@ -1292,7 +1292,7 @@ func (r *AuthRepository) AcceptInvitation(ctx context.Context, hash, password st
 	defer tx.Rollback(ctx)
 	u := &models.User{}
 	err := tx.QueryRow(ctx, `
- UPDATE users SET password_hash=$2,status='active',must_change_password=false,failed_login_attempts=0,locked_until=NULL
+ UPDATE users SET password_hash=$2,status='active',must_change_password=false,failed_login_attempts=0,locked_until=NULL,invitation_hash=NULL,invitation_expires_at=NULL
  WHERE invitation_hash=$1 AND invitation_expires_at>now() AND status='pending' AND must_change_password
  AND last_login_at IS NULL AND `+validInvitationScope+` RETURNING id,tenant_id,email,role`, hash, password).Scan(&u.ID, &u.TenantID, &u.Email, &u.Role)
 	if errors.Is(err, pgx.ErrNoRows) {

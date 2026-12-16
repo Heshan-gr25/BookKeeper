@@ -150,13 +150,17 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*AuthTokensResp
 	if err != nil {
 		return nil, ErrInvalidCredentials
 	}
-	// Step 3: Verify bcrypt password first to avoid pre-authentication status/lockout enumeration.
+	// Step 3: Reject login if the account is temporarily locked after 5 failed attempts (before password check to enforce lockout).
+	if user.LockedUntil != nil && user.LockedUntil.After(time.Now().UTC()) {
+		return nil, ErrAccountLocked
+	}
+	// Step 4: Verify bcrypt password before exposing inactive status.
 	if !utils.VerifyPassword(user.PasswordHash, in.Password) {
 		_ = s.repo.RecordFailedLogin(ctx, user.TenantID, user.ID, maxFailedLoginAttempts, loginLockoutDuration)
 		_ = s.logAudit(ctx, user.TenantID, &user.ID, user.Email, user.Role, "AUTH.LOGIN_FAILED", "users", user.ID.String(), "LOGIN", "failed", nil)
 		return nil, ErrInvalidCredentials
 	}
-	// Step 4: If the user belongs to a child branch, verify that branch and full ancestor chain are active.
+	// Step 5: If the user belongs to a child branch, verify that branch and full ancestor chain are active.
 	userTenant := rootTenant
 	if user.TenantID != rootTenant.ID {
 		userTenant, err = s.repo.FindTenantByID(ctx, user.TenantID)
@@ -171,10 +175,6 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*AuthTokensResp
 	}
 	if user.Status != "active" {
 		return nil, ErrUserInactive
-	}
-	// Step 5: Reject login if the account is temporarily locked after 5 failed attempts.
-	if user.LockedUntil != nil && user.LockedUntil.After(time.Now().UTC()) {
-		return nil, ErrAccountLocked
 	}
 
 	// Step 5b: Enforce TOTP 2FA if enabled on the account.
@@ -566,7 +566,7 @@ func (s *AuthService) UpdateUserStatus(ctx context.Context, actorID uuid.UUID, a
 		return nil, ErrInvalidInput
 	}
 	// Per User-Roles-and-Permissions.md §2.3, Branch Admins cannot deactivate other users.
-	if actorRole == models.RoleBranchAdmin {
+	if actorID == targetUserID || actorRole == models.RoleBranchAdmin {
 		return nil, ErrForbiddenRole
 	}
 
@@ -611,7 +611,7 @@ func (s *AuthService) UpdateUserRole(ctx context.Context, actorID uuid.UUID, act
 	if !models.IsValidRole(newRole) {
 		return nil, ErrInvalidInput
 	}
-	if !models.CanManageRole(actorRole, newRole) {
+	if actorID == targetUserID || !models.CanManageRole(actorRole, newRole) {
 		return nil, ErrForbiddenRole
 	}
 
@@ -846,7 +846,7 @@ func (s *AuthService) TenantResetUserPassword(
 			return ErrForbiddenTenant
 		}
 	}
-	if !models.CanManageRole(actorRole, targetRole) {
+	if actorID == targetUserID || !models.CanManageRole(actorRole, targetRole) {
 		return ErrForbiddenRole
 	}
 	if targetRole != models.RoleProductOwner {
@@ -896,7 +896,7 @@ func (s *AuthService) TenantReassignUserBranch(
 			return ErrForbiddenTenant
 		}
 	}
-	if !models.CanManageRole(actorRole, targetRole) {
+	if actorID == targetUserID || !models.CanManageRole(actorRole, targetRole) {
 		return ErrForbiddenRole
 	}
 	previousRole := targetRole
@@ -1231,7 +1231,7 @@ func (s *AuthService) CancelInvitation(ctx context.Context, actorID, actorTenant
 			return ErrForbiddenTenant
 		}
 	}
-	if !models.CanManageRole(actorRole, targetRole) {
+	if actorID == targetUserID || !models.CanManageRole(actorRole, targetRole) {
 		return ErrForbiddenRole
 	}
 	return s.repo.Atomic(ctx, func(ctx context.Context) error {

@@ -207,6 +207,9 @@ func (s *SubscriptionService) RecordManualPayment(ctx context.Context, actorID, 
 	if months <= 0 {
 		months = 1
 	}
+	if months > 60 {
+		return nil, nil, ErrInvalidInput
+	}
 	method := strings.TrimSpace(in.PaymentMethod)
 	if method == "" {
 		method = "bank_transfer"
@@ -215,6 +218,21 @@ func (s *SubscriptionService) RecordManualPayment(ctx context.Context, actorID, 
 	effectiveTenant, err := s.resolveTenant(ctx, actorTenantID, in.TargetTenantID)
 	if err != nil {
 		return nil, nil, err
+	}
+
+	receiptURL := strings.TrimSpace(in.ReceiptURL)
+	if receiptURL != "" {
+		const receiptPrefix = "/api/v1/subscriptions/receipts/"
+		if !strings.HasPrefix(receiptURL, receiptPrefix) {
+			return nil, nil, ErrInvalidInput
+		}
+		filename := strings.TrimPrefix(receiptURL, receiptPrefix)
+		if filename == "" || strings.Contains(filename, "/") || strings.Contains(filename, "..") {
+			return nil, nil, ErrInvalidInput
+		}
+		if err := s.CanAccessReceipt(ctx, actorRole, effectiveTenant, filename); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	var (
