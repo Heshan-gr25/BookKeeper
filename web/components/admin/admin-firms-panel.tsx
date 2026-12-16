@@ -29,7 +29,7 @@ import {
   type OnboardFirmFormValues,
 } from "@/lib/validation/schemas";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
-import { Drawer } from "@/components/ui/drawer";
+import { ResponsiveModal } from "@/components/ui/responsive-modal";
 import { PasswordStrengthChecklist } from "@/components/ui/password-strength";
 import { Button, Card, Input, PageHeader, StatusBadge } from "@/components/ui/primitives";
 
@@ -417,12 +417,13 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
         )}
       </Card>
 
-      {/* Slide-Over Onboard Firm Drawer */}
-      <Drawer
+      {/* Onboard Firm Modal / Bottom Sheet */}
+      <ResponsiveModal
         open={showOnboard}
         onClose={() => setShowOnboard(false)}
         title="Onboard New Firm"
         subtitle="Creates the firm tenant and provisions its initial Firm Administrator account."
+        maxWidthClassName="md:max-w-[560px]"
       >
         <form onSubmit={handleSubmit(onSubmitFirm)} className="space-y-4" noValidate>
           <div>
@@ -533,7 +534,7 @@ export function AdminFirmsPanel({ accessToken, onNotify }: AdminFirmsPanelProps)
             </Button>
           </div>
         </form>
-      </Drawer>
+      </ResponsiveModal>
     </div>
   );
 }

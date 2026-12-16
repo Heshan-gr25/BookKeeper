@@ -63,6 +63,22 @@ func (r *JournalRepository) create(ctx context.Context, entry *models.JournalEnt
 			return errors.New("one or more accounts are missing, inactive, or belong to another tenant")
 		}
 
+		// Enforce Period Lock Date (Branch -> Business -> Firm).
+		var lockDate string
+		_ = tx.QueryRow(ctx, `
+			WITH RECURSIVE chain AS (
+				SELECT id, parent_id, 0 AS depth FROM tenants WHERE id = $1
+				UNION ALL
+				SELECT t.id, t.parent_id, c.depth + 1 FROM tenants t INNER JOIN chain c ON t.id = c.parent_id
+			)
+			SELECT to_char(gp.period_lock_date, 'YYYY-MM-DD')
+			FROM chain c JOIN governance_policies gp ON gp.tenant_id = c.id
+			WHERE gp.period_lock_date IS NOT NULL
+			ORDER BY c.depth ASC LIMIT 1`, entry.TenantID).Scan(&lockDate)
+		if lockDate != "" && entry.Date.Format("2006-01-02") <= lockDate {
+			return errors.New("accounting period is locked on or before " + lockDate)
+		}
+
 		if err := createJournalEntry(ctx, tx, entry); err != nil {
 			return err
 		}
@@ -170,4 +186,110 @@ func uniqueAccountIDs(lines []models.JournalLineItem) []uuid.UUID {
 		ids = append(ids, line.AccountID)
 	}
 	return ids
+}
+
+// DirectPostDraftIfAllowed posts a draft journal entry directly when the branch has
+// require_journal_approval = false AND the entry does not trigger mandatory governance controls
+// (amount >= approval_threshold_lkr [default LKR 1,000,000], cheque approval, or outgoing threshold).
+func (r *JournalRepository) DirectPostDraftIfAllowed(
+	ctx context.Context,
+	tenantID, entryID, actorID uuid.UUID,
+) (bool, error) {
+	var posted bool
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var requireApproval bool = true
+		err := tx.QueryRow(ctx, `
+			SELECT require_journal_approval FROM branch_workflow_settings WHERE tenant_id = $1`,
+			tenantID,
+		).Scan(&requireApproval)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if requireApproval {
+			return nil
+		}
+
+		// Resolve effective governance policy (Branch -> Business -> Firm -> Default LKR 1,000,000).
+		var threshold float64 = 1000000.00
+		var outgoingThreshold float64 = 100000.00
+		var pettyCashCap float64 = 10000.00
+		var requireCheque bool = true
+		var requireOutgoing bool = true
+		var lockDate string
+		_ = tx.QueryRow(ctx, `
+			WITH RECURSIVE chain AS (
+				SELECT id, parent_id, 0 AS depth FROM tenants WHERE id = $1
+				UNION ALL
+				SELECT t.id, t.parent_id, c.depth + 1 FROM tenants t INNER JOIN chain c ON t.id = c.parent_id
+			)
+			SELECT gp.approval_threshold_lkr::float8, gp.outgoing_threshold_lkr::float8,
+			       gp.petty_cash_voucher_cap_lkr::float8, gp.require_cheque_approval,
+			       gp.require_outgoing_approval, COALESCE(to_char(gp.period_lock_date, 'YYYY-MM-DD'), '')
+			FROM chain c
+			JOIN governance_policies gp ON gp.tenant_id = c.id
+			ORDER BY c.depth ASC
+			LIMIT 1`, tenantID).Scan(&threshold, &outgoingThreshold, &pettyCashCap, &requireCheque, &requireOutgoing, &lockDate)
+
+		// Check entry total, date, book type, cheque keywords, and outgoing/expense lines.
+		var totalDebits float64
+		var refDesc, entryDate, bookType string
+		var hasOutgoing bool
+		if err := tx.QueryRow(ctx, `
+			SELECT COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit = 'debit'), 0)::float8,
+			       LOWER(COALESCE(j.reference,'') || ' ' || COALESCE(j.description,'')),
+			       to_char(j.entry_date, 'YYYY-MM-DD'),
+			       b.book_type,
+			       BOOL_OR(c.type IN ('expense', 'cogs') AND l.debit_credit = 'debit')
+			FROM journal_entries j
+			JOIN accounting_books b ON b.id = j.book_id AND b.tenant_id = j.tenant_id
+			JOIN journal_line_items l ON l.journal_entry_id = j.id AND l.tenant_id = j.tenant_id
+			JOIN accounts a ON a.id = l.account_id AND a.tenant_id = j.tenant_id
+			LEFT JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
+			WHERE j.id = $1 AND j.tenant_id = $2
+			GROUP BY j.id, j.reference, j.description, j.entry_date, b.book_type`,
+			entryID, tenantID,
+		).Scan(&totalDebits, &refDesc, &entryDate, &bookType, &hasOutgoing); err != nil {
+			return err
+		}
+
+		if lockDate != "" && entryDate <= lockDate {
+			return errors.New("accounting period is locked on or before " + lockDate)
+		}
+		if totalDebits >= threshold {
+			return errors.New("entries at or above the approval threshold (LKR 1,000,000+) must go through the approval workflow")
+		}
+		if bookType == "petty_cash" && totalDebits > pettyCashCap {
+			return errors.New("petty cash voucher exceeds the branch imprest cap and must go through the approval workflow")
+		}
+		if requireCheque && (containsAny(refDesc, "cheque", "chq", "check")) {
+			return errors.New("cheque entries must go through the approval workflow")
+		}
+		if requireOutgoing && hasOutgoing && totalDebits >= outgoingThreshold {
+			return errors.New("outgoing/expense entries at or above the outgoing threshold must go through the approval workflow")
+		}
+
+		tag, err := tx.Exec(ctx, `
+			UPDATE journal_entries
+			SET state = 'posted', posted_by = $3, posted_at = NOW(), updated_at = NOW()
+			WHERE id = $1 AND tenant_id = $2 AND state = 'draft'`,
+			entryID, tenantID, actorID,
+		)
+		if err != nil {
+			return err
+		}
+		posted = tag.RowsAffected() > 0
+		return nil
+	})
+	return posted, err
+}
+
+func containsAny(s string, needles ...string) bool {
+	for _, n := range needles {
+		for i := 0; i+len(n) <= len(s); i++ {
+			if s[i:i+len(n)] == n {
+				return true
+			}
+		}
+	}
+	return false
 }

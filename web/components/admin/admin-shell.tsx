@@ -32,6 +32,7 @@ import {
 import type { AuthTenant, AuthUser } from "@/lib/api/types";
 import { adminKeys } from "@/hooks/use-admin-queries";
 import { AccountMenu } from "@/components/account-menu";
+import { WorkspaceLoadingScreen } from "@/components/ui/workspace-loading-screen";
 import { ForcePasswordChangeModal } from "@/components/auth/force-password-change-modal";
 import { Button } from "@/components/ui/primitives";
 import { AdminLoginView } from "./admin-login-view";
@@ -186,9 +187,10 @@ export function AdminShell({ children }: { children: ReactNode }) {
 
   if (checking) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f5f8f6] text-sm text-[#6b7d73]">
-        Restoring admin session...
-      </div>
+      <WorkspaceLoadingScreen
+        label="Restoring admin console"
+        subtitle="Verifying platform administrator session..."
+      />
     );
   }
 

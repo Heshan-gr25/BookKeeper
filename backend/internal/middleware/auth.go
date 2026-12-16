@@ -40,6 +40,32 @@ func FromContext(ctx context.Context) (*AuthContext, bool) {
 	return val, ok && val != nil
 }
 
+// HasPermission checks the effective permissions attached to AuthContext, falling back
+// to static role defaults when Permissions is empty (e.g. in unit tests).
+func (ac *AuthContext) HasPermission(permission string) bool {
+	if ac == nil {
+		return false
+	}
+	if len(ac.Permissions) == 0 {
+		return models.HasPermission(ac.Role, permission)
+	}
+	for _, p := range ac.Permissions {
+		if p == permission {
+			return true
+		}
+	}
+	return false
+}
+
+// ContextHasPermission checks effective branch permissions from ctx if present,
+// falling back to static role defaults when called outside an HTTP request (e.g. unit tests).
+func ContextHasPermission(ctx context.Context, role, permission string) bool {
+	if ac, ok := FromContext(ctx); ok && len(ac.Permissions) > 0 {
+		return ac.HasPermission(permission)
+	}
+	return models.HasPermission(role, permission)
+}
+
 // WithAuthContext attaches an AuthContext to ctx (used by Authenticate and unit tests).
 func WithAuthContext(ctx context.Context, ac *AuthContext) context.Context {
 	return context.WithValue(ctx, authContextKey, ac)
@@ -82,13 +108,17 @@ func Authenticate(jwtMgr *utils.JWTManager, identityVerifier AccessIdentityVerif
 				return
 			}
 
-			// Derive permissions from the verified role, not from stale JWT permission claims.
+			// Derive effective permissions from the verified role + any branch capability overrides.
+			perms := identity.Permissions
+			if len(perms) == 0 {
+				perms = models.PermissionsForRole(identity.Role)
+			}
 			ac := &AuthContext{
 				UserID:             claims.UserID,
 				TenantID:           claims.TenantID,
 				Email:              claims.Email,
 				Role:               identity.Role,
-				Permissions:        models.PermissionsForRole(identity.Role),
+				Permissions:        perms,
 				MustChangePassword: identity.MustChangePassword,
 			}
 

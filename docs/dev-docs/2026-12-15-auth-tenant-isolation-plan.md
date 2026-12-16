@@ -1,7 +1,5 @@
 # Authentication and Tenant Isolation Implementation Plan
 
-> Integration review: the migration numbers in this historical plan are provisional. The current runtime-role grant file collides with an existing 017 migration; agree on the applied history and final numbering before running Goose. Do not use this plan to change a shared database.
-
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Enforce the documented RBAC and tenant boundaries with a non-superuser runtime database role while preserving login, refresh, reset, and Product Owner workflows.

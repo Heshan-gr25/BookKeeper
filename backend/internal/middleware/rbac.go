@@ -3,8 +3,6 @@ package middleware
 import (
 	"net/http"
 	"strings"
-
-	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
 )
 
 // RequireRoles allows the request to proceed only if the authenticated user's role is in allowed.
@@ -44,7 +42,7 @@ func RequirePermission(permission string) func(http.Handler) http.Handler {
 				writeAuthError(w, http.StatusUnauthorized, "authentication required")
 				return
 			}
-			if !models.HasPermission(ac.Role, permission) {
+			if !ac.HasPermission(permission) {
 				writeAuthError(w, http.StatusForbidden, "missing required permission: "+permission)
 				return
 			}
@@ -64,7 +62,7 @@ func RequireAnyPermission(permissions ...string) func(http.Handler) http.Handler
 				return
 			}
 			for _, perm := range permissions {
-				if models.HasPermission(ac.Role, perm) {
+				if ac.HasPermission(perm) {
 					next.ServeHTTP(w, r)
 					return
 				}

@@ -5,13 +5,24 @@ import {
   approveWorkspaceApproval,
   approveWorkspaceJournal,
   cancelWorkspaceApproval,
+  cancelWorkspaceInvoice,
   cancelWorkspaceJournal,
+  createWorkspaceAccount,
+  createWorkspaceCustomer,
+  createWorkspaceInvoice,
+  createWorkspaceJournal,
+  createWorkspaceTransaction,
   postWorkspaceApproval,
   postWorkspaceJournal,
+  recordWorkspaceInvoicePayment,
   rejectWorkspaceApproval,
+  rejectWorkspaceJournal,
   resubmitWorkspaceApproval,
+  reverseWorkspaceJournal,
+  sendWorkspaceInvoice,
   listWorkspaceAccounts,
   listWorkspaceApprovals,
+  listWorkspaceBooks,
   listWorkspaceCustomers,
   listWorkspaceInvoices,
   listWorkspaceJournals,
@@ -21,6 +32,13 @@ import {
   listWorkspaceUsers,
   submitWorkspaceApproval,
   submitWorkspaceJournal,
+  updateWorkspaceAccount,
+  updateWorkspaceCustomer,
+  type CreateAccountPayload,
+  type CreateCustomerPayload,
+  type CreateInvoicePayload,
+  type CreateJournalPayload,
+  type CreateTransactionPayload,
 } from "@/lib/api/workspace";
 import type { PageQuery } from "@/lib/api/types";
 
@@ -172,6 +190,103 @@ export function usePostWorkspaceJournalMutation(accessToken: string | null) {
 export function useCancelWorkspaceJournalMutation(accessToken: string | null) {
   return useWorkspaceWorkflowMutation(accessToken, (token, journalId: string) =>
     cancelWorkspaceJournal(token, journalId)
+  );
+}
+
+export function useRejectWorkspaceJournalMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(
+    accessToken,
+    (token, input: { journalId: string; reason: string }) =>
+      rejectWorkspaceJournal(token, input.journalId, input.reason)
+  );
+}
+
+export function useReverseWorkspaceJournalMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, journalId: string) =>
+    reverseWorkspaceJournal(token, journalId)
+  );
+}
+
+export function useCreateWorkspaceJournalMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, payload: CreateJournalPayload) =>
+    createWorkspaceJournal(token, payload)
+  );
+}
+
+export function useCreateWorkspaceTransactionMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, payload: CreateTransactionPayload) =>
+    createWorkspaceTransaction(token, payload)
+  );
+}
+
+export function useCreateWorkspaceCustomerMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, payload: CreateCustomerPayload) =>
+    createWorkspaceCustomer(token, payload)
+  );
+}
+
+export function useUpdateWorkspaceCustomerMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(
+    accessToken,
+    (token, input: { customerId: string; is_active?: boolean; name?: string }) =>
+      updateWorkspaceCustomer(token, input.customerId, {
+        is_active: input.is_active,
+        name: input.name,
+      })
+  );
+}
+
+export function useCreateWorkspaceInvoiceMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, payload: CreateInvoicePayload) =>
+    createWorkspaceInvoice(token, payload)
+  );
+}
+
+export function useSendWorkspaceInvoiceMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, invoiceId: string) =>
+    sendWorkspaceInvoice(token, invoiceId)
+  );
+}
+
+export function useCancelWorkspaceInvoiceMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, invoiceId: string) =>
+    cancelWorkspaceInvoice(token, invoiceId)
+  );
+}
+
+export function useRecordWorkspaceInvoicePaymentMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(
+    accessToken,
+    (token, input: { invoiceId: string; amount: string; payment_date: string }) =>
+      recordWorkspaceInvoicePayment(token, input.invoiceId, {
+        amount: input.amount,
+        payment_date: input.payment_date,
+      })
+  );
+}
+
+export function useWorkspaceBooks(accessToken: string | null) {
+  return useQuery({
+    queryKey: ["workspace", "books"],
+    queryFn: () => listWorkspaceBooks(accessToken!),
+    enabled: Boolean(accessToken),
+  });
+}
+
+export function useCreateWorkspaceAccountMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(accessToken, (token, payload: CreateAccountPayload) =>
+    createWorkspaceAccount(token, payload)
+  );
+}
+
+export function useUpdateWorkspaceAccountMutation(accessToken: string | null) {
+  return useWorkspaceWorkflowMutation(
+    accessToken,
+    (token, input: { accountId: string; name?: string; is_active?: boolean }) =>
+      updateWorkspaceAccount(token, input.accountId, {
+        name: input.name,
+        is_active: input.is_active,
+      })
   );
 }
 

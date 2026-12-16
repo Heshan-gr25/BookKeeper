@@ -119,19 +119,29 @@ export function StatusBadge({
 export function PageHeader({
   title,
   subtitle,
+  kicker = "WORKSPACE",
   actions,
 }: {
   title: string;
   subtitle?: string;
+  kicker?: string | null;
   actions?: ReactNode;
 }) {
   return (
-    <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <h1 className="text-[22px] font-bold tracking-[-0.02em] text-[#16261e]">{title}</h1>
-        {subtitle && <p className="mt-1 text-[13.5px] text-[#6b7d73]">{subtitle}</p>}
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div className="min-w-0">
+        {kicker && (
+          <div className="mb-1.5 inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.08em] text-[#5c6f64]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#07865e]" aria-hidden="true" />
+            {kicker}
+          </div>
+        )}
+        <h1 className="text-[24px] font-bold leading-[1.15] tracking-[-0.03em] text-[#16261e] md:text-[26px]">
+          {title}
+        </h1>
+        {subtitle && <p className="mt-1 text-[13.5px] leading-relaxed text-[#6b7d73]">{subtitle}</p>}
       </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2.5">{actions}</div>}
     </div>
   );
 }

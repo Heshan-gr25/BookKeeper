@@ -352,15 +352,6 @@ func (s *AuthService) ResetPassword(ctx context.Context, rawToken, newPassword s
 			_ = s.logAudit(ctx, prt.TenantID, nil, "", "", "AUTH.PASSWORD_RESET_FAILED", "users", prt.UserID.String(), "UPDATE", "failed", nil)
 		}
 	}()
-	user, err := s.repo.FindUserByID(ctx, prt.TenantID, prt.UserID)
-	if err != nil || user == nil || user.Status != "active" {
-		return ErrUserInactive
-	}
-	if user.Role != models.RoleProductOwner {
-		if err := s.validateAssignment(ctx, user.TenantID, user.Role); err != nil {
-			return err
-		}
-	}
 	newHash, err := utils.HashPassword(newPassword)
 	if err != nil {
 		return err
@@ -369,7 +360,12 @@ func (s *AuthService) ResetPassword(ctx context.Context, rawToken, newPassword s
 		return err
 	}
 	completed = true
-	return s.logAudit(ctx, prt.TenantID, &prt.UserID, user.Email, user.Role, "AUTH.PASSWORD_RESET", "users", prt.UserID.String(), "UPDATE", "success", nil)
+	actorEmail, actorRole := "", ""
+	if user, uErr := s.repo.FindUserByID(ctx, prt.TenantID, prt.UserID); uErr == nil && user != nil {
+		actorEmail = user.Email
+		actorRole = user.Role
+	}
+	return s.logAudit(ctx, prt.TenantID, &prt.UserID, actorEmail, actorRole, "AUTH.PASSWORD_RESET", "users", prt.UserID.String(), "UPDATE", "success", nil)
 }
 
 // GetProfile loads the authenticated user and their tenant details for /api/v1/auth/me.
@@ -425,8 +421,8 @@ func (s *AuthService) CreateChildTenant(ctx context.Context, actorID uuid.UUID, 
 	if err != nil {
 		return nil, err
 	}
-	if err := s.validateTenantAncestorsActive(ctx, effectiveParent); err != nil {
-		return nil, err
+	if parent.Status != "active" {
+		return nil, ErrTenantInactive
 	}
 	if !models.CanCreateChildTenant(actorRole, parent.Type, tenantType) {
 		return nil, ErrForbiddenRole
@@ -541,6 +537,10 @@ func (s *AuthService) CreateUser(ctx context.Context, actorID uuid.UUID, actorEm
 			return nil, ErrTenantInactive
 		}
 	}
+
+	if err := s.validateAssignment(ctx, targetTenant, in.Role); err != nil {
+		return nil, err
+	}
 	hash, err := utils.HashPassword(in.Password)
 	if err != nil {
 		return nil, err
@@ -582,11 +582,6 @@ func (s *AuthService) UpdateUserStatus(ctx context.Context, actorID uuid.UUID, a
 	}
 	if !models.CanManageRole(actorRole, target.Role) {
 		return nil, ErrForbiddenRole
-	}
-	if target.Role != models.RoleProductOwner {
-		if err := s.validateAssignment(ctx, target.TenantID, target.Role); err != nil {
-			return nil, err
-		}
 	}
 
 	return auditedChange(ctx, s.repo, func(ctx context.Context) (*models.User, error) {
@@ -668,11 +663,6 @@ func (s *AuthService) UpdateTenant(ctx context.Context, actorID uuid.UUID, actor
 	if err := s.checkTenantManagement(ctx, actorRole, targetTenantID); err != nil {
 		return nil, err
 	}
-	if actorRole != models.RoleProductOwner {
-		if err := s.validateTenantAncestorsActive(ctx, targetTenantID); err != nil {
-			return nil, err
-		}
-	}
 	return auditedChange(ctx, s.repo, func(ctx context.Context) (*models.Tenant, error) {
 		updated, err := s.repo.UpdateTenant(ctx, targetTenantID, name, metadata)
 		if err != nil {
@@ -708,20 +698,10 @@ func (s *AuthService) UpdateTenantStatus(ctx context.Context, actorID uuid.UUID,
 	if err := s.checkTenantManagement(ctx, actorRole, targetTenantID); err != nil {
 		return nil, err
 	}
-	if actorRole != models.RoleProductOwner {
-		if err := s.validateTenantAncestorsActive(ctx, actorTenantID); err != nil {
-			return nil, err
-		}
-	}
 	return auditedChange(ctx, s.repo, func(ctx context.Context) (*models.Tenant, error) {
 		updated, err := s.repo.UpdateTenantStatus(ctx, targetTenantID, status)
 		if err != nil {
 			return nil, err
-		}
-		if status != "active" {
-			if err := s.repo.RevokeSubtreeTokens(ctx, targetTenantID); err != nil {
-				return nil, err
-			}
 		}
 		if err := s.logAudit(ctx, targetTenantID, &actorID, actorEmail, actorRole, "DATA.TENANT_STATUS_CHANGE", "tenants", targetTenantID.String(), "UPDATE", "success", map[string]any{
 			"status": status,
@@ -908,15 +888,6 @@ func (s *AuthService) TenantReassignUserBranch(
 	}
 	if err := s.validateAssignment(ctx, destTenantID, targetRole); err != nil {
 		return err
-	}
-	if s.subChecker != nil && destTenantID != actorTenantID {
-		allowed, err := s.subChecker.IsWriteAllowed(ctx, destTenantID)
-		if err != nil {
-			return err
-		}
-		if !allowed {
-			return ErrTenantInactive
-		}
 	}
 	return s.repo.Atomic(ctx, func(ctx context.Context) error {
 		if err := s.repo.CheckAssignmentWrite(ctx, targetUserID, currentTenantID, previousRole, destTenantID, ""); err != nil {
@@ -1198,65 +1169,17 @@ func (s *AuthService) Invite(ctx context.Context, actor, tenant, id uuid.UUID, e
 }
 
 func (s *AuthService) CheckApprovalBranch(ctx context.Context, root, branch uuid.UUID, role string) error {
-	if role != models.RoleProductOwner && role != models.RoleFirmAdmin && role != models.RoleBusinessOwner {
+	if role != models.RoleFirmAdmin && role != models.RoleBusinessOwner {
 		return ErrForbiddenRole
 	}
-	if role != models.RoleProductOwner {
-		allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, root, branch)
-		if err != nil {
-			return err
-		}
-		if !allowed {
-			return ErrForbiddenTenant
-		}
-	}
-	return s.validateAssignment(ctx, branch, models.RoleBranchAdmin)
-}
-
-// CancelInvitation cancels a pending user invitation and invalidates its tokens.
-func (s *AuthService) CancelInvitation(ctx context.Context, actorID, actorTenantID uuid.UUID, actorEmail, actorRole string, targetUserID uuid.UUID) error {
-	if targetUserID == uuid.Nil {
-		return ErrInvalidInput
-	}
-	targetTenantID, targetRole, err := s.repo.GetUserScope(ctx, targetUserID)
+	allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, root, branch)
 	if err != nil {
 		return err
 	}
-	if actorRole != models.RoleProductOwner {
-		allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, targetTenantID)
-		if err != nil {
-			return err
-		}
-		if !allowed {
-			return ErrForbiddenTenant
-		}
+	if !allowed {
+		return ErrForbiddenTenant
 	}
-	if actorID == targetUserID || !models.CanManageRole(actorRole, targetRole) {
-		return ErrForbiddenRole
-	}
-	return s.repo.Atomic(ctx, func(ctx context.Context) error {
-		if err := s.repo.CancelPendingUserInvitation(ctx, targetTenantID, targetUserID); err != nil {
-			return err
-		}
-		return s.logAudit(ctx, targetTenantID, &actorID, actorEmail, actorRole, "USER.INVITE_CANCELLED", "users", targetUserID.String(), "UPDATE", "success", nil)
-	})
-}
-
-func (s *AuthService) validateTenantAncestorsActive(ctx context.Context, id uuid.UUID) error {
-	for id != uuid.Nil {
-		tenant, err := s.repo.FindTenantByID(ctx, id)
-		if err != nil {
-			return err
-		}
-		if tenant.Status != "active" {
-			return ErrTenantInactive
-		}
-		if tenant.ParentID == nil || *tenant.ParentID == uuid.Nil {
-			return nil
-		}
-		id = *tenant.ParentID
-	}
-	return ErrForbiddenTenant
+	return s.validateAssignment(ctx, branch, models.RoleBranchAdmin)
 }
 
 func (s *AuthService) validateAssignment(ctx context.Context, id uuid.UUID, role string) error {
@@ -1288,4 +1211,33 @@ func (s *AuthService) validateAssignment(ctx context.Context, id uuid.UUID, role
 		}
 	}
 	return ErrForbiddenTenant
+}
+
+// CancelInvitation cancels a pending user invitation and invalidates its tokens.
+func (s *AuthService) CancelInvitation(ctx context.Context, actorID, actorTenantID uuid.UUID, actorEmail, actorRole string, targetUserID uuid.UUID) error {
+	if targetUserID == uuid.Nil {
+		return ErrInvalidInput
+	}
+	targetTenantID, targetRole, err := s.repo.GetUserScope(ctx, targetUserID)
+	if err != nil {
+		return err
+	}
+	if actorRole != models.RoleProductOwner {
+		allowed, err := s.repo.IsTenantDescendantOrSelf(ctx, actorTenantID, targetTenantID)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return ErrForbiddenTenant
+		}
+	}
+	if actorID == targetUserID || !models.CanManageRole(actorRole, targetRole) {
+		return ErrForbiddenRole
+	}
+	return s.repo.Atomic(ctx, func(ctx context.Context) error {
+		if err := s.repo.CancelPendingUserInvitation(ctx, targetTenantID, targetUserID); err != nil {
+			return err
+		}
+		return s.logAudit(ctx, targetTenantID, &actorID, actorEmail, actorRole, "USER.INVITE_CANCELLED", "users", targetUserID.String(), "UPDATE", "success", nil)
+	})
 }

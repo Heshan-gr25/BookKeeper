@@ -35,8 +35,12 @@ const (
 	PermJournalWrite      = "journal:write"
 	PermJournalApprove    = "journal:approve"
 	PermJournalPost       = "journal:post"
+	PermJournalReverse    = "journal:reverse"
+	PermAccountsManage    = "accounts:manage"
 	PermCashBookWrite     = "cashbook:write"
 	PermSalesWrite        = "sales:write"
+	PermInvoicesCancel    = "invoices:cancel"
+	PermInvoicesPayment   = "invoices:payment"
 	PermBankReconcile     = "bank:reconcile"
 	PermPettyCashManage   = "pettycash:manage"
 	PermReportsView       = "reports:view"
@@ -60,12 +64,14 @@ var roleRank = map[string]int{
 var rolePermissions = map[string][]string{
 	RoleProductOwner: {
 		PermPlatformAudit, PermFirmsManage, PermBusinessesManage, PermBranchesManage, PermUsersManage,
-		PermJournalWrite, PermJournalApprove, PermJournalPost,
+		PermJournalWrite, PermJournalApprove, PermJournalPost, PermJournalReverse, PermAccountsManage,
+		PermInvoicesCancel, PermInvoicesPayment,
 		PermReportsView, PermAuditView, PermSettingsManage, PermSubscriptionAdmin,
 	},
 	RoleFirmAdmin: {
 		PermBusinessesManage, PermBranchesManage, PermUsersManage,
-		PermJournalWrite, PermJournalApprove, PermJournalPost,
+		PermJournalWrite, PermJournalApprove, PermJournalPost, PermJournalReverse, PermAccountsManage,
+		PermInvoicesCancel, PermInvoicesPayment,
 		PermReportsView, PermAuditView, PermSubscriptionAdmin,
 	},
 	RoleBusinessOwner: {
@@ -73,19 +79,20 @@ var rolePermissions = map[string][]string{
 		PermReportsView, PermAuditView,
 	},
 	RoleBranchAdmin: {
-		PermUsersManage, PermJournalWrite, PermJournalApprove, PermJournalPost,
-		PermCashBookWrite, PermSalesWrite, PermBankReconcile, PermPettyCashManage,
+		PermUsersManage, PermJournalWrite, PermJournalApprove, PermJournalPost, PermJournalReverse, PermAccountsManage,
+		PermCashBookWrite, PermSalesWrite, PermInvoicesCancel, PermInvoicesPayment, PermBankReconcile, PermPettyCashManage,
 		PermReportsView, PermAuditView, PermSettingsManage,
 	},
 	RoleAccountant: {
-		PermJournalWrite, PermJournalApprove, PermCashBookWrite, PermSalesWrite,
+		PermJournalWrite, PermJournalApprove, PermJournalReverse, PermAccountsManage,
+		PermCashBookWrite, PermSalesWrite, PermInvoicesCancel, PermInvoicesPayment,
 		PermBankReconcile, PermPettyCashManage, PermReportsView, PermAuditView,
 	},
 	RoleCashier: {
-		PermCashBookWrite,
+		PermCashBookWrite, PermInvoicesPayment,
 	},
 	RoleSalesperson: {
-		PermSalesWrite,
+		PermSalesWrite, PermInvoicesPayment,
 	},
 	RoleViewer: {
 		PermReportsView, PermAuditView,
@@ -175,6 +182,7 @@ type User struct {
 type AccessIdentity struct {
 	Role               string
 	MustChangePassword bool
+	Permissions        []string
 }
 
 type RefreshToken struct {

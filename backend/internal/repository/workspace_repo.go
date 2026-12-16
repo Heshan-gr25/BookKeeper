@@ -231,14 +231,14 @@ func (r *WorkspaceRepository) ListTransactions(
 			return err
 		}
 
-		query := `SELECT t.id, t.reference, t.description, to_char(t.transaction_date, 'YYYY-MM-DD'),
+		query := `SELECT t.id, t.journal_entry_id, t.reference, t.description, to_char(t.transaction_date, 'YYYY-MM-DD'),
 				b.book_type, j.state,
 				COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit = 'debit'), 0)::text
 			FROM transactions t
 			JOIN journal_entries j ON j.id = t.journal_entry_id AND j.tenant_id = t.tenant_id
 			JOIN accounting_books b ON b.id = j.book_id AND b.tenant_id = j.tenant_id
 			LEFT JOIN journal_line_items l ON l.journal_entry_id = j.id AND l.tenant_id = j.tenant_id` +
-			filter + ` GROUP BY t.id, t.reference, t.description, t.transaction_date, b.book_type, j.state, t.created_at
+			filter + ` GROUP BY t.id, t.journal_entry_id, t.reference, t.description, t.transaction_date, b.book_type, j.state, t.created_at
 			ORDER BY t.transaction_date DESC, t.created_at DESC` + paginateClause(len(args))
 
 		rows, err := tx.Query(ctx, query, paginateArgs(args, params)...)
@@ -250,7 +250,7 @@ func (r *WorkspaceRepository) ListTransactions(
 		for rows.Next() {
 			var item models.WorkspaceTransaction
 			if err := rows.Scan(
-				&item.ID, &item.Reference, &item.Description, &item.TransactionDate,
+				&item.ID, &item.JournalEntryID, &item.Reference, &item.Description, &item.TransactionDate,
 				&item.BookType, &item.State, &item.Amount,
 			); err != nil {
 				return err
@@ -320,6 +320,1086 @@ func paginateArgs(args []any, params models.PageParams) []any {
 	pageArgs := make([]any, len(args), len(args)+2)
 	copy(pageArgs, args)
 	return append(pageArgs, params.Limit, params.Offset)
+}
+
+// ListBooks returns the branch's active and inactive accounting books.
+func (r *WorkspaceRepository) ListBooks(
+	ctx context.Context,
+	tenantID uuid.UUID,
+) ([]models.WorkspaceBook, error) {
+	books := make([]models.WorkspaceBook, 0, 4)
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT id, book_type, name, is_active
+			FROM accounting_books
+			WHERE tenant_id = $1
+			ORDER BY book_type ASC`, tenantID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			var b models.WorkspaceBook
+			if err := rows.Scan(&b.ID, &b.BookType, &b.Name, &b.IsActive); err != nil {
+				return err
+			}
+			books = append(books, b)
+		}
+		return rows.Err()
+	})
+	return books, err
+}
+
+// CreateAccount creates a chart_of_accounts entry and its linked posting account in one transaction.
+func (r *WorkspaceRepository) CreateAccount(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	in models.CreateAccountInput,
+) (*models.WorkspaceAccount, error) {
+	var created models.WorkspaceAccount
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var chartID uuid.UUID
+		err := tx.QueryRow(ctx, `
+			INSERT INTO chart_of_accounts (tenant_id, code, name, type, is_active)
+			VALUES ($1, $2, $3, $4, TRUE)
+			ON CONFLICT (tenant_id, code) DO UPDATE SET name = EXCLUDED.name, type = EXCLUDED.type, updated_at = NOW()
+			RETURNING id`,
+			tenantID, in.Code, in.Name, in.Type,
+		).Scan(&chartID)
+		if err != nil {
+			return err
+		}
+
+		return tx.QueryRow(ctx, `
+			INSERT INTO accounts (tenant_id, chart_account_id, account_code, name, opening_balance, is_active)
+			VALUES ($1, $2, $3, $4, $5::numeric(15,2), TRUE)
+			RETURNING id, account_code, name, $6, opening_balance::text, is_active`,
+			tenantID, chartID, in.Code, in.Name, in.OpeningBalance, in.Type,
+		).Scan(&created.ID, &created.Code, &created.Name, &created.Type, &created.OpeningBalance, &created.IsActive)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &created, nil
+}
+
+// UpdateAccount updates a posting account's name and/or active flag.
+func (r *WorkspaceRepository) UpdateAccount(
+	ctx context.Context,
+	tenantID, accountID uuid.UUID,
+	in models.UpdateAccountInput,
+) (*models.WorkspaceAccount, error) {
+	var updated models.WorkspaceAccount
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var chartID uuid.UUID
+		err := tx.QueryRow(ctx, `
+			UPDATE accounts
+			SET name = COALESCE($3, name),
+			    is_active = COALESCE($4, is_active),
+			    updated_at = NOW()
+			WHERE tenant_id = $1 AND id = $2
+			RETURNING id, chart_account_id, account_code, name, opening_balance::text, is_active`,
+			tenantID, accountID, in.Name, in.IsActive,
+		).Scan(&updated.ID, &chartID, &updated.Code, &updated.Name, &updated.OpeningBalance, &updated.IsActive)
+		if err != nil {
+			return err
+		}
+
+		return tx.QueryRow(ctx, `
+			UPDATE chart_of_accounts
+			SET name = COALESCE($3, name),
+			    is_active = COALESCE($4, is_active),
+			    updated_at = NOW()
+			WHERE tenant_id = $1 AND id = $2
+			RETURNING type`,
+			tenantID, chartID, in.Name, in.IsActive,
+		).Scan(&updated.Type)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &updated, nil
+}
+
+// CreateTransaction atomically creates a balanced draft journal entry and its linked transaction row.
+func (r *WorkspaceRepository) CreateTransaction(
+	ctx context.Context,
+	tenantID, actorID uuid.UUID,
+	in models.CreateTransactionInput,
+) (*models.WorkspaceTransaction, error) {
+	var created models.WorkspaceTransaction
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var bookID uuid.UUID
+		if err := tx.QueryRow(ctx, `
+			SELECT id FROM accounting_books
+			WHERE tenant_id = $1 AND book_type = $2 AND is_active = TRUE`,
+			tenantID, in.BookType,
+		).Scan(&bookID); err != nil {
+			return errors.New("accounting book is missing or inactive")
+		}
+
+		var journalID uuid.UUID
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO journal_entries (tenant_id, book_id, entry_date, reference, description, state, created_by)
+			VALUES ($1, $2, $3::date, $4, $5, 'draft', $6)
+			RETURNING id`,
+			tenantID, bookID, in.TransactionDate, in.Reference, in.Description, actorID,
+		).Scan(&journalID); err != nil {
+			return err
+		}
+
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO journal_line_items (tenant_id, journal_entry_id, account_id, amount, debit_credit, description, sort_order)
+			VALUES ($1, $2, $3, $4::numeric(15,2), 'debit', $5, 0),
+			       ($1, $2, $6, $4::numeric(15,2), 'credit', $5, 1)`,
+			tenantID, journalID, in.DebitAccountID, in.Amount, in.Description, in.CreditAccountID,
+		); err != nil {
+			return err
+		}
+
+		batch := "TXN-" + uuid.New().String()[:8]
+		created.JournalEntryID = journalID
+		return tx.QueryRow(ctx, `
+			INSERT INTO transactions (tenant_id, journal_entry_id, transaction_date, batch_number, reference, description)
+			VALUES ($1, $2, $3::date, $4, $5, $6)
+			RETURNING id, reference, description, to_char(transaction_date, 'YYYY-MM-DD')`,
+			tenantID, journalID, in.TransactionDate, batch, in.Reference, in.Description,
+		).Scan(&created.ID, &created.Reference, &created.Description, &created.TransactionDate)
+	})
+	if err != nil {
+		return nil, err
+	}
+	created.BookType = in.BookType
+	created.State = string(models.JournalStateDraft)
+	created.Amount = in.Amount
+	return &created, nil
+}
+
+// CreateCustomer creates a firm-level customer and links it to the current branch atomically.
+func (r *WorkspaceRepository) CreateCustomer(
+	ctx context.Context,
+	tenantID, actorID uuid.UUID,
+	in models.CreateCustomerInput,
+) (*models.WorkspaceCustomer, error) {
+	var created models.WorkspaceCustomer
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		firmID, err := resolveFirmTenant(ctx, tx, tenantID)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.firm_tenant_id',$1,true), set_config('app.user_id',$2,true)`, firmID.String(), actorID.String()); err != nil {
+			return err
+		}
+
+		custID := uuid.New()
+		code := strings.ToUpper(strings.TrimSpace(in.Code))
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO customers (id, firm_tenant_id, code, name, legal_name, email, phone, address, created_by)
+			VALUES ($1, $2, $3, $4, $4, $5, $6, '{}'::jsonb, $7)
+			RETURNING id, code, name, COALESCE(email,''), COALESCE(phone,'')`,
+			custID, firmID, code, in.Name, in.Email, in.Phone, actorID,
+		).Scan(&created.ID, &created.Code, &created.Name, &created.Email, &created.Phone); err != nil {
+			return err
+		}
+
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO customer_branches (tenant_id, firm_tenant_id, customer_id, branch_code, is_active, credit_limit, payment_terms_days)
+			VALUES ($1, $2, $3, $4, TRUE, $5::numeric(15,2), 30)`,
+			tenantID, firmID, custID, code, in.CreditLimit,
+		); err != nil {
+			return err
+		}
+		created.CreditLimit = in.CreditLimit
+		created.Outstanding = "0.00"
+		created.IsActive = true
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &created, nil
+}
+
+// UpdateCustomer updates customer contact details and branch credit/active status.
+func (r *WorkspaceRepository) UpdateCustomer(
+	ctx context.Context,
+	tenantID, customerID uuid.UUID,
+	in models.UpdateCustomerInput,
+) (*models.WorkspaceCustomer, error) {
+	var updated models.WorkspaceCustomer
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		firmID, err := resolveFirmTenant(ctx, tx, tenantID)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.firm_tenant_id',$1,true)`, firmID.String()); err != nil {
+			return err
+		}
+
+		if err := tx.QueryRow(ctx, `
+			UPDATE customers
+			SET name = COALESCE($3, name),
+			    email = COALESCE($4, email),
+			    phone = COALESCE($5, phone),
+			    updated_at = NOW()
+			WHERE firm_tenant_id = $1 AND id = $2
+			RETURNING id, code, name, COALESCE(email,''), COALESCE(phone,'')`,
+			firmID, customerID, in.Name, in.Email, in.Phone,
+		).Scan(&updated.ID, &updated.Code, &updated.Name, &updated.Email, &updated.Phone); err != nil {
+			return err
+		}
+
+		return tx.QueryRow(ctx, `
+			UPDATE customer_branches
+			SET credit_limit = COALESCE($3::numeric(15,2), credit_limit),
+			    is_active = COALESCE($4, is_active),
+			    updated_at = NOW()
+			WHERE tenant_id = $1 AND customer_id = $2
+			RETURNING credit_limit::text, is_active`,
+			tenantID, customerID, in.CreditLimit, in.IsActive,
+		).Scan(&updated.CreditLimit, &updated.IsActive)
+	})
+	if err != nil {
+		return nil, err
+	}
+	updated.Outstanding = "0.00"
+	return &updated, nil
+}
+
+// CreateInvoice creates a draft invoice and its line items atomically.
+func (r *WorkspaceRepository) CreateInvoice(
+	ctx context.Context,
+	tenantID, actorID uuid.UUID,
+	in models.CreateInvoiceInput,
+	subtotal, taxAmount, totalAmount string,
+	lineTotals, lineTaxes []string,
+) (*models.WorkspaceInvoice, error) {
+	var created models.WorkspaceInvoice
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		invID := uuid.New()
+		var customerName string
+		var creditLimit float64
+		if err := tx.QueryRow(ctx, `
+			SELECT c.name, cb.credit_limit::float8 FROM customer_branches cb
+			JOIN customers c ON c.id = cb.customer_id AND c.firm_tenant_id = cb.firm_tenant_id
+			WHERE cb.tenant_id = $1 AND cb.customer_id = $2 AND cb.is_active`,
+			tenantID, in.CustomerID,
+		).Scan(&customerName, &creditLimit); err != nil {
+			return errors.New("customer is inactive or not available to this branch")
+		}
+
+		// Enforce Customer Credit Limit when governance policy has enforce_credit_limit = true.
+		if creditLimit > 0 {
+			var enforceCredit bool = true
+			_ = tx.QueryRow(ctx, `
+				WITH RECURSIVE chain AS (
+					SELECT id, parent_id, 0 AS depth FROM tenants WHERE id = $1
+					UNION ALL
+					SELECT t.id, t.parent_id, c.depth + 1 FROM tenants t INNER JOIN chain c ON t.id = c.parent_id
+				)
+				SELECT gp.enforce_credit_limit FROM chain c
+				JOIN governance_policies gp ON gp.tenant_id = c.id
+				ORDER BY c.depth ASC LIMIT 1`, tenantID).Scan(&enforceCredit)
+			if enforceCredit {
+				var currentOutstanding float64
+				_ = tx.QueryRow(ctx, `
+					SELECT COALESCE(SUM(total_amount - paid_amount), 0)::float8
+					FROM invoices
+					WHERE tenant_id = $1 AND customer_id = $2 AND status IN ('draft', 'sent', 'partial')`,
+					tenantID, in.CustomerID,
+				).Scan(&currentOutstanding)
+				var newTotal float64
+				_, _ = fmt.Sscanf(totalAmount, "%f", &newTotal)
+				if currentOutstanding+newTotal > creditLimit {
+					return errors.New("invoice exceeds customer credit limit; requires override or credit limit increase")
+				}
+			}
+		}
+
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO invoices (id, tenant_id, invoice_number, customer_id, invoice_date, due_date, status, subtotal, tax_amount, total_amount, paid_amount, created_by)
+			VALUES ($1, $2, $3, $4, $5::date, $6::date, 'draft', $7::numeric(15,2), $8::numeric(15,2), $9::numeric(15,2), 0, $10)
+			RETURNING id, invoice_number, to_char(invoice_date,'YYYY-MM-DD'), to_char(due_date,'YYYY-MM-DD'), status, total_amount::text, paid_amount::text`,
+			invID, tenantID, in.InvoiceNumber, in.CustomerID, in.InvoiceDate, in.DueDate, subtotal, taxAmount, totalAmount, actorID,
+		).Scan(&created.ID, &created.InvoiceNumber, &created.InvoiceDate, &created.DueDate, &created.Status, &created.TotalAmount, &created.PaidAmount); err != nil {
+			return err
+		}
+
+		for i, line := range in.Lines {
+			taxRate := line.TaxRate
+			if strings.TrimSpace(taxRate) == "" {
+				taxRate = "0.00"
+			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO invoice_line_items (id, tenant_id, invoice_id, item_description, quantity, unit_price, discount_amount, line_total, tax_rate, tax_amount, sort_order)
+				VALUES ($1, $2, $3, $4, $5::numeric(15,2), $6::numeric(15,2), 0, $7::numeric(15,2), $8::numeric(5,2), $9::numeric(15,2), $10)`,
+				uuid.New(), tenantID, invID, line.Description, line.Quantity, line.UnitPrice, lineTotals[i], taxRate, lineTaxes[i], i,
+			); err != nil {
+				return err
+			}
+		}
+		created.CustomerName = customerName
+		created.Outstanding = created.TotalAmount
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &created, nil
+}
+
+// TransitionInvoiceStatus transitions an invoice from expectedFrom -> toStatus.
+func (r *WorkspaceRepository) TransitionInvoiceStatus(
+	ctx context.Context,
+	tenantID, invoiceID uuid.UUID,
+	allowedFrom []string,
+	toStatus string,
+) (*models.WorkspaceInvoice, error) {
+	var updated models.WorkspaceInvoice
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `
+			UPDATE invoices i
+			SET status = $3, updated_at = NOW()
+			FROM customers c
+			WHERE i.id = $1 AND i.tenant_id = $2 AND i.customer_id = c.id AND i.status = ANY($4)
+			RETURNING i.id, i.invoice_number, c.name, to_char(i.invoice_date,'YYYY-MM-DD'), to_char(i.due_date,'YYYY-MM-DD'),
+			          i.status, i.total_amount::text, i.paid_amount::text, (i.total_amount - i.paid_amount)::text`,
+			invoiceID, tenantID, toStatus, allowedFrom,
+		).Scan(&updated.ID, &updated.InvoiceNumber, &updated.CustomerName, &updated.InvoiceDate, &updated.DueDate,
+			&updated.Status, &updated.TotalAmount, &updated.PaidAmount, &updated.Outstanding)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &updated, nil
+}
+
+// RecordInvoicePayment updates an invoice's paid_amount and status atomically.
+func (r *WorkspaceRepository) RecordInvoicePayment(
+	ctx context.Context,
+	tenantID, invoiceID uuid.UUID,
+	amount string,
+) (*models.WorkspaceInvoice, error) {
+	var updated models.WorkspaceInvoice
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `
+			UPDATE invoices i
+			SET paid_amount = i.paid_amount + $3::numeric(15,2),
+			    status = CASE
+			        WHEN i.paid_amount + $3::numeric(15,2) >= i.total_amount THEN 'paid'
+			        ELSE 'partial'
+			    END,
+			    updated_at = NOW()
+			FROM customers c
+			WHERE i.id = $1 AND i.tenant_id = $2 AND i.customer_id = c.id
+			  AND i.status IN ('sent', 'partial')
+			  AND i.paid_amount + $3::numeric(15,2) <= i.total_amount
+			RETURNING i.id, i.invoice_number, c.name, to_char(i.invoice_date,'YYYY-MM-DD'), to_char(i.due_date,'YYYY-MM-DD'),
+			          i.status, i.total_amount::text, i.paid_amount::text, (i.total_amount - i.paid_amount)::text`,
+			invoiceID, tenantID, amount,
+		).Scan(&updated.ID, &updated.InvoiceNumber, &updated.CustomerName, &updated.InvoiceDate, &updated.DueDate,
+			&updated.Status, &updated.TotalAmount, &updated.PaidAmount, &updated.Outstanding)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errors.New("invoice is not payable or payment exceeds outstanding balance")
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &updated, nil
+}
+
+// GetInvoicePDFData fetches an invoice and its line items for PDF rendering.
+func (r *WorkspaceRepository) GetInvoicePDFData(
+	ctx context.Context,
+	tenantID, invoiceID uuid.UUID,
+) (models.WorkspaceInvoice, string, string, []struct {
+	Description string
+	Quantity    string
+	UnitPrice   string
+	LineTotal   string
+}, error) {
+	var inv models.WorkspaceInvoice
+	var subtotal, taxAmount string
+	var lines []struct {
+		Description string
+		Quantity    string
+		UnitPrice   string
+		LineTotal   string
+	}
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `
+			SELECT i.id, i.invoice_number, c.name, to_char(i.invoice_date,'YYYY-MM-DD'), to_char(i.due_date,'YYYY-MM-DD'),
+			       i.status, i.subtotal::text, i.tax_amount::text, i.total_amount::text, i.paid_amount::text, (i.total_amount - i.paid_amount)::text
+			FROM invoices i
+			JOIN customers c ON c.id = i.customer_id
+			WHERE i.id = $1 AND i.tenant_id = $2`,
+			invoiceID, tenantID,
+		).Scan(&inv.ID, &inv.InvoiceNumber, &inv.CustomerName, &inv.InvoiceDate, &inv.DueDate,
+			&inv.Status, &subtotal, &taxAmount, &inv.TotalAmount, &inv.PaidAmount, &inv.Outstanding); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+
+		rows, err := tx.Query(ctx, `
+			SELECT item_description, quantity::text, unit_price::text, line_total::text
+			FROM invoice_line_items
+			WHERE tenant_id = $1 AND invoice_id = $2
+			ORDER BY sort_order ASC`, tenantID, invoiceID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var l struct {
+				Description string
+				Quantity    string
+				UnitPrice   string
+				LineTotal   string
+			}
+			if err := rows.Scan(&l.Description, &l.Quantity, &l.UnitPrice, &l.LineTotal); err != nil {
+				return err
+			}
+			lines = append(lines, l)
+		}
+		return rows.Err()
+	})
+	return inv, subtotal, taxAmount, lines, err
+}
+
+// QueryPostedAccountBalances aggregates posted journal lines per account over an optional date range.
+func (r *WorkspaceRepository) QueryPostedAccountBalances(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	fromDate, toDate string,
+) ([]models.ReportAccountLine, error) {
+	lines := make([]models.ReportAccountLine, 0)
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT a.id, a.account_code, a.name, COALESCE(c.type, ''),
+			       COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit = 'debit'), 0)::text AS debit_total,
+			       COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit = 'credit'), 0)::text AS credit_total
+			FROM accounts a
+			LEFT JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
+			LEFT JOIN journal_line_items l ON l.account_id = a.id AND l.tenant_id = a.tenant_id
+			LEFT JOIN journal_entries j ON j.id = l.journal_entry_id AND j.tenant_id = a.tenant_id
+			       AND j.state = 'posted'
+			       AND ($2 = '' OR j.entry_date >= $2::date)
+			       AND ($3 = '' OR j.entry_date <= $3::date)
+			WHERE a.tenant_id = $1
+			GROUP BY a.id, a.account_code, a.name, c.type
+			ORDER BY a.account_code ASC`,
+			tenantID, fromDate, toDate,
+		)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var item models.ReportAccountLine
+			if err := rows.Scan(&item.AccountID, &item.Code, &item.Name, &item.Type, &item.DebitTotal, &item.CreditTotal); err != nil {
+				return err
+			}
+			lines = append(lines, item)
+		}
+		return rows.Err()
+	})
+	return lines, err
+}
+
+// QueryPostedCashFlow aggregates posted debit/credit totals for cash, petty_cash, and bank books.
+func (r *WorkspaceRepository) QueryPostedCashFlow(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	fromDate, toDate string,
+) ([]models.CashFlowBookLine, error) {
+	books := make([]models.CashFlowBookLine, 0, 3)
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT b.book_type, b.name,
+			       COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit = 'debit'), 0)::text AS inflows,
+			       COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit = 'credit'), 0)::text AS outflows
+			FROM accounting_books b
+			LEFT JOIN journal_entries j ON j.book_id = b.id AND j.tenant_id = b.tenant_id
+			       AND j.state = 'posted'
+			       AND ($2 = '' OR j.entry_date >= $2::date)
+			       AND ($3 = '' OR j.entry_date <= $3::date)
+			LEFT JOIN journal_line_items l ON l.journal_entry_id = j.id AND l.tenant_id = b.tenant_id
+			WHERE b.tenant_id = $1 AND b.book_type IN ('cash', 'petty_cash', 'bank')
+			GROUP BY b.book_type, b.name
+			ORDER BY b.book_type ASC`,
+			tenantID, fromDate, toDate,
+		)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var b models.CashFlowBookLine
+			if err := rows.Scan(&b.BookType, &b.BookName, &b.Inflows, &b.Outflows); err != nil {
+				return err
+			}
+			books = append(books, b)
+		}
+		return rows.Err()
+	})
+	return books, err
+}
+
+// GetBranchCapabilitiesOverrides returns saved role-permission overrides and workflow settings for a branch.
+func (r *WorkspaceRepository) GetBranchCapabilitiesOverrides(
+	ctx context.Context,
+	tenantID uuid.UUID,
+) (map[string]map[string]bool, models.BranchWorkflowSettings, error) {
+	overrides := make(map[string]map[string]bool)
+	settings := models.BranchWorkflowSettings{
+		RequireJournalApproval:       true,
+		AllowBranchAdminSelfApproval: false,
+	}
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT role, permission, granted
+			FROM branch_role_capabilities
+			WHERE tenant_id = $1`, tenantID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var role, perm string
+			var granted bool
+			if err := rows.Scan(&role, &perm, &granted); err != nil {
+				return err
+			}
+			if overrides[role] == nil {
+				overrides[role] = make(map[string]bool)
+			}
+			overrides[role][perm] = granted
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+
+		err = tx.QueryRow(ctx, `
+			SELECT require_journal_approval, allow_branch_admin_self_approval
+			FROM branch_workflow_settings
+			WHERE tenant_id = $1`, tenantID).
+			Scan(&settings.RequireJournalApproval, &settings.AllowBranchAdminSelfApproval)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	return overrides, settings, err
+}
+
+// SaveBranchCapabilities upserts branch-level role capability overrides and workflow settings atomically.
+func (r *WorkspaceRepository) SaveBranchCapabilities(
+	ctx context.Context,
+	tenantID, actorID uuid.UUID,
+	matrix models.BranchCapabilitiesMatrix,
+) error {
+	return r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		for _, row := range matrix.Roles {
+			for perm, granted := range row.Permissions {
+				if _, err := tx.Exec(ctx, `
+					INSERT INTO branch_role_capabilities (tenant_id, role, permission, granted, updated_by, updated_at)
+					VALUES ($1, $2, $3, $4, $5, NOW())
+					ON CONFLICT (tenant_id, role, permission)
+					DO UPDATE SET granted = EXCLUDED.granted, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+					tenantID, row.Role, perm, granted, actorID,
+				); err != nil {
+					return err
+				}
+			}
+		}
+
+		_, err := tx.Exec(ctx, `
+			INSERT INTO branch_workflow_settings (tenant_id, require_journal_approval, allow_branch_admin_self_approval, updated_by, updated_at)
+			VALUES ($1, $2, $3, $4, NOW())
+			ON CONFLICT (tenant_id)
+			DO UPDATE SET require_journal_approval = EXCLUDED.require_journal_approval,
+			              allow_branch_admin_self_approval = EXCLUDED.allow_branch_admin_self_approval,
+			              updated_by = EXCLUDED.updated_by,
+			              updated_at = NOW()`,
+			tenantID,
+			matrix.WorkflowSettings.RequireJournalApproval,
+			matrix.WorkflowSettings.AllowBranchAdminSelfApproval,
+			actorID,
+		)
+		return err
+	})
+}
+
+// ResetBranchCapabilities clears all branch-level role overrides and resets workflow settings to defaults.
+func (r *WorkspaceRepository) ResetBranchCapabilities(ctx context.Context, tenantID uuid.UUID) error {
+	return r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM branch_role_capabilities WHERE tenant_id = $1`, tenantID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM branch_workflow_settings WHERE tenant_id = $1`, tenantID)
+		return err
+	})
+}
+
+// ListSuppliers returns branch suppliers with open bill counts and outstanding payables.
+func (r *WorkspaceRepository) ListSuppliers(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	params models.PageParams,
+) ([]models.WorkspaceSupplier, models.PageMeta, error) {
+	filter, args := buildListFilter("s.tenant_id = $1", []any{tenantID}, []string{"s.name", "s.code", "s.email"}, "", "s.is_active", params)
+	items := make([]models.WorkspaceSupplier, 0, params.Limit)
+	var total int
+
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, "SELECT COUNT(*) FROM suppliers s"+filter, args...).Scan(&total); err != nil {
+			return err
+		}
+		query := `SELECT s.id, s.code, s.name, s.email, s.phone,
+				COUNT(b.id) FILTER (WHERE b.status IN ('open', 'partial'))::int,
+				COALESCE(SUM(b.total_amount - b.paid_amount) FILTER (WHERE b.status IN ('open', 'partial')), 0)::text,
+				s.is_active
+			FROM suppliers s
+			LEFT JOIN bills b ON b.supplier_id = s.id AND b.tenant_id = s.tenant_id` +
+			filter + ` GROUP BY s.id, s.code, s.name, s.email, s.phone, s.is_active
+			ORDER BY s.name ASC` + paginateClause(len(args))
+
+		rows, err := tx.Query(ctx, query, paginateArgs(args, params)...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var item models.WorkspaceSupplier
+			if err := rows.Scan(&item.ID, &item.Code, &item.Name, &item.Email, &item.Phone, &item.OpenBills, &item.Outstanding, &item.IsActive); err != nil {
+				return err
+			}
+			items = append(items, item)
+		}
+		return rows.Err()
+	})
+	return items, params.Meta(total), err
+}
+
+func (r *WorkspaceRepository) CreateSupplier(
+	ctx context.Context,
+	tenantID, actorID uuid.UUID,
+	in models.CreateSupplierInput,
+) (*models.WorkspaceSupplier, error) {
+	var created models.WorkspaceSupplier
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			INSERT INTO suppliers (tenant_id, code, name, email, phone, created_by)
+			VALUES ($1, $2, $3, $4, $5, $6)
+			RETURNING id, code, name, email, phone, is_active`,
+			tenantID, strings.ToUpper(in.Code), in.Name, in.Email, in.Phone, actorID,
+		).Scan(&created.ID, &created.Code, &created.Name, &created.Email, &created.Phone, &created.IsActive)
+	})
+	if err != nil {
+		return nil, err
+	}
+	created.Outstanding = "0.00"
+	return &created, nil
+}
+
+func (r *WorkspaceRepository) UpdateSupplier(
+	ctx context.Context,
+	tenantID, supplierID uuid.UUID,
+	in models.UpdateSupplierInput,
+) (*models.WorkspaceSupplier, error) {
+	var updated models.WorkspaceSupplier
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `
+			UPDATE suppliers
+			SET name = COALESCE($3, name),
+			    email = COALESCE($4, email),
+			    phone = COALESCE($5, phone),
+			    is_active = COALESCE($6, is_active),
+			    updated_at = NOW()
+			WHERE tenant_id = $1 AND id = $2
+			RETURNING id, code, name, email, phone, is_active`,
+			tenantID, supplierID, in.Name, in.Email, in.Phone, in.IsActive,
+		).Scan(&updated.ID, &updated.Code, &updated.Name, &updated.Email, &updated.Phone, &updated.IsActive)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	updated.Outstanding = "0.00"
+	return &updated, nil
+}
+
+func (r *WorkspaceRepository) ListBills(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	params models.PageParams,
+) ([]models.WorkspaceBill, models.PageMeta, error) {
+	filter, args := buildListFilter("b.tenant_id = $1", []any{tenantID}, []string{"b.bill_number", "s.name", "b.description"}, "b.status", "", params)
+	items := make([]models.WorkspaceBill, 0, params.Limit)
+	var total int
+
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, "SELECT COUNT(*) FROM bills b JOIN suppliers s ON s.id = b.supplier_id AND s.tenant_id = b.tenant_id"+filter, args...).Scan(&total); err != nil {
+			return err
+		}
+		query := `SELECT b.id, b.bill_number, s.name, to_char(b.bill_date,'YYYY-MM-DD'), to_char(b.due_date,'YYYY-MM-DD'),
+				b.description, b.status, b.total_amount::text, b.paid_amount::text, (b.total_amount - b.paid_amount)::text
+			FROM bills b
+			JOIN suppliers s ON s.id = b.supplier_id AND s.tenant_id = b.tenant_id` +
+			filter + ` ORDER BY b.bill_date DESC, b.created_at DESC` + paginateClause(len(args))
+
+		rows, err := tx.Query(ctx, query, paginateArgs(args, params)...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var item models.WorkspaceBill
+			if err := rows.Scan(&item.ID, &item.BillNumber, &item.SupplierName, &item.BillDate, &item.DueDate,
+				&item.Description, &item.Status, &item.TotalAmount, &item.PaidAmount, &item.Outstanding); err != nil {
+				return err
+			}
+			items = append(items, item)
+		}
+		return rows.Err()
+	})
+	return items, params.Meta(total), err
+}
+
+func (r *WorkspaceRepository) CreateBill(
+	ctx context.Context,
+	tenantID, actorID uuid.UUID,
+	in models.CreateBillInput,
+) (*models.WorkspaceBill, error) {
+	var created models.WorkspaceBill
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var supplierName string
+		if err := tx.QueryRow(ctx, `SELECT name FROM suppliers WHERE tenant_id = $1 AND id = $2 AND is_active`, tenantID, in.SupplierID).Scan(&supplierName); err != nil {
+			return errors.New("supplier is inactive or not found")
+		}
+		err := tx.QueryRow(ctx, `
+			INSERT INTO bills (tenant_id, supplier_id, bill_number, bill_date, due_date, description, status, total_amount, paid_amount, created_by)
+			VALUES ($1, $2, $3, $4::date, $5::date, $6, 'open', $7::numeric(15,2), 0, $8)
+			RETURNING id, bill_number, to_char(bill_date,'YYYY-MM-DD'), to_char(due_date,'YYYY-MM-DD'),
+			          description, status, total_amount::text, paid_amount::text, (total_amount - paid_amount)::text`,
+			tenantID, in.SupplierID, in.BillNumber, in.BillDate, in.DueDate, in.Description, in.TotalAmount, actorID,
+		).Scan(&created.ID, &created.BillNumber, &created.BillDate, &created.DueDate,
+			&created.Description, &created.Status, &created.TotalAmount, &created.PaidAmount, &created.Outstanding)
+		if err != nil {
+			return err
+		}
+		created.SupplierName = supplierName
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &created, nil
+}
+
+func (r *WorkspaceRepository) RecordBillPayment(
+	ctx context.Context,
+	tenantID, billID uuid.UUID,
+	amount string,
+) (*models.WorkspaceBill, error) {
+	var updated models.WorkspaceBill
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `
+			UPDATE bills b
+			SET paid_amount = b.paid_amount + $3::numeric(15,2),
+			    status = CASE WHEN b.paid_amount + $3::numeric(15,2) >= b.total_amount THEN 'paid' ELSE 'partial' END,
+			    updated_at = NOW()
+			FROM suppliers s
+			WHERE b.id = $1 AND b.tenant_id = $2 AND s.id = b.supplier_id
+			  AND b.status IN ('open', 'partial')
+			  AND b.paid_amount + $3::numeric(15,2) <= b.total_amount
+			RETURNING b.id, b.bill_number, s.name, to_char(b.bill_date,'YYYY-MM-DD'), to_char(b.due_date,'YYYY-MM-DD'),
+			          b.description, b.status, b.total_amount::text, b.paid_amount::text, (b.total_amount - b.paid_amount)::text`,
+			billID, tenantID, amount,
+		).Scan(&updated.ID, &updated.BillNumber, &updated.SupplierName, &updated.BillDate, &updated.DueDate,
+			&updated.Description, &updated.Status, &updated.TotalAmount, &updated.PaidAmount, &updated.Outstanding)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errors.New("bill is not payable or payment exceeds outstanding balance")
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &updated, nil
+}
+
+// GetEffectiveGovernancePolicy resolves the effective financial control policy walking Branch -> Business -> Firm -> Default.
+func (r *WorkspaceRepository) GetEffectiveGovernancePolicy(
+	ctx context.Context,
+	tenantID uuid.UUID,
+) (*models.GovernancePolicy, error) {
+	policy := &models.GovernancePolicy{
+		TenantID:                       tenantID,
+		EffectiveSource:                "default",
+		ApprovalThresholdLKR:           "1000000.00",
+		RequireChequeApproval:          true,
+		RequireOutgoingApproval:        true,
+		OutgoingThresholdLKR:           "100000.00",
+		BusinessCanApproveLimitChanges: true,
+		PeriodLockDate:                 "",
+		PettyCashVoucherCapLKR:         "10000.00",
+		MaxDiscountPercent:             "5.00",
+		EnforceCreditLimit:             true,
+		CashVarianceToleranceLKR:       "500.00",
+	}
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `
+			WITH RECURSIVE chain AS (
+				SELECT id, parent_id, type, 0 AS depth FROM tenants WHERE id = $1
+				UNION ALL
+				SELECT t.id, t.parent_id, t.type, c.depth + 1 FROM tenants t INNER JOIN chain c ON t.id = c.parent_id
+			)
+			SELECT gp.tenant_id, c.type, gp.approval_threshold_lkr::text, gp.require_cheque_approval,
+			       gp.require_outgoing_approval, gp.outgoing_threshold_lkr::text, gp.business_can_approve_limit_changes,
+			       COALESCE(to_char(gp.period_lock_date, 'YYYY-MM-DD'), ''),
+			       gp.petty_cash_voucher_cap_lkr::text, gp.max_discount_percent::text,
+			       gp.enforce_credit_limit, gp.cash_variance_tolerance_lkr::text
+			FROM chain c
+			JOIN governance_policies gp ON gp.tenant_id = c.id
+			ORDER BY c.depth ASC
+			LIMIT 1`, tenantID).Scan(
+			&policy.TenantID, &policy.EffectiveSource, &policy.ApprovalThresholdLKR,
+			&policy.RequireChequeApproval, &policy.RequireOutgoingApproval,
+			&policy.OutgoingThresholdLKR, &policy.BusinessCanApproveLimitChanges,
+			&policy.PeriodLockDate, &policy.PettyCashVoucherCapLKR, &policy.MaxDiscountPercent,
+			&policy.EnforceCreditLimit, &policy.CashVarianceToleranceLKR,
+		)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	return policy, err
+}
+
+// UpsertGovernancePolicy saves a governance policy directly for tenantID (used by Firm Admin / Business Owner / approved requests).
+func (r *WorkspaceRepository) UpsertGovernancePolicy(
+	ctx context.Context,
+	tenantID, actorID uuid.UUID,
+	p models.GovernancePolicy,
+) (*models.GovernancePolicy, error) {
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var lockDate any
+		if strings.TrimSpace(p.PeriodLockDate) != "" {
+			lockDate = strings.TrimSpace(p.PeriodLockDate)
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO governance_policies (
+				tenant_id, approval_threshold_lkr, require_cheque_approval,
+				require_outgoing_approval, outgoing_threshold_lkr, business_can_approve_limit_changes,
+				period_lock_date, petty_cash_voucher_cap_lkr, max_discount_percent,
+				enforce_credit_limit, cash_variance_tolerance_lkr,
+				updated_by, updated_at
+			) VALUES ($1, $2::numeric(15,2), $3, $4, $5::numeric(15,2), $6, $7::date, $8::numeric(15,2), $9::numeric(5,2), $10, $11::numeric(15,2), $12, NOW())
+			ON CONFLICT (tenant_id) DO UPDATE SET
+				approval_threshold_lkr = EXCLUDED.approval_threshold_lkr,
+				require_cheque_approval = EXCLUDED.require_cheque_approval,
+				require_outgoing_approval = EXCLUDED.require_outgoing_approval,
+				outgoing_threshold_lkr = EXCLUDED.outgoing_threshold_lkr,
+				business_can_approve_limit_changes = EXCLUDED.business_can_approve_limit_changes,
+				period_lock_date = EXCLUDED.period_lock_date,
+				petty_cash_voucher_cap_lkr = EXCLUDED.petty_cash_voucher_cap_lkr,
+				max_discount_percent = EXCLUDED.max_discount_percent,
+				enforce_credit_limit = EXCLUDED.enforce_credit_limit,
+				cash_variance_tolerance_lkr = EXCLUDED.cash_variance_tolerance_lkr,
+				updated_by = EXCLUDED.updated_by,
+				updated_at = NOW()`,
+			tenantID, p.ApprovalThresholdLKR, p.RequireChequeApproval,
+			p.RequireOutgoingApproval, p.OutgoingThresholdLKR, p.BusinessCanApproveLimitChanges,
+			lockDate, p.PettyCashVoucherCapLKR, p.MaxDiscountPercent,
+			p.EnforceCreditLimit, p.CashVarianceToleranceLKR, actorID,
+		)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return r.GetEffectiveGovernancePolicy(ctx, tenantID)
+}
+
+// CreatePolicyChangeRequest creates a branch limit-change request routed to Business Owner (or escalated to Firm Admin).
+func (r *WorkspaceRepository) CreatePolicyChangeRequest(
+	ctx context.Context,
+	branchTenantID, actorID uuid.UUID,
+	in models.CreatePolicyChangeRequestInput,
+) (*models.PolicyChangeRequest, error) {
+	var created models.PolicyChangeRequest
+	err := r.db.WithTenantTx(ctx, branchTenantID, func(tx pgx.Tx) error {
+		initialState := "pending_business"
+		var businessCanApprove bool = true
+		_ = tx.QueryRow(ctx, `
+			WITH RECURSIVE chain AS (
+				SELECT id, parent_id, type, 0 AS depth FROM tenants WHERE id = $1
+				UNION ALL
+				SELECT t.id, t.parent_id, t.type, c.depth + 1 FROM tenants t INNER JOIN chain c ON t.id = c.parent_id
+			)
+			SELECT gp.business_can_approve_limit_changes
+			FROM chain c JOIN governance_policies gp ON gp.tenant_id = c.id
+			WHERE c.type = 'firm' LIMIT 1`, branchTenantID).Scan(&businessCanApprove)
+		if !businessCanApprove {
+			initialState = "escalated_to_firm"
+		}
+
+		var branchName string
+		_ = tx.QueryRow(ctx, `SELECT name FROM tenants WHERE id = $1`, branchTenantID).Scan(&branchName)
+		created.BranchName = branchName
+
+		return tx.QueryRow(ctx, `
+			INSERT INTO policy_change_requests (
+				branch_tenant_id, requested_by, state, proposed_threshold_lkr,
+				proposed_outgoing_threshold_lkr, proposed_require_cheque_approval,
+				proposed_require_outgoing_approval, reason
+			) VALUES ($1, $2, $3, $4::numeric(15,2), $5::numeric(15,2), $6, $7, $8)
+			RETURNING id, branch_tenant_id, requested_by, state, proposed_threshold_lkr::text,
+			          proposed_outgoing_threshold_lkr::text, proposed_require_cheque_approval,
+			          proposed_require_outgoing_approval, reason, review_note, to_char(created_at,'YYYY-MM-DD HH24:MI')`,
+			branchTenantID, actorID, initialState, in.ProposedThresholdLKR,
+			in.ProposedOutgoingThresholdLKR, in.ProposedRequireChequeApproval,
+			in.ProposedRequireOutgoingApproval, in.Reason,
+		).Scan(
+			&created.ID, &created.BranchTenantID, &created.RequestedBy, &created.State,
+			&created.ProposedThresholdLKR, &created.ProposedOutgoingThresholdLKR,
+			&created.ProposedRequireChequeApproval, &created.ProposedRequireOutgoingApproval,
+			&created.Reason, &created.ReviewNote, &created.CreatedAt,
+		)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &created, nil
+}
+
+// ListPolicyChangeRequests lists requests visible to the actor's tenant subtree.
+func (r *WorkspaceRepository) ListPolicyChangeRequests(
+	ctx context.Context,
+	actorTenantID uuid.UUID,
+) ([]models.PolicyChangeRequest, error) {
+	items := make([]models.PolicyChangeRequest, 0)
+	err := r.db.WithTenantTx(ctx, actorTenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			WITH RECURSIVE subtree AS (
+				SELECT id, name FROM tenants WHERE id = $1
+				UNION ALL
+				SELECT t.id, t.name FROM tenants t INNER JOIN subtree s ON t.parent_id = s.id
+			)
+			SELECT r.id, r.branch_tenant_id, s.name, r.requested_by, r.state,
+			       r.proposed_threshold_lkr::text, r.proposed_outgoing_threshold_lkr::text,
+			       r.proposed_require_cheque_approval, r.proposed_require_outgoing_approval,
+			       r.reason, r.review_note, to_char(r.created_at,'YYYY-MM-DD HH24:MI')
+			FROM policy_change_requests r
+			JOIN subtree s ON s.id = r.branch_tenant_id
+			ORDER BY r.created_at DESC
+			LIMIT 50`, actorTenantID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var item models.PolicyChangeRequest
+			if err := rows.Scan(
+				&item.ID, &item.BranchTenantID, &item.BranchName, &item.RequestedBy, &item.State,
+				&item.ProposedThresholdLKR, &item.ProposedOutgoingThresholdLKR,
+				&item.ProposedRequireChequeApproval, &item.ProposedRequireOutgoingApproval,
+				&item.Reason, &item.ReviewNote, &item.CreatedAt,
+			); err != nil {
+				return err
+			}
+			items = append(items, item)
+		}
+		return rows.Err()
+	})
+	return items, err
+}
+
+// ReviewPolicyChangeRequest transitions a request (approve -> applies policy, escalate -> escalated_to_firm, reject -> rejected).
+func (r *WorkspaceRepository) ReviewPolicyChangeRequest(
+	ctx context.Context,
+	actorTenantID, actorID, reqID uuid.UUID,
+	actorRole, decision, note string,
+) (*models.PolicyChangeRequest, error) {
+	var updated models.PolicyChangeRequest
+	err := r.db.WithTenantTx(ctx, actorTenantID, func(tx pgx.Tx) error {
+		var branchID uuid.UUID
+		var currentState string
+		var thr, outThr string
+		var reqChq, reqOut bool
+		err := tx.QueryRow(ctx, `
+			SELECT branch_tenant_id, state, proposed_threshold_lkr::text, proposed_outgoing_threshold_lkr::text,
+			       proposed_require_cheque_approval, proposed_require_outgoing_approval
+			FROM policy_change_requests WHERE id = $1`, reqID).
+			Scan(&branchID, &currentState, &thr, &outThr, &reqChq, &reqOut)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if currentState != "pending_business" && currentState != "escalated_to_firm" {
+			return errors.New("policy change request is already finalized")
+		}
+		if currentState == "escalated_to_firm" && actorRole != models.RoleFirmAdmin && actorRole != models.RoleProductOwner {
+			return errors.New("only Firm Admin can review escalated requests")
+		}
+
+		nextState := decision
+		if err := tx.QueryRow(ctx, `
+			UPDATE policy_change_requests
+			SET state = $2, reviewed_by = $3, review_note = $4, reviewed_at = NOW(), updated_at = NOW()
+			WHERE id = $1
+			RETURNING id, branch_tenant_id, requested_by, state, proposed_threshold_lkr::text,
+			          proposed_outgoing_threshold_lkr::text, proposed_require_cheque_approval,
+			          proposed_require_outgoing_approval, reason, review_note, to_char(created_at,'YYYY-MM-DD HH24:MI')`,
+			reqID, nextState, actorID, note,
+		).Scan(
+			&updated.ID, &updated.BranchTenantID, &updated.RequestedBy, &updated.State,
+			&updated.ProposedThresholdLKR, &updated.ProposedOutgoingThresholdLKR,
+			&updated.ProposedRequireChequeApproval, &updated.ProposedRequireOutgoingApproval,
+			&updated.Reason, &updated.ReviewNote, &updated.CreatedAt,
+		); err != nil {
+			return err
+		}
+
+		if nextState == "approved" {
+			_, err = tx.Exec(ctx, `
+				INSERT INTO governance_policies (
+					tenant_id, approval_threshold_lkr, require_cheque_approval,
+					require_outgoing_approval, outgoing_threshold_lkr, updated_by, updated_at
+				) VALUES ($1, $2::numeric(15,2), $3, $4, $5::numeric(15,2), $6, NOW())
+				ON CONFLICT (tenant_id) DO UPDATE SET
+					approval_threshold_lkr = EXCLUDED.approval_threshold_lkr,
+					require_cheque_approval = EXCLUDED.require_cheque_approval,
+					require_outgoing_approval = EXCLUDED.require_outgoing_approval,
+					outgoing_threshold_lkr = EXCLUDED.outgoing_threshold_lkr,
+					updated_by = EXCLUDED.updated_by,
+					updated_at = NOW()`,
+				branchID, thr, reqChq, reqOut, outThr, actorID,
+			)
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &updated, nil
 }
 
 // resolveFirmTenant walks up the tenant hierarchy to the owning firm, falling back to the

@@ -76,6 +76,7 @@ import { AccountMenu } from "./account-menu";
 import { ForcePasswordChangeModal } from "./auth/force-password-change-modal";
 import { TrendIndicator } from "./ui/trend-indicator";
 import { CustomSelect } from "./ui/custom-select";
+import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import { FirmUsersPanel } from "./workspace/firm-users-panel";
 
 import { LoginScreen } from "@/features/auth/login-screen";
@@ -90,6 +91,7 @@ import {
   getCashFlowExpenseRecords,
   getPageActions,
   getReportDateRange,
+  getRouteForNavLabel,
   initialActivity,
   initialsFromEmail,
   mapApiRoleToUserRole,
@@ -108,76 +110,10 @@ import {
 } from "@/features/workspace/dashboard-config";
 export default function AppDashboard() {
   const router = useRouter();
-  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
-  const [authTenant, setAuthTenant] = useState<AuthTenant | null>(null);
-  const [checkingSession, setCheckingSession] = useState(true);
+  const { user: authUser, tenant: authTenant, accessToken } = useWorkspaceSession();
+  const [passwordUpdated, setPasswordUpdated] = useState(false);
   const signedIn = authUser !== null;
   const role: UserRole = authUser ? mapApiRoleToUserRole(authUser.role) : "Viewer";
-  const [greeting, setGreeting] = useState("Good morning");
-
-  useEffect(() => {
-    const hour = new Date().getHours();
-    setGreeting(
-      hour >= 5 && hour < 12
-        ? "Good morning"
-        : hour >= 12 && hour < 18
-          ? "Good afternoon"
-          : "Good evening",
-    );
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    async function restoreSession() {
-      const { accessToken } = getStoredTokens();
-      try {
-        if (accessToken) {
-          const me = await fetchCurrentUser(accessToken);
-          if (me.user.role === "product_owner") {
-            clearStoredTokens();
-            try {
-              await logoutSession("workspace");
-            } catch {
-              // Keep the rejected role out of the workspace even if logout is unavailable.
-            }
-            return;
-          }
-          if (active) {
-            setAuthUser(me.user);
-            setAuthTenant(me.tenant);
-          }
-          return;
-        }
-      } catch {
-        // Access token may be expired (15m); fall through to refresh-cookie rotation.
-      }
-      try {
-        const refreshed = await refreshAuthTokens("workspace");
-        if (refreshed.user.role === "product_owner") {
-          clearStoredTokens();
-          try {
-            await logoutSession("workspace");
-          } catch {
-            // Keep the rejected role out of the workspace even if logout is unavailable.
-          }
-          return;
-        }
-        saveStoredTokens(refreshed.access_token);
-        if (active) {
-          setAuthUser(refreshed.user);
-          setAuthTenant(refreshed.tenant);
-        }
-      } catch {
-        clearStoredTokens();
-      }
-    }
-    void restoreSession().finally(() => {
-      if (active) setCheckingSession(false);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
   const [activePage, setActivePage] = useState("Dashboard");
   const [activity, setActivity] = useState(initialActivity);
   const [accounts, setAccounts] = useState(defaultAccounts);
@@ -203,9 +139,7 @@ export default function AppDashboard() {
   } | null>(null);
 
   useEffect(() => {
-    if (!signedIn) return;
-    const { accessToken } = getStoredTokens();
-    if (!accessToken) return;
+    if (!signedIn || !accessToken) return;
     const requestToken = accessToken;
     let active = true;
     setLiveLoading(true);
@@ -286,19 +220,25 @@ export default function AppDashboard() {
         setLiveTenants(fetchedTenants);
         setLiveUsers(fetchedUsers);
 
-        const cashAcc = liveAccounts.find((a) => a.code === "1000");
-        const pettyAcc = liveAccounts.find((a) => a.code === "1030");
+        const cashAcc = liveAccounts.find((a) => a.code === "1000" || /cash on hand|cash book/i.test(a.name));
+        const pettyAcc = liveAccounts.find((a) => a.code === "1030" || /petty/i.test(a.name));
         setCashOnHand(cashAcc ? Number(cashAcc.opening_balance) || 0 : 0);
         setPettyCashBalance(pettyAcc ? Number(pettyAcc.opening_balance) || 0 : 0);
 
-        const cardAccounts = liveAccounts
-          .filter((a) => a.type === "asset" && ["1010", "1020", "1030"].includes(a.code))
+        const preferredCodes = ["1000", "1010", "1020", "1030"];
+        const assetAccounts = liveAccounts.filter((a) => a.type?.toLowerCase() === "asset");
+        const preferredAssets = assetAccounts.filter((a) => preferredCodes.includes(a.code));
+        const fallbackAssets = assetAccounts.filter((a) => !preferredCodes.includes(a.code));
+        const candidateAccounts =
+          assetAccounts.length > 0 ? [...preferredAssets, ...fallbackAssets] : liveAccounts;
+        const cardAccounts = candidateAccounts
+          .slice(0, 4)
           .map((a, idx) => ({
             name: a.name,
             number: a.code,
             balance: Number(a.opening_balance) || 0,
             tone: idx === 0 ? "featured" : "plain",
-            icon: a.code === "1030" ? Wallet : Building2,
+            icon: a.code === "1030" || /petty|cash/i.test(a.name) ? Wallet : Building2,
           }));
         setAccounts(cardAccounts);
 
@@ -449,7 +389,7 @@ export default function AppDashboard() {
     return () => {
       active = false;
     };
-  }, [refreshVersion, signedIn, authTenant?.name, authUser?.permissions, authUser?.role]);
+  }, [refreshVersion, signedIn, accessToken, authTenant?.name, authUser?.permissions, authUser?.role]);
   const [search, setSearch] = useState("");
   const [period, setPeriod] = useState("Last 6 months");
   const [activityStatusFilter, setActivityStatusFilter] = useState("All activity");
@@ -551,50 +491,92 @@ export default function AppDashboard() {
   }, [activityStatusFilter, filteredActivity, role]);
 
   const activeTitle = activePage === "Dashboard" ? "Overview" : activePage;
-  const cashFlowData = useMemo(
-    () => buildCashFlowChartData(
-      period,
-      previewModules.Invoices.rows.map((row) => ({ date: row[2] ?? "", amount: row[5] ?? "" })),
-      getCashFlowExpenseRecords(
-        previewModules["Bills & expenses"].rows,
-        previewModules["Petty cash"].rows,
-        previewCashFlowExpenses,
-      ),
-    ),
-    [period, previewModules.Invoices.rows, previewModules["Bills & expenses"].rows, previewModules["Petty cash"].rows, previewCashFlowExpenses],
-  );
-  const hasCashFlowData = cashFlowData.incomeTotalCents !== null || cashFlowData.expensesTotalCents !== null;
-  const chartAxisLabels = [1, 0.75, 0.5, 0.25, 0].map((ratio) => (
-    ratio === 0
-      ? "0"
-      : `${(cashFlowData.scaleMaximumCents * ratio / 100 / 1_000_000).toFixed(1)}m`
-  ));
-  const cashFlowSeries = [
-    { key: "incomeCents", name: "Income", className: "income-line", pointClassName: "income-point", hasData: cashFlowData.incomeTotalCents !== null },
-    { key: "expensesCents", name: "Expenses", className: "expenses-line", pointClassName: "expenses-point", hasData: cashFlowData.expensesTotalCents !== null },
-  ] as const;
-  const chartPointX = (index: number) => (index + 0.5) / cashFlowData.points.length * 1000;
-  const chartPointY = (value: number) => 100 - value / cashFlowData.scaleMaximumCents * 100;
-  const cashFlowTooltipIndex = cashFlowTooltip
-    ? cashFlowData.points.findIndex((point) => point.label === cashFlowTooltip.label)
-    : -1;
+  const { chartData, chartMax, totalExpenses } = useMemo(() => {
+    const now = new Date();
+    const buckets: Array<{ key: string; label: string; incomeRaw: number; expenseRaw: number }> = [];
+
+    if (period === "This month") {
+      for (let w = 1; w <= 4; w += 1) {
+        buckets.push({ key: `W${w}`, label: `Week ${w}`, incomeRaw: 0, expenseRaw: 0 });
+      }
+      for (const item of activity) {
+        const d = new Date(item.date);
+        if (Number.isNaN(d.getTime())) continue;
+        if (d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()) {
+          const weekIdx = Math.min(Math.floor((d.getDate() - 1) / 7), 3);
+          if (item.direction === "in") buckets[weekIdx].incomeRaw += item.amount;
+          else buckets[weekIdx].expenseRaw += item.amount;
+        }
+      }
+    } else {
+      const monthCount = period === "This year" ? 12 : 6;
+      for (let i = monthCount - 1; i >= 0; i -= 1) {
+        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+        const label = d.toLocaleDateString("en-US", { month: "short" });
+        buckets.push({ key, label, incomeRaw: 0, expenseRaw: 0 });
+      }
+      for (const item of activity) {
+        const d = new Date(item.date);
+        if (Number.isNaN(d.getTime())) continue;
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+        const bucket = buckets.find((b) => b.key === key);
+        if (bucket) {
+          if (item.direction === "in") bucket.incomeRaw += item.amount;
+          else bucket.expenseRaw += item.amount;
+        }
+      }
+    }
+
+    const expSum = activity
+      .filter((item) => item.direction === "out")
+      .reduce((sum, item) => sum + item.amount, 0);
+    const maxRaw = Math.max(
+      1,
+      ...buckets.map((b) => Math.max(b.incomeRaw, b.expenseRaw)),
+    );
+    const normalized = buckets.map((b) => ({
+      label: b.label,
+      income: Math.round((b.incomeRaw / maxRaw) * 100),
+      expenses: Math.round((b.expenseRaw / maxRaw) * 100),
+    }));
+    return { chartData: normalized, chartMax: maxRaw, totalExpenses: expSum };
+  }, [activity, period]);
+
+  const formatAxisTick = (value: number) => {
+    if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}m`;
+    if (value >= 1_000) return `${Math.round(value / 1_000)}k`;
+    return String(Math.round(value));
+  };
   const invoiceVatRate = getVatRatePercent() ?? 18;
   const invoiceSubtotal = Math.max(Number(amount) * Number(quantity) - Number(discount), 0);
   const invoiceVat = Math.round((invoiceSubtotal * invoiceVatRate / 100 + Number.EPSILON) * 100) / 100;
   const invoiceTotal = Math.round((invoiceSubtotal + invoiceVat + Number.EPSILON) * 100) / 100;
+
+  useEffect(() => {
+    if (!signedIn || typeof window === "undefined") return;
+    const requestedPage = new URLSearchParams(window.location.search).get("page");
+    if (requestedPage && rolePages.includes(requestedPage)) {
+      setActivePage(requestedPage);
+    } else if (!requestedPage) {
+      setActivePage("Dashboard");
+    }
+  }, [signedIn, rolePages]);
 
   function showPage(label: string) {
     if (!rolePages.includes(label)) {
       setToast(`${role} preview does not include access to ${label}.`);
       return;
     }
-    if (label === "Approval queue") {
-      router.push("/approvals");
+    const targetRoute = getRouteForNavLabel(label);
+    if (targetRoute && targetRoute !== "/") {
+      router.push(targetRoute);
       setMobileNavOpen(false);
       return;
     }
     setActivePage(label);
     setMobileNavOpen(false);
+    router.replace(label === "Dashboard" ? "/" : `/?page=${encodeURIComponent(label)}`);
   }
 
   function openAction(kind: ActionKind) {
@@ -1387,229 +1369,11 @@ export default function AppDashboard() {
     setToast(`${page} preview CSV downloaded. It contains sample data only.`);
   }
 
-  function handleAuthenticated(resp: AuthTokensResponse) {
-    setAuthUser(resp.user);
-    setAuthTenant(resp.tenant);
-    setActivePage("Dashboard");
-    setSearch("");
-    setMobileNavOpen(false);
-    setSearchOpen(false);
-    setNotificationsOpen(false);
-    setDialog(null);
-    setWorkflowDialog(null);
-    setEditingRecord(null);
-    setBillPaymentKey(null);
-    setToast(`Signed in as ${resp.user.email} (${mapApiRoleToUserRole(resp.user.role)})`);
-  }
-
-  async function handleSignOut() {
-    try {
-      await signOutAfterRevocation("workspace", () => {
-        clearStoredTokens();
-        setAuthUser(null);
-        setAuthTenant(null);
-        setActivePage("Dashboard");
-        setSearch("");
-        setActivity(initialActivity);
-        setPreviewModules(moduleRows);
-        setPreviewCashFlowExpenses([]);
-        setCashFlowTooltip(null);
-        setPettyCashBalance(35400);
-        setDialog(null);
-        setWorkflowDialog(null);
-        setWorkflowInitialValues({});
-        setEditingRecord(null);
-        setBillPaymentKey(null);
-        setSearchOpen(false);
-        setNotificationsOpen(false);
-        setToast("");
-      });
-    } catch (error) {
-      setToast(error instanceof Error ? `Sign out failed: ${error.message}` : "Sign out failed.");
-    }
-  }
-
   const pageData = previewModules[activePage];
 
-  if (checkingSession) {
-    return (
-      <div className="auth-page" style={{ alignItems: "center", justifyContent: "center" }}>
-        <p className="auth-api-note">Verifying session...</p>
-      </div>
-    );
-  }
-
-  if (!signedIn) {
-    return <LoginScreen onAuthenticated={handleAuthenticated} />;
-  }
-
   return (
-    <div className={`workspace${mobileNavOpen ? " workspace-nav-open" : ""}`}>
-      {mobileNavOpen && (
-        <button
-          className="mobile-backdrop"
-          type="button"
-          aria-label="Close navigation"
-          onClick={() => setMobileNavOpen(false)}
-        />
-      )}
-
-      <aside className="sidebar">
-        <div className="brand-lockup">
-          <div className="brand-mark" aria-hidden="true">
-            <BookOpen size={19} strokeWidth={2.5} />
-          </div>
-          <div className="brand-name">
-            <span>bookkeeper</span>
-            <small>FINANCE, IN GOOD ORDER</small>
-          </div>
-          <button
-            type="button"
-            className="icon-button sidebar-close"
-            aria-label="Close navigation"
-            onClick={() => setMobileNavOpen(false)}
-          >
-            <X size={18} />
-          </button>
-        </div>
-
-        <div className="workspace-picker">
-          <div className="workspace-avatar">{(authTenant?.name ?? profile.workspace).slice(0, 1).toUpperCase()}</div>
-          <div className="workspace-details">
-            <strong>{authTenant?.name ?? profile.workspace}</strong>
-            <span>{role} · {authTenant?.type ?? "tenant"}</span>
-          </div>
-        </div>
-
-        <nav className="main-navigation" aria-label="Main navigation">
-          {roleNavigation[role].map((section) => (
-            <div className="nav-section" key={section.title}>
-              <p className="nav-section-title">{section.title}</p>
-              {section.items.map(({ label, icon: Icon }) => (
-                <button
-                  type="button"
-                  className={`nav-link${activePage === label ? " active" : ""}`}
-                  key={label}
-                  onClick={() => showPage(label)}
-                  aria-current={activePage === label ? "page" : undefined}
-                >
-                  <Icon size={18} strokeWidth={1.8} />
-                  <span>{label}</span>
-                  {label === "Journal entries" && <span className="nav-count">3</span>}
-                </button>
-              ))}
-            </div>
-          ))}
-        </nav>
-
-        <div className="sidebar-bottom">
-          <div className="help-card">
-            <div className="help-icon"><CircleHelp size={17} /></div>
-            <div>
-              <strong>Need a hand?</strong>
-              <span>Visit the help centre</span>
-            </div>
-          </div>
-        </div>
-      </aside>
-
-      <main className={`main-panel${activePage === "Cash book" ? " main-panel-cash-book" : ""}`}>
-        <header className="topbar">
-          <div className="topbar-left">
-            <button
-              type="button"
-              className="icon-button mobile-menu"
-              aria-label="Open navigation"
-              onClick={() => setMobileNavOpen(true)}
-            >
-              <Menu size={20} />
-            </button>
-            <div className="breadcrumb">
-              <span>Workspace</span>
-              <span className="breadcrumb-divider">/</span>
-              <strong>{activeTitle}</strong>
-            </div>
-          </div>
-          <div className="topbar-actions">
-            <div className="global-search-wrap">
-              <label className="global-search">
-                <Search size={17} />
-                <input
-                  ref={searchInputRef}
-                  type="search"
-                  placeholder="Search anything"
-                  value={search}
-                  onFocus={() => setSearchOpen(true)}
-                  onChange={(event) => { setSearch(event.target.value); setSearchOpen(true); }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") {
-                      setSearch("");
-                      setSearchOpen(false);
-                    }
-                  }}
-                  aria-label="Search customers, invoices and transactions"
-                  aria-expanded={searchOpen && Boolean(search.trim())}
-                  aria-controls={searchOpen && search.trim() ? "global-search-results" : undefined}
-                />
-                <kbd>Ctrl K</kbd>
-              </label>
-              {searchOpen && search.trim() && (
-                <div id="global-search-results" className="global-search-results" role="listbox" aria-label="Search results">
-                  {searchResults.length ? searchResults.map(({ page, row, rowIndex }) => (
-                    <button
-                      type="button"
-                      role="option"
-                      key={`${page}-${rowIndex}`}
-                      onClick={() => {
-                        showPage(page);
-                        setSearch("");
-                        setSearchOpen(false);
-                      }}
-                    >
-                      <span><strong>{row[0]}</strong><small>{row.slice(1, 3).join(" · ")}</small></span>
-                      <em>{page}</em>
-                    </button>
-                  )) : <p>No matching records in the pages available to this role.</p>}
-                </div>
-              )}
-            </div>
-            <div className="notification-wrap">
-              <button
-                type="button"
-                className="icon-button notification-button"
-                aria-label="Notifications"
-                aria-expanded={notificationsOpen}
-                onClick={() => setNotificationsOpen((open) => !open)}
-              >
-                <Bell size={18} />
-                <span className="notification-dot" />
-              </button>
-              {notificationsOpen && (
-                <div className="notification-popover">
-                  <strong>You’re all caught up</strong>
-                  <p>New approvals and account alerts will appear here.</p>
-                </div>
-              )}
-            </div>
-            <div className="topbar-divider" />
-            <AccountMenu
-              email={authUser?.email ?? profile.name}
-              roleLabel={role}
-              scopeLabel={authTenant?.name ?? profile.workspace}
-              initials={authUser ? initialsFromEmail(authUser.email) : profile.initials}
-              onOpenSecurity={
-                roleNavigation[role].some((s) => s.items.some((i) => i.label === "Firm settings"))
-                  ? () => showPage("Firm settings")
-                  : roleNavigation[role].some((s) => s.items.some((i) => i.label === "Settings"))
-                    ? () => showPage("Settings")
-                    : undefined
-              }
-              onSignOut={handleSignOut}
-            />
-          </div>
-        </header>
-
-        <div key={activePage} className="page-content page-transition">
+    <>
+      <div key={activePage} className="page-content page-transition">
           {role !== "Product Owner" && workspaceAccessMessage && (
             <div
               role="status"
@@ -1649,7 +1413,17 @@ export default function AppDashboard() {
               <section className="page-heading">
                 <div>
                   <div className="eyebrow"><span className="live-dot" /> {formatDashboardDate()}</div>
-                  <h1>{greeting}, {profile.name.split(" ")[0]} <span className="wave">✦</span></h1>
+                  <h1>
+                    Good morning,{" "}
+                    {(() => {
+                      const localPart = authUser?.email?.split("@")[0]?.trim();
+                      const firstToken = localPart?.split(/[._-]+/).find(Boolean);
+                      return firstToken
+                        ? firstToken.charAt(0).toUpperCase() + firstToken.slice(1).toLowerCase()
+                        : profile.name.split(" ")[0];
+                    })()}{" "}
+                    <span className="wave">✦</span>
+                  </h1>
                   <p>{isCashier
                     ? "Keep today’s receipts, payments and cash closing in view."
                     : isSalesperson
@@ -1802,127 +1576,41 @@ export default function AppDashboard() {
                   <div className="chart-summary">
                     <div>
                       <span className="summary-label">Income</span>
-                      <strong>{cashFlowData.incomeTotalCents === null ? "—" : money(cashFlowData.incomeTotalCents / 100)}</strong>
-                      {cashFlowData.incomeTotalCents === null
-                        ? <span className="neutral-change"><span>No dated data</span></span>
-                        : <TrendIndicator
-                          currentValue={cashFlowData.incomeTotalCents / 100}
-                          presentation="inline"
-                          comparisonLabel="vs prior period"
-                        />}
+                      <strong>{money(salesTotal)}</strong>
+                      <span className="neutral-change"><span>{period}</span></span>
                     </div>
                     <div>
                       <span className="summary-label">Expenses</span>
-                      <strong>{cashFlowData.expensesTotalCents === null ? "—" : money(cashFlowData.expensesTotalCents / 100)}</strong>
-                      <span className="neutral-change">
-                        <span>{cashFlowData.expensesTotalCents === null ? "No dated data" : "For selected period"}</span>
-                      </span>
+                      <strong>{money(totalExpenses)}</strong>
+                      <span className="neutral-change"><span>{activity.length} recorded transactions</span></span>
                     </div>
                     <div className="chart-legend">
                       <span><i className="legend-income" /> Income</span>
                       <span><i className="legend-expense" /> Expenses</span>
                     </div>
                   </div>
-                  <div
-                    className="chart"
-                    role="group"
-                    aria-label={`Income and expenses for ${period.toLowerCase()}. ${cashFlowData.incomeTotalCents === null ? "No dated income data." : "Income data available."} ${cashFlowData.expensesTotalCents === null ? "No dated expense data." : "Expense data available."}`}
-                  >
-                    {hasCashFlowData ? (
-                      <>
-                        <div className="chart-axis">
-                          {chartAxisLabels.map((label, index) => <span key={`${label}-${index}`}>{label}</span>)}
-                        </div>
-                        <div className="chart-plot">
-                          <div className="chart-grid-lines"><i /><i /><i /><i /><i /></div>
-                          <svg className="chart-lines" viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Income and expense trends">
-                            {cashFlowTooltipIndex >= 0 && (
-                              <line
-                                className="chart-hover-guide"
-                                x1={chartPointX(cashFlowTooltipIndex)}
-                                x2={chartPointX(cashFlowTooltipIndex)}
-                                y1="0"
-                                y2="100"
-                                aria-hidden="true"
-                              />
-                            )}
-                            {cashFlowSeries.filter((series) => series.hasData).map((series) => (
-                              <g className={`chart-line-series ${series.className}`} key={series.key}>
-                                <polyline
-                                  points={cashFlowData.points
-                                    .map((point, index) => `${chartPointX(index)},${chartPointY(point[series.key])}`)
-                                    .join(" ")}
-                                />
-                              </g>
-                            ))}
-                          </svg>
-                          <div className="chart-point-layer">
-                            {cashFlowSeries.filter((series) => series.hasData).flatMap((series) =>
-                              cashFlowData.points.map((point, index) => {
-                                const pointKey = `${point.label}-${index}`;
-                                const tooltip = {
-                                  key: pointKey,
-                                  label: point.label,
-                                  incomeAmount: cashFlowData.incomeTotalCents === null
-                                    ? null
-                                    : money(point.incomeCents / 100),
-                                  expensesAmount: cashFlowData.expensesTotalCents === null
-                                    ? null
-                                    : money(point.expensesCents / 100),
-                                };
-                                return (
-                                  <button
-                                    className={`chart-point ${series.pointClassName}`}
-                                    key={pointKey}
-                                    type="button"
-                                    style={{
-                                      left: `${chartPointX(index) / 10}%`,
-                                      top: `${chartPointY(point[series.key])}%`,
-                                    }}
-                                    aria-label={`${point.label}: Income ${tooltip.incomeAmount ?? "no dated data"}; Expenses ${tooltip.expensesAmount ?? "no dated data"}`}
-                                    title={`${point.label} — Income: ${tooltip.incomeAmount ?? "No dated data"}; Expenses: ${tooltip.expensesAmount ?? "No dated data"}`}
-                                    onPointerEnter={(event) => {
-                                      if (event.pointerType === "mouse") setCashFlowTooltip(tooltip);
-                                    }}
-                                    onPointerLeave={(event) => {
-                                      if (event.pointerType === "mouse") {
-                                        setCashFlowTooltip((current) => current?.key === pointKey ? null : current);
-                                      }
-                                    }}
-                                    onPointerDown={(event) => {
-                                      if (event.pointerType === "touch") setCashFlowTooltip(tooltip);
-                                    }}
-                                    onFocus={() => setCashFlowTooltip(tooltip)}
-                                    onBlur={() => setCashFlowTooltip((current) => current?.key === pointKey ? null : current)}
-                                    onClick={() => setCashFlowTooltip(tooltip)}
-                                  />
-                                );
-                              }),
-                            )}
-                          </div>
-                          {cashFlowTooltip && (
-                            <div className="chart-tooltip" role="status">
-                              <strong className="chart-tooltip-label">{cashFlowTooltip.label}</strong>
-                              <div className="chart-tooltip-values">
-                                <span className="chart-tooltip-series income-tooltip">
-                                  <i aria-hidden="true" />
-                                  Income: <strong>{cashFlowTooltip.incomeAmount ?? "No dated data"}</strong>
-                                </span>
-                                <span className="chart-tooltip-series expenses-tooltip">
-                                  <i aria-hidden="true" />
-                                  Expenses: <strong>{cashFlowTooltip.expensesAmount ?? "No dated data"}</strong>
-                                </span>
-                              </div>
+                  <div className="chart" role="img" aria-label={`Income and expenses for ${period.toLowerCase()}`}>
+                    <div className="chart-axis">
+                      <span>{formatAxisTick(chartMax)}</span>
+                      <span>{formatAxisTick(chartMax * 0.75)}</span>
+                      <span>{formatAxisTick(chartMax * 0.5)}</span>
+                      <span>{formatAxisTick(chartMax * 0.25)}</span>
+                      <span>0</span>
+                    </div>
+                    <div className="chart-plot">
+                      <div className="chart-grid-lines"><i /><i /><i /><i /><i /></div>
+                      <div className="chart-bars">
+                        {chartData.map((month) => (
+                          <div className="bar-column" key={month.label}>
+                            <div className="bar-pair">
+                              <span className="bar income-bar" style={{ height: `${month.income}%` }} />
+                              <span className="bar expense-bar" style={{ height: `${month.expenses}%` }} />
                             </div>
-                          )}
-                          <div className="chart-x-labels">
-                            {cashFlowData.points.map((point) => <span className="chart-x-label" key={point.label}>{point.label}</span>)}
+                            <span className="bar-label">{month.label}</span>
                           </div>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="chart-empty-state">No dated income or expense data for this period.</div>
-                    )}
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 </article>
 
@@ -1936,10 +1624,23 @@ export default function AppDashboard() {
                       <MoreHorizontal size={19} />
                     </button>
                   </div>
-                  {accounts.length > 0 && (
+                  {liveLoading && accounts.length === 0 ? (
+                    <div className="account-list account-skeleton-list" aria-label="Loading accounts">
+                      {[0, 1, 2].map((idx) => (
+                        <div className="account-skeleton-item" key={idx}>
+                          <span className="account-skeleton-icon" />
+                          <div className="account-skeleton-copy">
+                            <span className="account-skeleton-line wide" />
+                            <span className="account-skeleton-line narrow" />
+                          </div>
+                          <span className="account-skeleton-amount" />
+                        </div>
+                      ))}
+                    </div>
+                  ) : accounts.length > 0 ? (
                     <div className="account-list">
                       {accounts.map(({ name, number, balance, tone, icon: Icon }) => (
-                        <div className={`account-item ${tone}`} key={name}>
+                        <div className={`account-item ${tone}`} key={`${number}-${name}`}>
                           <div className="account-icon"><Icon size={18} /></div>
                           <div className="account-copy">
                             <strong>{name}</strong>
@@ -1955,17 +1656,34 @@ export default function AppDashboard() {
                         </div>
                       ))}
                     </div>
-                  )}
-                  <button className="text-link account-link" type="button" onClick={() => showPage("Chart of accounts")}>
-                    View all accounts <ArrowRight size={15} />
-                  </button>
-                  {accounts.length === 0 && (
-                    <div className="accounts-empty-state">
-                      <span className="accounts-empty-mark" aria-hidden="true"><Wallet size={19} /></span>
-                      <strong>No branch accounts yet</strong>
-                      <p>Branch accounts and balances will appear here when available.</p>
+                  ) : (
+                    <div className="accounts-empty">
+                      <div className="accounts-empty-icon">
+                        <Wallet size={20} />
+                      </div>
+                      <strong>No accounts yet</strong>
+                      <p>Add your cash, bank, or petty cash accounts to track balances here.</p>
+                      {canUseAction(role, "chart-account") && (
+                        <button
+                          className="button button-primary accounts-empty-cta"
+                          type="button"
+                          onClick={() => startWorkflow("chart-account")}
+                        >
+                          <Plus size={14} /> Add account
+                        </button>
+                      )}
                     </div>
                   )}
+                  <div className="accounts-footer">
+                    <button className="text-link account-link" type="button" onClick={() => showPage("Chart of accounts")}>
+                      View all accounts <ArrowRight size={15} />
+                    </button>
+                    {accounts.length > 0 && (
+                      <span className="accounts-count">
+                        {accounts.length} {accounts.length === 1 ? "account" : "accounts"}
+                      </span>
+                    )}
+                  </div>
                 </article>
               </section>}
 
@@ -2039,7 +1757,6 @@ export default function AppDashboard() {
             />
           )}
         </div>
-      </main>
 
       {dialog && (
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
@@ -2180,12 +1897,12 @@ export default function AppDashboard() {
         />
       )}
 
-      {authUser?.must_change_password && getStoredTokens().accessToken && (
+      {authUser?.must_change_password && !passwordUpdated && getStoredTokens().accessToken && (
         <ForcePasswordChangeModal
           accessToken={getStoredTokens().accessToken ?? ""}
           email={authUser.email}
           onCompleted={() => {
-            setAuthUser((prev) => (prev ? { ...prev, must_change_password: false } : prev));
+            setPasswordUpdated(true);
             setToast("Password updated. Welcome to Book-Keeper.");
           }}
         />
@@ -2198,7 +1915,7 @@ export default function AppDashboard() {
           <button type="button" aria-label="Dismiss notification" onClick={() => setToastExiting(true)}><X size={15} /></button>
         </div>
       )}
-    </div>
+    </>
   );
 }
 
