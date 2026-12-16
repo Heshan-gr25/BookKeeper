@@ -24,6 +24,16 @@ describe("workspace subscription access", () => {
     });
   });
 
+  it("reports access as unavailable when the subscription check fails", () => {
+    const error = Object.assign(new Error("subscription service unavailable"), { status: 500 });
+
+    expect(getWorkspaceAccessState(null, error)).toMatchObject({
+      kind: "unavailable",
+      canWrite: false,
+      canUseApprovalWorkflow: false,
+    });
+  });
+
   it("allows writes for an active subscription", () => {
     expect(getWorkspaceAccessState(activeSubscription)).toMatchObject({
       kind: "writable",

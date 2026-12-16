@@ -147,6 +147,10 @@ func (s *journalStoreFake) Create(context.Context, *models.JournalEntry) error {
 	return nil
 }
 
+func (s *journalStoreFake) CreateWithAudit(context.Context, *models.JournalEntry, *models.AuditLog) error {
+	return nil
+}
+
 func (s *journalStoreFake) FindByID(_ context.Context, tenantID, entryID uuid.UUID) (*models.JournalEntry, error) {
 	if s.entry == nil || s.entry.TenantID != tenantID || s.entry.ID != entryID {
 		return nil, errors.New("not found")
@@ -177,7 +181,7 @@ func TestJournalApprovalRejectsSelfApprovalOnBothRoutes(t *testing.T) {
 		CreatedBy: actorID,
 		State:     models.JournalStatePendingApproval,
 	}}
-	journalService := service.NewJournalService(store, nil, &journalWorkflowFake{})
+	journalService := service.NewJournalService(store, &journalWorkflowFake{})
 
 	_, err := journalService.ApproveJournalEntry(
 		context.Background(),
