@@ -767,3 +767,19 @@ func (h *WorkspaceHandler) UpdateAccount(w http.ResponseWriter, r *http.Request)
 	}
 	writeJSON(w, http.StatusOK, account)
 }
+
+// PeekNextDocumentNumber handles GET /api/v1/sequences/next?type=customer|supplier|invoice.
+func (h *WorkspaceHandler) PeekNextDocumentNumber(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	docType := r.URL.Query().Get("type")
+	nextNumber, err := h.workspaceService.PeekNextDocumentNumber(r.Context(), ac.TenantID, docType)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"next_number": nextNumber})
+}

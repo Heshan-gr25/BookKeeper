@@ -780,3 +780,11 @@ func (s *WorkspaceService) MatchBankStatementLine(
 	}
 	return s.repo.SetBankStatementLineMatch(ctx, tenantID, lineID, actorID, matched, txnID)
 }
+
+func (s *WorkspaceService) PeekNextDocumentNumber(ctx context.Context, tenantID uuid.UUID, docType string) (string, error) {
+	docType = strings.ToLower(strings.TrimSpace(docType))
+	if tenantID == uuid.Nil || (docType != "customer" && docType != "supplier" && docType != "invoice") {
+		return "", ErrInvalidInput
+	}
+	return s.repo.PeekNextDocumentNumber(ctx, tenantID, docType)
+}

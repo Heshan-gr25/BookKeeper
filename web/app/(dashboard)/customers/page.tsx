@@ -3,7 +3,9 @@
 import { BranchDialog } from "@/components/branch/branch-dialog";
 import { Lock, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
+import { getNextDocumentNumber } from "@/lib/api/workspace";
 import {
   useCreateWorkspaceCustomerMutation,
   useUpdateWorkspaceCustomerMutation,
@@ -52,6 +54,11 @@ export default function CustomersPage() {
   });
   const createMutation = useCreateWorkspaceCustomerMutation(accessToken);
   const updateMutation = useUpdateWorkspaceCustomerMutation(accessToken);
+  const nextCodeQuery = useQuery({
+    queryKey: ["workspace", "next-sequence", "customer"],
+    queryFn: () => getNextDocumentNumber(accessToken!, "customer"),
+    enabled: Boolean(accessToken && drawerOpen),
+  });
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -248,7 +255,7 @@ export default function CustomersPage() {
               </span>
               <div className="flex min-h-10 items-center justify-between gap-2 rounded-xl border border-[#e3ece7] bg-[#f5f8f6] px-3 text-xs text-[#4a5c53]">
                 <span className="font-mono font-semibold text-[#16261e]">
-                  Auto-assigned (CUST-XXXX)
+                  {nextCodeQuery.data?.next_number ?? "Loading..."}
                 </span>
                 <Lock className="h-3.5 w-3.5 shrink-0 text-[#056b4b]" />
               </div>

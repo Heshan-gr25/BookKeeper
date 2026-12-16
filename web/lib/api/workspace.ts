@@ -962,3 +962,16 @@ export function workspaceReassignUserTenant(
     }
   );
 }
+
+export function getNextDocumentNumber(
+  accessToken: string,
+  docType: "customer" | "supplier" | "invoice",
+): Promise<{ next_number: string }> {
+  return apiFetch<{ next_number: string }>(
+    `/api/v1/sequences/next?type=${encodeURIComponent(docType)}`,
+    {
+      authScope: "workspace",
+      accessToken,
+    },
+  );
+}

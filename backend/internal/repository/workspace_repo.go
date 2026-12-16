@@ -1588,3 +1588,45 @@ func nextDocumentNumber(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, docT
 	}
 	return fmt.Sprintf("%s-%04d", prefix, nextVal), nil
 }
+
+// PeekNextDocumentNumber returns the next formatted document number without incrementing the sequence.
+func (r *WorkspaceRepository) PeekNextDocumentNumber(ctx context.Context, tenantID uuid.UUID, docType string) (string, error) {
+	var result string
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		scopeID := tenantID
+		periodKey := "all"
+		prefix := ""
+		switch docType {
+		case "customer":
+			firmID, err := resolveFirmTenant(ctx, tx, tenantID)
+			if err != nil {
+				return err
+			}
+			scopeID = firmID
+			prefix = "CUST"
+		case "supplier":
+			prefix = "SUP"
+		case "invoice":
+			year := time.Now().Format("2006")
+			periodKey = year
+			prefix = fmt.Sprintf("INV-%s", year)
+		default:
+			return ErrNotFound
+		}
+
+		var lastVal int64
+		err := tx.QueryRow(ctx, `
+			SELECT last_value FROM tenant_document_sequences
+			WHERE tenant_id = $1 AND doc_type = $2 AND period_key = $3`,
+			scopeID, docType, periodKey,
+		).Scan(&lastVal)
+		if errors.Is(err, pgx.ErrNoRows) {
+			lastVal = 0
+		} else if err != nil {
+			return err
+		}
+		result = fmt.Sprintf("%s-%04d", prefix, lastVal+1)
+		return nil
+	})
+	return result, err
+}

@@ -301,6 +301,8 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 							Get("/reports/cash-flow", deps.WorkspaceHandler.GetCashFlow)
 						r.With(middleware.RequireAnyPermission(models.PermBankReconcile, models.PermReportsView)).
 							Get("/bank/reconciliation", deps.WorkspaceHandler.GetBankReconciliation)
+						r.With(middleware.RequireAnyPermission(models.PermSalesWrite, models.PermJournalWrite, models.PermReportsView)).
+							Get("/sequences/next", deps.WorkspaceHandler.PeekNextDocumentNumber)
 						r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).
 							Get("/branch/capabilities", deps.WorkspaceHandler.GetBranchCapabilities)
 						r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).

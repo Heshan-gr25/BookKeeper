@@ -4,8 +4,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Lock, Plus, Receipt, Trash2, Users } from "lucide-react";
 import { useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { SetupRequiredCard } from "@/components/branch/setup-card";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
+import { getNextDocumentNumber } from "@/lib/api/workspace";
 import {
   useCreateWorkspaceInvoiceMutation,
   useWorkspaceCustomers,
@@ -80,6 +82,11 @@ export default function NewInvoicePage() {
     offset: 0,
   });
   const createMutation = useCreateWorkspaceInvoiceMutation(accessToken);
+  const nextInvoiceQuery = useQuery({
+    queryKey: ["workspace", "next-sequence", "invoice"],
+    queryFn: () => getNextDocumentNumber(accessToken!, "invoice"),
+    enabled: Boolean(accessToken),
+  });
 
   const activeCustomers = (customersQuery.data?.customers ?? []).filter(
     (c) => c.is_active,
@@ -258,7 +265,7 @@ export default function NewInvoicePage() {
               </span>
               <div className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-[#e3ece7] bg-[#f5f8f6] px-3.5 text-xs text-[#4a5c53]">
                 <span className="font-mono font-semibold text-[#16261e]">
-                  Auto-generated · INV-{issuedAt.getFullYear()}-XXXX
+                  {nextInvoiceQuery.data?.next_number ?? "Loading..."}
                 </span>
                 <span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[10px] font-semibold text-[#056b4b] shadow-xs">
                   <Lock className="h-3 w-3" />

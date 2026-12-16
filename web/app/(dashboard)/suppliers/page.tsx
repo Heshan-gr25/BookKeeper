@@ -1,12 +1,13 @@
 "use client";
 
 import { BranchDialog } from "@/components/branch/branch-dialog";
-import { Plus } from "lucide-react";
+import { Lock, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import {
   createWorkspaceSupplier,
+  getNextDocumentNumber,
   listWorkspaceSuppliers,
   updateWorkspaceSupplier,
   type WorkspaceSupplierItem,
@@ -162,6 +163,12 @@ export default function SuppliersPage() {
     [canWrite, toggleMutation.isPending],
   );
 
+  const nextCodeQuery = useQuery({
+    queryKey: ["workspace", "next-sequence", "supplier"],
+    queryFn: () => getNextDocumentNumber(accessToken!, "supplier"),
+    enabled: Boolean(accessToken && drawerOpen),
+  });
+
   const pagination = query.data?.pagination;
 
   return (
@@ -241,11 +248,9 @@ export default function SuppliersPage() {
             </span>
             <div className="flex min-h-10 items-center justify-between gap-2 rounded-xl border border-[#e3ece7] bg-[#f5f8f6] px-3 text-xs text-[#4a5c53]">
               <span className="font-mono font-semibold text-[#16261e]">
-                Auto-assigned (SUP-XXXX)
+                {nextCodeQuery.data?.next_number ?? "Loading..."}
               </span>
-              <span className="rounded-md bg-white px-2 py-0.5 text-[10px] font-semibold text-[#056b4b] shadow-xs">
-                Auto
-              </span>
+              <Lock className="h-3.5 w-3.5 shrink-0 text-[#056b4b]" />
             </div>
           </div>
           <div>
