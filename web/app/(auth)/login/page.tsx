@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, BookOpen, Building2, Eye, EyeOff, Lock, Mail } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
-import { loginWithPassword, logoutSession } from "@/lib/api/auth";
+import { loginWithPassword, logoutSession, requestPasswordReset } from "@/lib/api/auth";
 import { saveStoredTokens } from "@/lib/api/tokens";
 import { loginSchema, type LoginFormValues } from "@/lib/validation/schemas";
 import { Button } from "@/components/ui/primitives";
@@ -15,6 +15,7 @@ export default function WorkspaceLoginPage() {
   const [authError, setAuthError] = useState("");
 
   const {
+    getValues,
     register,
     handleSubmit,
     setError,
@@ -22,6 +23,27 @@ export default function WorkspaceLoginPage() {
   } = useForm<LoginFormValues>({
     defaultValues: { tenantDomain: "", email: "", password: "" },
   });
+
+  const [sending, setSending] = useState(false);
+  const [notice, setNotice] = useState("");
+  async function requestReset() {
+    const { tenantDomain, email } = getValues();
+    setAuthError("");
+    setNotice("");
+    if (!tenantDomain.trim() || !email.includes("@")) {
+      setAuthError("Enter your company domain and email address first.");
+      return;
+    }
+    setSending(true);
+    try {
+      const result = await requestPasswordReset(tenantDomain.trim(), email.trim());
+      setNotice(result.message);
+    } catch {
+      setAuthError("Could not request a reset. Please try again.");
+    } finally {
+      setSending(false);
+    }
+  }
 
   async function onSubmit(values: LoginFormValues) {
     setAuthError("");
@@ -144,6 +166,10 @@ export default function WorkspaceLoginPage() {
             {isSubmitting ? "Signing in..." : "Sign in"}
             <ArrowRight className="h-4 w-4" />
           </Button>
+          <button type="button" className="w-full text-sm font-semibold text-[#07865e]" disabled={sending || isSubmitting} onClick={requestReset}>
+            {sending ? "Requesting link…" : "Forgot password?"}
+          </button>
+          {notice && <p role="status" className="text-sm text-[#16261e]">{notice}</p>}
         </form>
       </div>
     </div>

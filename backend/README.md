@@ -38,7 +38,7 @@ go test -v ./...
 | `POST` | `/api/v1/auth/login` | Public | Login (`tenant_domain`, `email`, `password`) → RS256 JWT + refresh token |
 | `POST` | `/api/v1/auth/refresh` | Public | Rotate refresh token → new access + refresh token pair |
 | `POST` | `/api/v1/auth/logout` | Public | Revoke refresh token |
-| `POST` | `/api/v1/auth/forgot-password` | Public | Issue one-time reset token (returned as `dev_reset_token` in `development`) |
+| `POST` | `/api/v1/auth/forgot-password` | Public | Email a single-use reset link valid for 30 minutes. The response never contains the token. |
 | `POST` | `/api/v1/auth/reset-password` | Public | Reset password with token & revoke active sessions |
 | `GET` | `/api/v1/auth/me` | Bearer JWT | Get authenticated user & tenant profile |
 | `POST` | `/api/v1/auth/change-password` | Bearer JWT | Change password & revoke active sessions |

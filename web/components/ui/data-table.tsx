@@ -18,6 +18,7 @@ export interface DataTableProps<TData> {
   data: TData[];
   loading?: boolean;
   pageSize?: number;
+  filterKey?: string;
   emptyTitle?: string;
   emptyDescription?: string;
   /** Optional server-side pagination controls. */
@@ -34,6 +35,7 @@ export function DataTable<TData>({
   data,
   loading = false,
   pageSize = 20,
+  filterKey,
   emptyTitle = "No records found",
   emptyDescription = "Try adjusting your filters or adding a new entry.",
   serverPagination,
@@ -41,6 +43,12 @@ export function DataTable<TData>({
   const [sortCol, setSortCol] = useState<string | null>(null);
   const [sortDesc, setSortDesc] = useState(false);
   const [pageIndex, setPageIndex] = useState(0);
+
+  const [previousFilter, setPreviousFilter] = useState(filterKey);
+  if (filterKey !== previousFilter) {
+    setPreviousFilter(filterKey);
+    setPageIndex(0);
+  }
 
   const sortedData = useMemo(() => {
     if (!sortCol) return data;
@@ -63,6 +71,7 @@ export function DataTable<TData>({
     : sortedData.slice(safePageIndex * pageSize, (safePageIndex + 1) * pageSize);
 
   function toggleSort(key: string) {
+    setPageIndex(0);
     if (sortCol === key) {
       if (sortDesc) {
         setSortCol(null);
@@ -103,6 +112,8 @@ export function DataTable<TData>({
                 return (
                   <th
                     key={colKey}
+                    scope="col"
+                    aria-sort={canSort && sortCol === col.accessorKey ? (sortDesc ? "descending" : "ascending") : undefined}
                     className={`px-3 py-2.5 whitespace-nowrap ${isRight ? "text-right" : "text-left"}`}
                   >
                     {canSort && col.accessorKey ? (
@@ -194,7 +205,7 @@ export function DataTable<TData>({
               size="sm"
               variant="secondary"
               disabled={safePageIndex <= 0}
-              onClick={() => setPageIndex((p) => Math.max(0, p - 1))}
+              onClick={() => setPageIndex(Math.max(0, safePageIndex - 1))}
             >
               <ChevronLeft className="h-3.5 w-3.5" />
               Prev

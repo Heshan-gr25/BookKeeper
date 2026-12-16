@@ -15,7 +15,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   fetchCurrentUser,
@@ -77,6 +77,26 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const [tenant, setTenant] = useState<AuthTenant | null>(null);
   const [authError, setAuthError] = useState("");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const desktop = window.matchMedia("(min-width: 64rem)");
+    const close = () => setMobileNavOpen(false);
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    const trigger = menuButton.current;
+    closeButton.current?.focus();
+    window.addEventListener("keydown", escape);
+    desktop.addEventListener("change", close);
+    return () => {
+      window.removeEventListener("keydown", escape);
+      desktop.removeEventListener("change", close);
+      if (!desktop.matches) trigger?.focus();
+    };
+  }, [mobileNavOpen]);
   const [toast, setToast] = useState<{ message: string; isError: boolean } | null>(null);
 
   const notify = useCallback((message: string, isError = false) => {
@@ -187,12 +207,14 @@ export function AdminShell({ children }: { children: ReactNode }) {
         )}
 
         <aside
-          className={`fixed inset-y-0 left-0 z-40 flex w-[252px] flex-col border-r border-[#e8eeea] bg-white px-3.5 py-6 transition-transform lg:translate-x-0 ${
-            mobileNavOpen ? "translate-x-0" : "-translate-x-full"
+          id="admin-navigation"
+          aria-label="Admin navigation"
+          className={`fixed inset-y-0 left-0 z-40 flex w-[252px] flex-col overflow-y-auto border-r border-[#e8eeea] bg-white px-3.5 py-6 transition-transform lg:translate-x-0 ${
+            mobileNavOpen ? "translate-x-0" : "-translate-x-full max-lg:invisible"
           }`}
         >
           <div className="mb-6 flex items-center justify-between px-2">
-            <Link href="/admin" className="flex items-center gap-2.5">
+            <Link href="/admin" onClick={() => setMobileNavOpen(false)} className="flex items-center gap-2.5">
               <div className="grid h-9 w-9 place-items-center rounded-[11px] bg-[#07865e] text-white shadow-[0_5px_12px_rgba(7,134,94,0.2)]">
                 <BookOpen className="h-4 w-4" />
               </div>
@@ -205,6 +227,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
               type="button"
               onClick={() => setMobileNavOpen(false)}
               className="rounded-lg p-1 text-[#6b7d73] lg:hidden"
+              ref={closeButton}
               aria-label="Close navigation"
             >
               <X className="h-4 w-4" />
@@ -243,30 +266,34 @@ export function AdminShell({ children }: { children: ReactNode }) {
           </div>
         </aside>
 
-        <div className="lg:pl-[252px]">
-          <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-[#e8eeea] bg-white/90 px-4 backdrop-blur lg:px-7">
-            <div className="flex items-center gap-3">
+        <div inert={mobileNavOpen} className="lg:pl-[252px]">
+          <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-2 border-b border-[#e8eeea] bg-white/90 px-4 backdrop-blur lg:px-7">
+            <div className="flex min-w-0 items-center gap-3">
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(true)}
                 className="rounded-lg border border-[#e4ebe7] p-2 text-[#16261e] lg:hidden"
+                ref={menuButton}
+                aria-controls="admin-navigation"
+                aria-expanded={mobileNavOpen}
                 aria-label="Open navigation"
               >
                 <Menu className="h-4 w-4" />
               </button>
-              <span className="text-xs font-medium text-[#6b7d73]">
-                {tenant.name} · Product Owner
+              <span className="truncate text-xs font-medium text-[#6b7d73]" title={tenant.name}>
+                {tenant.name}
               </span>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex shrink-0 items-center gap-2 [&_.top-profile-copy]:max-w-[14rem] [&_.top-profile-copy_strong]:truncate max-md:[&_.top-profile-copy]:hidden!">
               <Button
+                aria-label="Refresh"
                 size="sm"
                 variant="secondary"
                 onClick={() => void queryClient.invalidateQueries({ queryKey: adminKeys.all })}
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                Refresh
+                <span className="hidden sm:inline">Refresh</span>
               </Button>
               <AccountMenu
                 email={user.email}

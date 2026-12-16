@@ -34,10 +34,10 @@ export function listWorkspaceAuditLogs(
 }
 
 export async function getWorkspaceSubscription(
-  accessToken: string
+  accessToken: string, branchId?: string
 ): Promise<SubscriptionItem | null> {
   try {
-    return await apiFetch<SubscriptionItem>("/api/v1/subscriptions/current", {
+    return await apiFetch<SubscriptionItem>("/api/v1/subscriptions/current" + (branchId ? "?tenant_id=" + encodeURIComponent(branchId) : ""), {
       accessToken,
       authScope: "workspace",
       cache: "no-store",
@@ -118,10 +118,12 @@ export function listWorkspaceTransactions(
   );
 }
 
+function branchQuery(id?: string) { return id ? "?branch_id=" + encodeURIComponent(id) : ""; }
+
 export function listWorkspaceApprovals(
-  accessToken: string
+  accessToken: string, branchId?: string
 ): Promise<{ approvals: ApprovalRequestItem[] }> {
-  return apiFetch<{ approvals: ApprovalRequestItem[] }>("/api/v1/approvals", {
+  return apiFetch<{ approvals: ApprovalRequestItem[] }>("/api/v1/approvals" + branchQuery(branchId), {
     accessToken,
     authScope: "workspace",
     cache: "no-store",
@@ -150,53 +152,53 @@ export function submitWorkspaceApproval(
 
 export function approveWorkspaceApproval(
   accessToken: string,
-  approvalId: string
+  approvalId: string, branchId?: string
 ): Promise<ApprovalRequestItem> {
   return postWorkspaceMutation(
     accessToken,
-    `/api/v1/approvals/${encodeURIComponent(approvalId)}/approve`
+    `/api/v1/approvals/${encodeURIComponent(approvalId)}/approve` + branchQuery(branchId)
   );
 }
 
 export function rejectWorkspaceApproval(
   accessToken: string,
   approvalId: string,
-  reason: string
+  reason: string, branchId?: string
 ): Promise<ApprovalRequestItem> {
   return postWorkspaceMutation(
     accessToken,
-    `/api/v1/approvals/${encodeURIComponent(approvalId)}/reject`,
+    `/api/v1/approvals/${encodeURIComponent(approvalId)}/reject` + branchQuery(branchId),
     { reason }
   );
 }
 
 export function postWorkspaceApproval(
   accessToken: string,
-  approvalId: string
+  approvalId: string, branchId?: string
 ): Promise<ApprovalRequestItem> {
   return postWorkspaceMutation(
     accessToken,
-    `/api/v1/approvals/${encodeURIComponent(approvalId)}/post`
+    `/api/v1/approvals/${encodeURIComponent(approvalId)}/post` + branchQuery(branchId)
   );
 }
 
 export function cancelWorkspaceApproval(
   accessToken: string,
-  approvalId: string
+  approvalId: string, branchId?: string
 ): Promise<ApprovalRequestItem> {
   return postWorkspaceMutation(
     accessToken,
-    `/api/v1/approvals/${encodeURIComponent(approvalId)}/cancel`
+    `/api/v1/approvals/${encodeURIComponent(approvalId)}/cancel` + branchQuery(branchId)
   );
 }
 
 export function resubmitWorkspaceApproval(
   accessToken: string,
-  approvalId: string
+  approvalId: string, branchId?: string
 ): Promise<ApprovalRequestItem> {
   return postWorkspaceMutation(
     accessToken,
-    `/api/v1/approvals/${encodeURIComponent(approvalId)}/resubmit`
+    `/api/v1/approvals/${encodeURIComponent(approvalId)}/resubmit` + branchQuery(branchId)
   );
 }
 
@@ -240,6 +242,28 @@ export function cancelWorkspaceJournal(
   );
 }
 
+export function setWorkspaceTenantStatus(accessToken: string, id: string, status: "active" | "inactive") {
+  return apiFetch<AuthTenant>("/api/v1/tenants/" + encodeURIComponent(id) + "/status", {
+    method: "PATCH", authScope: "workspace", accessToken, body: JSON.stringify({status}),
+  });
+}
+
+export function createWorkspaceTenant(token: string, type: "business" | "branch", name: string, parent_id?: string) {
+  return postWorkspaceMutation<AuthTenant>(token, "/api/v1/tenants", { type, name, parent_id });
+}
+
+export async function submitBranchPayment(token: string, values: Record<string, string>, file: File) {
+  const body = new FormData();
+  body.append("receipt", file);
+  const { receipt_url } = await apiFetch<{ receipt_url: string }>("/api/v1/subscriptions/receipts", {
+    method: "POST", accessToken: token, authScope: "workspace", body,
+  });
+  return postWorkspaceMutation(token, "/api/v1/subscriptions/payments", {
+    tenant_id: values.branch, amount_lkr: values.amount, payment_method: "bank_transfer",
+    reference_number: values.reference.trim(), period_months: Number(values.months), receipt_url,
+  });
+}
+
 export function listWorkspaceTenants(
   accessToken: string
 ): Promise<{ tenants: AuthTenant[] }> {
@@ -263,6 +287,7 @@ export function listWorkspaceUsers(
 export function workspaceCreateUser(
   accessToken: string,
   payload: {
+    send_invitation?: boolean;
     email: string;
     password: string;
     role: string;
@@ -322,7 +347,7 @@ export function workspaceResetUserPassword(
 export function workspaceReassignUserTenant(
   accessToken: string,
   userId: string,
-  tenantId: string
+  tenantId: string, role?: string
 ): Promise<{ status: string }> {
   return apiFetch<{ status: string }>(
     `/api/v1/users/${encodeURIComponent(userId)}/tenant`,
@@ -330,7 +355,7 @@ export function workspaceReassignUserTenant(
       method: "PATCH",
       accessToken,
       authScope: "workspace",
-      body: JSON.stringify({ tenant_id: tenantId }),
+      body: JSON.stringify({ tenant_id: tenantId, role }),
     }
   );
 }

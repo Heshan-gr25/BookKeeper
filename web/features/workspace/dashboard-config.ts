@@ -95,6 +95,7 @@ export type WorkflowSpec = {
 export const userRoles = [
   "Product Owner",
   "Firm Administrator",
+  "Business Owner",
   "Branch Admin",
   "Accountant",
   "Cashier",
@@ -180,6 +181,15 @@ export const roleProfiles: Record<UserRole, {
     icon: Building2,
     initials: "FA",
     workspace: "Firm workspace",
+  },
+  "Business Owner": {
+    name: "Business Owner",
+    title: "Business owner",
+    scope: "Your business and its branches",
+    description: "Manage branches, users and journal approvals.",
+    icon: Building2,
+    initials: "BO",
+    workspace: "Business workspace",
   },
   "Branch Admin": {
     name: "Branch Admin",
@@ -270,11 +280,23 @@ export const branchAdminNavigation: NavigationSection[] = [
 export const roleNavigation: Record<UserRole, NavigationSection[]> = {
   "Product Owner": [
     { title: "Platform", items: [{ label: "Dashboard", icon: LayoutDashboard }, { label: "Firms", icon: Building2 }, { label: "Businesses", icon: Building2 }, { label: "Branches", icon: Wallet }, { label: "System users", icon: UsersRound }] },
-    { title: "Operations", items: [{ label: "Subscriptions", icon: CreditCard }, { label: "Subscription plans", icon: Settings2 }, { label: "Reports", icon: FileBarChart }, { label: "Audit log", icon: ShieldCheck }] },
+    { title: "Operations", items: [{ label: "Approval queue", icon: ShieldCheck }, { label: "Subscriptions", icon: CreditCard }, { label: "Subscription plans", icon: Settings2 }, { label: "Reports", icon: FileBarChart }, { label: "Audit log", icon: ShieldCheck }] },
   ],
   "Firm Administrator": [
     { title: "Firm", items: [{ label: "Dashboard", icon: LayoutDashboard }, { label: "Businesses", icon: Building2 }, { label: "Branches", icon: Wallet }, { label: "Users", icon: UsersRound }] },
     { title: "Operations", items: [{ label: "Subscriptions", icon: CreditCard }, { label: "Reports", icon: FileBarChart }, { label: "Audit log", icon: ShieldCheck }, { label: "Firm settings", icon: Settings2 }] },
+  ],
+  "Business Owner": [
+    { title: "Business", items: [
+      { label: "Dashboard", icon: LayoutDashboard },
+      { label: "Branches", icon: Wallet },
+      { label: "Users", icon: UsersRound },
+    ] },
+    { title: "Operations", items: [
+      { label: "Approval queue", icon: ShieldCheck },
+      { label: "Reports", icon: FileBarChart },
+      { label: "Audit log", icon: ShieldCheck },
+    ] },
   ],
   "Branch Admin": branchAdminNavigation,
   Accountant: [
@@ -285,7 +307,7 @@ export const roleNavigation: Record<UserRole, NavigationSection[]> = {
   ],
   Cashier: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
-    { title: "Cash operations", items: [{ label: "Cash book", icon: Wallet }, { label: "Invoices", icon: FileText }, { label: "Daily summary", icon: FileBarChart }] },
+    { title: "Cash operations", items: [{ label: "Cash book", icon: Wallet }, { label: "Daily summary", icon: FileBarChart }] },
   ],
   Salesperson: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
@@ -695,28 +717,22 @@ export const workflowSpecs: Record<WorkflowAction, WorkflowSpec> = {
   },
   "business-create": {
     title: "Create business", targetPage: "Businesses", status: "Active",
-    fields: [
-      { key: "business", label: "Business name", required: true },
-      { key: "code", label: "Business code", required: true },
-      { key: "firm", label: "Parent firm", type: "select", required: true, options: ["Serendib Holdings", "Lakeside Group"] },
-    ],
+    fields: [{ key: "business", label: "Business name", required: true }],
   },
   "branch-create": {
     title: "Create branch", targetPage: "Branches", status: "Active",
     fields: [
       { key: "branch", label: "Branch name", required: true },
-      { key: "code", label: "Branch code", required: true },
-      { key: "business", label: "Parent business", type: "select", required: true, options: ["Serendib Traders", "Serendib Wholesale", "Serendib Services"] },
-      { key: "plan", label: "Subscription plan", type: "select", required: true, options: ["Monthly", "Annual"] },
+      { key: "business", label: "Parent business", type: "select", required: true },
     ],
   },
   "subscription-payment": {
     title: "Record branch subscription payment", targetPage: "Subscriptions", status: "Awaiting verification",
     fields: [
-      { key: "branch", label: "Branch", type: "select", required: true, options: ["Colombo · Main", "Kandy · City", "Galle · Fort"] },
-      { key: "plan", label: "Billing plan", type: "select", required: true, options: ["Monthly", "Annual"] },
+      { key: "branch", label: "Branch", type: "select", required: true },
+      { key: "reference", label: "Bank transfer reference", required: true },
       { key: "amount", label: "Amount paid (LKR)", type: "number", required: true, step: "0.01" },
-      { key: "paymentDate", label: "Payment date", type: "date", required: true },
+      { key: "months", label: "Months", type: "number", required: true, step: "1" },
       { key: "receipt", label: "Payment receipt", type: "file", required: true, accept: "image/*,.pdf" },
     ],
   },
@@ -810,7 +826,7 @@ export const pageActionDefinitions: Record<string, { label: string; action: Work
   Firms: [{ label: "Create firm", action: "firm-create" }],
   Businesses: [{ label: "Create business", action: "business-create" }],
   Branches: [{ label: "Create branch", action: "branch-create" }],
-  Users: [{ label: "Invite user", action: "user-invite" }],
+  Users: [],
   "System users": [{ label: "Invite user", action: "user-invite" }],
   Subscriptions: [
     { label: "Record payment", action: "subscription-payment" },
@@ -855,7 +871,7 @@ export const workflowRoles: Record<WorkflowAction, UserRole[]> = {
   "user-invite": ["Product Owner", "Firm Administrator", "Branch Admin"],
   "firm-create": ["Product Owner"],
   "business-create": ["Firm Administrator"],
-  "branch-create": ["Firm Administrator"],
+  "branch-create": ["Firm Administrator", "Business Owner"],
   "subscription-payment": ["Firm Administrator"],
   "subscription-verify": ["Product Owner"],
   "subscription-plan": ["Product Owner"],
@@ -864,7 +880,7 @@ export const workflowRoles: Record<WorkflowAction, UserRole[]> = {
 };
 
 export function canUseAction(role: UserRole, action: WorkflowAction | ActionKind) {
-  if (action === "invoice") return role === "Branch Admin" || role === "Salesperson" || role === "Cashier";
+  if (action === "invoice") return role === "Branch Admin" || role === "Salesperson";
   if (action === "sale") return role === "Branch Admin" || role === "Salesperson";
   if (action === "expense") return role === "Branch Admin";
   return workflowRoles[action].includes(role);
@@ -900,9 +916,8 @@ export function rowActionText(page: string, row: string[], roleTitle: string) {
   if (page === "Suppliers" && roleTitle === "Branch administrator") return "Edit supplier";
   if (page === "Subscriptions" && roleTitle === "Product owner" && ["Review", "Awaiting verification", "Payment due"].includes(row[3])) return "Verify payment";
   if (page === "Subscriptions" && roleTitle === "Product owner" && row[3]?.toLowerCase().includes("expired")) return "Restore access";
-  const canManageStatus = (page === "Firms" || page === "System users") && roleTitle === "Product owner"
-    || (page === "Businesses" || page === "Branches") && ["Product owner", "Firm administrator"].includes(roleTitle)
-    || page === "Users" && roleTitle === "Firm administrator";
+  const canManageStatus = (page === "Businesses" || page === "Branches") && roleTitle === "Firm administrator"
+    || page === "Branches" && roleTitle === "Business owner";
   if (canManageStatus && row[3]) return row[3].toLowerCase() === "active" ? "Deactivate" : "Activate";
   if (page === "Cash book" && roleTitle === "Cashier") {
     if (row[2]?.toLowerCase() === "receipt") return "Print receipt";
@@ -925,8 +940,9 @@ export function mapApiRoleToUserRole(apiRole: ApiRole): UserRole {
     case "product_owner":
       return "Product Owner";
     case "firm_admin":
-    case "business_owner":
       return "Firm Administrator";
+    case "business_owner":
+      return "Business Owner";
     case "branch_admin":
       return "Branch Admin";
     case "accountant":

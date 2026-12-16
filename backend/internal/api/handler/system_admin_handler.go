@@ -95,10 +95,19 @@ func (h *SystemAdminHandler) GetSecurityAlerts(w http.ResponseWriter, r *http.Re
 		WHERE event_type IN ('AUTH.LOGIN_FAILED', 'AUTH.LOCKED')
 		  AND created_at >= NOW() - INTERVAL '7 days'
 	`).Scan(&failed7d)
-	_ = h.db.Pool.QueryRow(ctx, `
+	tx, txErr := h.db.BeginIdentityTx(ctx)
+	if txErr != nil {
+		HandleServiceError(w, txErr)
+		return
+	}
+	defer tx.Rollback(ctx)
+	if err := tx.QueryRow(ctx, `
 		SELECT COUNT(*) FROM users
 		WHERE status = 'locked' OR (locked_until IS NOT NULL AND locked_until > NOW())
-	`).Scan(&lockedUsers)
+	`).Scan(&lockedUsers); err != nil {
+		HandleServiceError(w, err)
+		return
+	}
 
 	rows, err := h.db.Pool.Query(ctx, `
 		SELECT id, event_type, COALESCE(actor_email, ''), COALESCE(actor_role, ''), status, created_at

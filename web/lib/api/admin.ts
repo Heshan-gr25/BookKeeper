@@ -10,6 +10,20 @@ import type {
   TenantInspectResponse,
 } from "./types";
 
+export function adminSaveTenant(
+  accessToken: string,
+  id: string,
+  name: string,
+  childType?: "business" | "branch"
+) {
+  return apiFetch<AuthTenant>(childType ? "/api/v1/tenants" : `/api/v1/tenants/${encodeURIComponent(id)}`, {
+    accessToken,
+    authScope: "admin",
+    method: childType ? "POST" : "PATCH",
+    body: JSON.stringify(childType ? { name, type: childType, parent_id: id } : { name }),
+  });
+}
+
 export function adminListFirms(accessToken: string): Promise<{ firms: AuthTenant[] }> {
   return apiFetch<{ firms: AuthTenant[] }>("/api/v1/admin/firms", {
     accessToken,
@@ -74,6 +88,7 @@ export function adminListUsers(accessToken: string): Promise<{ users: AuthUser[]
 export function adminCreateUser(
   accessToken: string,
   payload: {
+    send_invitation?: boolean;
     tenant_id: string;
     email: string;
     password: string;
@@ -143,34 +158,33 @@ export function adminUpdateUserStatus(
   });
 }
 
-export function adminListAuditLogs(
-  accessToken: string,
-  params?: { event_type?: string; resource_type?: string; limit?: number; offset?: number }
-): Promise<{ audit_logs: AuditLogItem[] }> {
+export type AuditParams = {
+  actor?: string; country?: string; firm?: string; event_type?: string; resource_type?: string;
+  status?: string; from?: string; until?: string; mine?: boolean;
+  limit?: number; offset?: number;
+};
+
+function auditQuery(params?: AuditParams) {
   const qs = new URLSearchParams();
-  if (params?.event_type) qs.set("event_type", params.event_type);
-  if (params?.resource_type) qs.set("resource_type", params.resource_type);
-  if (params?.limit) qs.set("limit", String(params.limit));
-  if (params?.offset) qs.set("offset", String(params.offset));
-  const suffix = qs.toString() ? `?${qs.toString()}` : "";
-  return apiFetch<{ audit_logs: AuditLogItem[] }>(`/api/v1/audit-logs${suffix}`, {
-    accessToken,
-    authScope: "admin",
-    cache: "no-store",
+  for (const [key,value] of Object.entries(params ?? {})) {
+    if (value) qs.set(key,String(value));
+  }
+  return qs;
+}
+
+export function adminListAuditLogs(accessToken: string, params?: AuditParams) {
+  return apiFetch<{ audit_logs: AuditLogItem[]; has_more: boolean }>(`/api/v1/admin/audit-logs?${auditQuery(params)}`, {
+    accessToken, authScope: "admin", cache: "no-store",
   });
 }
 
-export async function adminExportAuditLogsCsv(
-  accessToken: string,
-  params?: { event_type?: string; resource_type?: string }
-): Promise<Blob> {
-  const qs = new URLSearchParams({ format: "csv", limit: "500" });
-  if (params?.event_type) qs.set("event_type", params.event_type);
-  if (params?.resource_type) qs.set("resource_type", params.resource_type);
-  return apiFetchBlob(`/api/v1/audit-logs?${qs.toString()}`, {
-    accessToken,
-    authScope: "admin",
-    cache: "no-store",
+export async function adminExportAuditLogsCsv(accessToken: string, params?: AuditParams): Promise<Blob> {
+  const qs = auditQuery(params);
+  qs.delete("offset");
+  qs.delete("limit");
+  qs.set("format","csv");
+  return apiFetchBlob(`/api/v1/admin/audit-logs?${qs}`, {
+    accessToken, authScope: "admin", cache: "no-store",
   });
 }
 
@@ -356,4 +370,14 @@ export function adminRejectSubscriptionPayment(
       body: JSON.stringify({ tenant_id: tenantId, reason }),
     }
   );
+}
+
+export function adminAssignmentTenants(accessToken: string) {
+  return apiFetch<{ tenants: AuthTenant[] | null }>("/api/v1/tenants", { accessToken, authScope: "admin" });
+}
+
+export function adminAssignTenant(accessToken: string, id: string, tenantId: string, role?: string) {
+  return apiFetch<{ status: string }>(`/api/v1/users/${encodeURIComponent(id)}/tenant`, {
+    method: "PATCH", accessToken, authScope: "admin", body: JSON.stringify({ tenant_id: tenantId, role }),
+  });
 }

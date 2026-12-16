@@ -170,3 +170,74 @@ func TestJournalWorkflowAuditActionsUseUppercaseVocabulary(t *testing.T) {
 		}
 	}
 }
+
+func TestPlatformEventsIncludeIndependentFirms(t *testing.T) {
+	db := connectWorkflowTestDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	repo := repository.NewAuditRepository(db)
+	owner, firm, other := uuid.New(), uuid.New(), uuid.New()
+	email := owner.String() + "@example.test"
+	for _, id := range []uuid.UUID{owner, firm, other} {
+		kind := "firm"
+		if id == owner {
+			kind = "owner"
+		}
+		if _, err := db.Pool.Exec(ctx, `INSERT INTO tenants(id,type,name) VALUES ($1,$2,$3)`, id, kind, id.String()); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.Append(ctx, &models.AuditLog{TenantID: id, EventType: "AUTH.PASSWORD_RESET", ActorEmail: email, ResourceType: "users", Action: "UPDATE", Status: "success", Metadata: map[string]any{"private": "omit"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		root uuid.UUID
+		firm string
+		want int
+	}{{owner, "", 3}, {owner, firm.String(), 1}, {firm, "", 0}} {
+		count := 0
+		err := repo.PlatformEvents(ctx, tc.root, models.PlatformAuditFilter{Actor: email, Event: "password_reset", Firm: tc.firm, Limit: 10}, func(a models.AuditLog) error {
+			if a.Metadata != nil || a.TenantName == "" {
+				t.Fatal("unexpected display fields")
+			}
+			count++
+			return nil
+		})
+		if err != nil || count != tc.want {
+			t.Fatalf("got %d, want %d: %v", count, tc.want, err)
+		}
+	}
+}
+
+func TestPlatformLoginCountryHistory(t *testing.T) {
+	db := connectWorkflowTestDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	fixture := createApprovalFixture(t, ctx, db, "audit-country")
+	owner := uuid.New()
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO tenants(id,type,name) VALUES ($1,'owner','Platform')`, owner); err != nil {
+		t.Fatal(err)
+	}
+	repo := repository.NewAuditRepository(db)
+	for _, country := range []string{"LK", "DE", "GB"} {
+		entry := &models.AuditLog{TenantID: fixture.tenantID, ActorID: &fixture.creatorID, EventType: "AUTH.LOGIN", ResourceType: "users", Action: "LOGIN", Status: "success"}
+		if country == "DE" {
+			entry.EventType = "AUTH.LOGIN_FAILED"
+			entry.Status = "failed"
+		}
+		if err := repo.Append(models.WithAuditClient(ctx, "8.8.8.8", "test", country), entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := 0
+	err := repo.PlatformEvents(ctx, owner, models.PlatformAuditFilter{Actor: fixture.creatorID.String(), Country: "GB"}, func(a models.AuditLog) error {
+		count++
+		if a.Country != "GB" || a.PreviousCountry != "LK" {
+			t.Errorf("unexpected history %q %q", a.Country, a.PreviousCountry)
+		}
+		return nil
+	})
+	if err != nil || count != 1 {
+		t.Fatalf("got %d events: %v", count, err)
+	}
+}
