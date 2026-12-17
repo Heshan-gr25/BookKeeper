@@ -10,6 +10,7 @@ import { AccountMenu } from "@/components/account-menu";
 import { DailyCloseReminderBanner } from "@/components/branch/daily-close-reminder-banner";
 import { PinnedAnnouncementBanner } from "@/components/communications/pinned-announcement-banner";
 import { NotificationBell } from "@/components/ui/notification-bell";
+import { SessionReplacedModal } from "@/components/ui/session-replaced-modal";
 import { formatRoleLabel } from "@/components/admin/admin-types";
 import { WorkspaceLoadingScreen } from "@/components/ui/workspace-loading-screen";
 import {
@@ -232,6 +233,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
           </div>
         </header>
 
+        <SessionReplacedModal />
         <PinnedAnnouncementBanner />
         <DailyCloseReminderBanner />
 

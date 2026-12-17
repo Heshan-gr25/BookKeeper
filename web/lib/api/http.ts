@@ -105,6 +105,13 @@ async function readApiError(res: Response): Promise<ApiError> {
     (typeof details?.error === "string" && details.error) ||
     (typeof details?.message === "string" && details.message) ||
     `API ${res.status}: ${res.statusText}`;
+  if (
+    res.status === 401 &&
+    typeof window !== "undefined" &&
+    message.toLowerCase().includes("another device")
+  ) {
+    window.dispatchEvent(new CustomEvent("bookkeeper:session-replaced", { detail: { message } }));
+  }
   return new ApiError(res.status, details, message);
 }
 
