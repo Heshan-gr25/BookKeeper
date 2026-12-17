@@ -94,6 +94,7 @@ export interface AuditLogItem {
   action: string;
   status: string;
   ip_address?: string;
+  metadata?: Record<string, unknown>;
   created_at: string;
 }
 

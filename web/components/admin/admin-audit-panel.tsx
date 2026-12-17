@@ -247,8 +247,14 @@ function boundary(day: string, exclusive = false) {
 }
 
 const regions = new Intl.DisplayNames(["en"], { type: "region" });
-function countryName(code?: string) {
-  return code && /^[A-Z]{2}$/.test(code) ? regions.of(code) || code : "Unavailable";
+function isPrivateIP(ip?: string) {
+  if (!ip) return false;
+  return /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.|::1|localhost)/i.test(ip.trim());
+}
+function countryName(code?: string, ip?: string) {
+  if (code && /^[A-Z]{2}$/.test(code)) return regions.of(code) || code;
+  if (isPrivateIP(ip)) return "Local network";
+  return "Unavailable";
 }
 
 function Origin({ item }: { item: AuditLogItem }) {
@@ -257,9 +263,41 @@ function Origin({ item }: { item: AuditLogItem }) {
   if (!item.ip_address && !item.user_agent && !item.country) {
     return <span className="text-xs text-slate-500">Not recorded</span>;
   }
+  const meta = item.metadata ?? {};
+  const lat = typeof meta.geo_lat === "number" ? meta.geo_lat : null;
+  const lng = typeof meta.geo_lng === "number" ? meta.geo_lng : null;
+  const city = typeof meta.geo_city === "string" ? meta.geo_city : "";
+  const isGps = meta.geo_source === "gps";
+  const label = city && item.country ? `${city}, ${countryName(item.country, item.ip_address)}` : countryName(item.country, item.ip_address);
+  const mapUrl =
+    lat !== null && lng !== null
+      ? `https://www.google.com/maps?q=${lat},${lng}`
+      : item.country && /^[A-Z]{2}$/.test(item.country)
+        ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(label)}`
+        : null;
+
   return (
     <div className="min-w-28 text-xs">
-      {login && <div className="font-medium">{countryName(item.country)}</div>}
+      {login && (
+        <div className="flex flex-wrap items-center gap-1.5 font-medium text-[#16261e]">
+          <span>{label}</span>
+          {isGps && (
+            <span className="rounded bg-[#effaf4] px-1.5 py-0.5 text-[10px] font-bold text-[#056b4b]">
+              GPS
+            </span>
+          )}
+          {mapUrl && (
+            <a
+              href={mapUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[11px] font-semibold text-[#07865e] no-underline hover:underline"
+            >
+              Map ↗
+            </a>
+          )}
+        </div>
+      )}
       {changed && (
         <div className="my-1 rounded-md bg-amber-50 px-2 py-1 text-amber-900">
           Changed from {countryName(item.previous_country)}

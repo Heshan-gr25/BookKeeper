@@ -38,6 +38,9 @@ func auditOrigin(r *http.Request, host string, trusted netip.Addr) (string, stri
 		return ip.String(), ""
 	}
 	code := strings.ToUpper(strings.TrimSpace(r.Header.Get("X-Audit-Country")))
+	if code == "" {
+		code = strings.ToUpper(strings.TrimSpace(r.Header.Get("CF-IPCountry")))
+	}
 	region, err := language.ParseRegion(code)
 	if len(code) != 2 || err != nil || !region.IsCountry() || region.String() != code {
 		return ip.String(), ""
