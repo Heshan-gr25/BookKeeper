@@ -113,8 +113,10 @@ func Authenticate(jwtMgr *utils.JWTManager, identityVerifier AccessIdentityVerif
 			}
 
 			// Derive effective permissions from the verified role + any branch capability overrides.
+			// Only fall back to role defaults when Permissions is nil (unresolved); an explicit empty
+			// slice means all permissions were revoked.
 			perms := identity.Permissions
-			if len(perms) == 0 {
+			if perms == nil {
 				perms = models.PermissionsForRole(identity.Role)
 			}
 			ac := &AuthContext{

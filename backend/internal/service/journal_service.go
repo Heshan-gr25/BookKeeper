@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -209,7 +210,7 @@ func (s *JournalService) ReverseJournalEntry(
 		})
 	}
 
-	ref := ""
+	ref := "REV-" + orig.ID.String()[:8]
 	if strings.TrimSpace(orig.Reference) != "" {
 		ref = "REV-" + strings.TrimSpace(orig.Reference)
 	}
@@ -218,10 +219,17 @@ func (s *JournalService) ReverseJournalEntry(
 		desc = desc[:500]
 	}
 
+	// Use today's open-period date when reversing an older (potentially locked-period) entry.
+	revDate := orig.Date
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	if today.After(orig.Date) {
+		revDate = today
+	}
+
 	reversal := &models.JournalEntry{
 		TenantID:    tenantID,
 		BookID:      orig.BookID,
-		Date:        orig.Date,
+		Date:        revDate,
 		Reference:   ref,
 		Description: desc,
 		State:       models.JournalStateDraft,
@@ -229,10 +237,9 @@ func (s *JournalService) ReverseJournalEntry(
 		ReversalOf:  &orig.ID,
 		LineItems:   reversedLines,
 	}
-	if err := s.journals.Create(ctx, reversal); err != nil {
-		return nil, err
-	}
-	if err := s.logAccountingAudit(ctx, tenantID, actorID, actorEmail, actorRole, "ACC.JOURNAL_REVERSED", reversal, "CREATE"); err != nil {
+	audit := journalCreatedAudit(tenantID, actorID, actorEmail, actorRole, reversal)
+	audit.EventType = "ACC.JOURNAL_REVERSED"
+	if err := s.journals.CreateWithAudit(ctx, reversal, audit); err != nil {
 		return nil, err
 	}
 	return reversal, nil

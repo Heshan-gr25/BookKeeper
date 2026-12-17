@@ -81,7 +81,7 @@ func (s *ApprovalService) submitJournal(
 	actorID, tenantID, entryID uuid.UUID,
 	actorEmail, actorRole string,
 ) (*models.ApprovalRequest, error) {
-	if !models.HasPermission(actorRole, models.PermJournalWrite) {
+	if !middleware.ContextHasPermission(ctx, actorRole, models.PermJournalWrite) {
 		return nil, ErrAccountingForbidden
 	}
 	if actorID == uuid.Nil || tenantID == uuid.Nil || entryID == uuid.Nil {

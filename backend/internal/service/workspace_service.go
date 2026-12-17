@@ -194,6 +194,9 @@ func (s *WorkspaceService) UpdateCustomer(
 		return nil, ErrInvalidInput
 	}
 	if in.CreditLimit != nil {
+		if !middleware.ContextHasPermission(ctx, "", models.PermCustomersCredit) {
+			return nil, ErrAccountingForbidden
+		}
 		cl, err := decimal.NewFromString(strings.TrimSpace(*in.CreditLimit))
 		if err != nil || cl.IsNegative() {
 			return nil, ErrInvalidInput

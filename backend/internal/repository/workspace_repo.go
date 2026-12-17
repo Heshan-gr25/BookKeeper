@@ -814,7 +814,7 @@ func (r *WorkspaceRepository) TransitionInvoiceStatus(
 			_ = tx.QueryRow(ctx, `
 				SELECT a.id FROM accounts a
 				JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
-				WHERE a.tenant_id = $1 AND a.is_active = TRUE AND c.type = 'revenue'
+				WHERE a.tenant_id = $1 AND a.is_active = TRUE AND c.type = 'income'
 				ORDER BY CASE WHEN LOWER(a.name) LIKE '%sales%' THEN 0 ELSE 1 END, a.created_at ASC
 				LIMIT 1`, tenantID).Scan(&revAccountID)
 
@@ -826,17 +826,19 @@ func (r *WorkspaceRepository) TransitionInvoiceStatus(
 				debitAcc, creditAcc := arAccountID, revAccountID
 				desc := fmt.Sprintf("Sales invoice %s — %s", updated.InvoiceNumber, updated.CustomerName)
 				batch := "INV-" + updated.InvoiceNumber
+				journalRef := "SALE-" + updated.InvoiceNumber
 				if isReversal {
 					debitAcc, creditAcc = revAccountID, arAccountID
 					desc = fmt.Sprintf("Reversal of cancelled invoice %s — %s", updated.InvoiceNumber, updated.CustomerName)
 					batch = "REV-" + updated.InvoiceNumber
+					journalRef = "REV-" + updated.InvoiceNumber
 				}
 				var journalID uuid.UUID
 				if err := tx.QueryRow(ctx, `
 					INSERT INTO journal_entries (tenant_id, book_id, entry_date, reference, description, state, created_by)
 					VALUES ($1, $2, $3::date, $4, $5, 'draft', $6)
 					RETURNING id`,
-					tenantID, salesBookID, updated.InvoiceDate, updated.InvoiceNumber, desc, actorID,
+					tenantID, salesBookID, updated.InvoiceDate, journalRef, desc, actorID,
 				).Scan(&journalID); err != nil {
 					return err
 				}
@@ -969,12 +971,13 @@ func (r *WorkspaceRepository) RecordInvoicePayment(
 
 		if cashBookID != uuid.Nil && cashAccountID != uuid.Nil && arAccountID != uuid.Nil && cashAccountID != arAccountID && payAmt > 0 {
 			desc := fmt.Sprintf("Payment received for %s — %s", updated.InvoiceNumber, updated.CustomerName)
+			rcptRef := "RCPT-" + updated.InvoiceNumber + "-" + uuid.New().String()[:4]
 			var journalID uuid.UUID
 			if err := tx.QueryRow(ctx, `
 				INSERT INTO journal_entries (tenant_id, book_id, entry_date, reference, description, state, created_by)
 				VALUES ($1, $2, CURRENT_DATE, $3, $4, 'draft', $5)
 				RETURNING id`,
-				tenantID, cashBookID, updated.InvoiceNumber, desc, actorID,
+				tenantID, cashBookID, rcptRef, desc, actorID,
 			).Scan(&journalID); err != nil {
 				return err
 			}
@@ -988,11 +991,18 @@ func (r *WorkspaceRepository) RecordInvoicePayment(
 				return err
 			}
 
-			batch := "RCPT-" + updated.InvoiceNumber + "-" + uuid.New().String()[:4]
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO invoice_payments (tenant_id, invoice_id, journal_entry_id, payment_date, amount, payment_method, reference, created_by)
+				VALUES ($1, $2, $3, CURRENT_DATE, $4::numeric(15,2), 'cash', $5, $6)`,
+				tenantID, invoiceID, journalID, amount, rcptRef, actorID,
+			); err != nil {
+				return err
+			}
+
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO transactions (tenant_id, journal_entry_id, transaction_date, batch_number, reference, description)
 				VALUES ($1, $2, CURRENT_DATE, $3, $4, $5)`,
-				tenantID, journalID, batch, updated.InvoiceNumber, desc,
+				tenantID, journalID, rcptRef, rcptRef, desc,
 			); err != nil {
 				return err
 			}
@@ -1108,8 +1118,8 @@ func (r *WorkspaceRepository) QueryPostedAccountBalances(
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT a.id, a.account_code, a.name, COALESCE(c.type, ''),
-			       COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit = 'debit'), 0)::text AS debit_total,
-			       COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit = 'credit'), 0)::text AS credit_total
+			       COALESCE(SUM(l.amount) FILTER (WHERE j.id IS NOT NULL AND l.debit_credit = 'debit'), 0)::text AS debit_total,
+			       COALESCE(SUM(l.amount) FILTER (WHERE j.id IS NOT NULL AND l.debit_credit = 'credit'), 0)::text AS credit_total
 			FROM accounts a
 			LEFT JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
 			LEFT JOIN journal_line_items l ON l.account_id = a.id AND l.tenant_id = a.tenant_id
@@ -1148,14 +1158,24 @@ func (r *WorkspaceRepository) QueryPostedCashFlow(
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT b.book_type, b.name,
-			       COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit = 'debit'), 0)::text AS inflows,
-			       COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit = 'credit'), 0)::text AS outflows
+			       COALESCE(SUM(l.amount) FILTER (
+			           WHERE j.id IS NOT NULL AND c.type = 'asset'
+			             AND (LOWER(a.name) LIKE '%cash%' OR LOWER(a.name) LIKE '%bank%' OR LOWER(a.name) LIKE '%petty%')
+			             AND l.debit_credit = 'debit'
+			       ), 0)::text AS inflows,
+			       COALESCE(SUM(l.amount) FILTER (
+			           WHERE j.id IS NOT NULL AND c.type = 'asset'
+			             AND (LOWER(a.name) LIKE '%cash%' OR LOWER(a.name) LIKE '%bank%' OR LOWER(a.name) LIKE '%petty%')
+			             AND l.debit_credit = 'credit'
+			       ), 0)::text AS outflows
 			FROM accounting_books b
 			LEFT JOIN journal_entries j ON j.book_id = b.id AND j.tenant_id = b.tenant_id
 			       AND j.state = 'posted'
 			       AND ($2 = '' OR j.entry_date >= $2::date)
 			       AND ($3 = '' OR j.entry_date <= $3::date)
 			LEFT JOIN journal_line_items l ON l.journal_entry_id = j.id AND l.tenant_id = b.tenant_id
+			LEFT JOIN accounts a ON a.id = l.account_id AND a.tenant_id = b.tenant_id
+			LEFT JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = b.tenant_id
 			WHERE b.tenant_id = $1 AND b.book_type IN ('cash', 'petty_cash', 'bank')
 			GROUP BY b.book_type, b.name
 			ORDER BY b.book_type ASC`,
@@ -2194,24 +2214,38 @@ func (r *WorkspaceRepository) GetARAgingReport(ctx context.Context, tenantID uui
 	}
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
+			WITH inv_as_of AS (
+				SELECT
+					i.customer_id,
+					i.due_date,
+					GREATEST(
+						i.total_amount - COALESCE((
+							SELECT SUM(p.amount)
+							FROM invoice_payments p
+							WHERE p.tenant_id = i.tenant_id AND p.invoice_id = i.id AND p.payment_date <= $2::date
+						), 0),
+						0
+					) AS outstanding_as_of
+				FROM invoices i
+				WHERE i.tenant_id = $1
+				  AND i.status IN ('sent', 'partial', 'paid', 'overdue')
+				  AND i.invoice_date <= $2::date
+			)
 			SELECT
 				c.id,
 				c.code,
 				c.name,
-				COALESCE(SUM(CASE WHEN ($2::date - i.due_date) <= 0 THEN (i.total_amount - i.paid_amount) ELSE 0 END), 0)::numeric(15,2)::text AS current_amt,
-				COALESCE(SUM(CASE WHEN ($2::date - i.due_date) BETWEEN 1 AND 30 THEN (i.total_amount - i.paid_amount) ELSE 0 END), 0)::numeric(15,2)::text AS d1_30,
-				COALESCE(SUM(CASE WHEN ($2::date - i.due_date) BETWEEN 31 AND 60 THEN (i.total_amount - i.paid_amount) ELSE 0 END), 0)::numeric(15,2)::text AS d31_60,
-				COALESCE(SUM(CASE WHEN ($2::date - i.due_date) BETWEEN 61 AND 90 THEN (i.total_amount - i.paid_amount) ELSE 0 END), 0)::numeric(15,2)::text AS d61_90,
-				COALESCE(SUM(CASE WHEN ($2::date - i.due_date) > 90 THEN (i.total_amount - i.paid_amount) ELSE 0 END), 0)::numeric(15,2)::text AS d90_plus,
-				COALESCE(SUM(i.total_amount - i.paid_amount), 0)::numeric(15,2)::text AS total_out
-			FROM invoices i
-			JOIN customers c ON c.id = i.customer_id
-			WHERE i.tenant_id = $1
-			  AND i.status IN ('sent', 'partial', 'overdue')
-			  AND (i.total_amount - i.paid_amount) > 0
-			  AND i.invoice_date <= $2::date
+				COALESCE(SUM(CASE WHEN ($2::date - ia.due_date) <= 0 THEN ia.outstanding_as_of ELSE 0 END), 0)::numeric(15,2)::text AS current_amt,
+				COALESCE(SUM(CASE WHEN ($2::date - ia.due_date) BETWEEN 1 AND 30 THEN ia.outstanding_as_of ELSE 0 END), 0)::numeric(15,2)::text AS d1_30,
+				COALESCE(SUM(CASE WHEN ($2::date - ia.due_date) BETWEEN 31 AND 60 THEN ia.outstanding_as_of ELSE 0 END), 0)::numeric(15,2)::text AS d31_60,
+				COALESCE(SUM(CASE WHEN ($2::date - ia.due_date) BETWEEN 61 AND 90 THEN ia.outstanding_as_of ELSE 0 END), 0)::numeric(15,2)::text AS d61_90,
+				COALESCE(SUM(CASE WHEN ($2::date - ia.due_date) > 90 THEN ia.outstanding_as_of ELSE 0 END), 0)::numeric(15,2)::text AS d90_plus,
+				COALESCE(SUM(ia.outstanding_as_of), 0)::numeric(15,2)::text AS total_out
+			FROM inv_as_of ia
+			JOIN customers c ON c.id = ia.customer_id
+			WHERE ia.outstanding_as_of > 0
 			GROUP BY c.id, c.code, c.name
-			ORDER BY SUM(i.total_amount - i.paid_amount) DESC, c.name ASC`,
+			ORDER BY SUM(ia.outstanding_as_of) DESC, c.name ASC`,
 			tenantID, asOf,
 		)
 		if err != nil {
@@ -2264,7 +2298,10 @@ func queryDailyCashMetrics(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, c
 		FROM journal_entries je
 		JOIN accounting_books b ON b.id = je.book_id
 		JOIN journal_line_items jli ON jli.journal_entry_id = je.id
-		WHERE je.tenant_id = $1 AND b.book_type = 'cash' AND je.state = 'posted' AND je.entry_date < $2::date`,
+		JOIN accounts a ON a.id = jli.account_id AND a.tenant_id = je.tenant_id
+		JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = je.tenant_id
+		WHERE je.tenant_id = $1 AND b.book_type = 'cash' AND je.state = 'posted' AND je.entry_date < $2::date
+		  AND c.type = 'asset' AND LOWER(a.name) LIKE '%cash%' AND LOWER(a.name) NOT LIKE '%petty%'`,
 		tenantID, closeDate,
 	).Scan(&opening)
 
@@ -2275,7 +2312,10 @@ func queryDailyCashMetrics(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, c
 		FROM journal_entries je
 		JOIN accounting_books b ON b.id = je.book_id
 		JOIN journal_line_items jli ON jli.journal_entry_id = je.id
-		WHERE je.tenant_id = $1 AND b.book_type = 'cash' AND je.state = 'posted' AND je.entry_date = $2::date`,
+		JOIN accounts a ON a.id = jli.account_id AND a.tenant_id = je.tenant_id
+		JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = je.tenant_id
+		WHERE je.tenant_id = $1 AND b.book_type = 'cash' AND je.state = 'posted' AND je.entry_date = $2::date
+		  AND c.type = 'asset' AND LOWER(a.name) LIKE '%cash%' AND LOWER(a.name) NOT LIKE '%petty%'`,
 		tenantID, closeDate,
 	).Scan(&inflows, &outflows)
 
