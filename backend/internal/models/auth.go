@@ -203,6 +203,7 @@ type AccessIdentity struct {
 	Role               string
 	MustChangePassword bool
 	Permissions        []string
+	ActiveSessionID    string
 }
 
 type RefreshToken struct {

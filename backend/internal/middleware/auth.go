@@ -107,6 +107,10 @@ func Authenticate(jwtMgr *utils.JWTManager, identityVerifier AccessIdentityVerif
 				writeAuthError(w, http.StatusUnauthorized, "invalid or expired token")
 				return
 			}
+			if identity.Role != models.RoleProductOwner && identity.ActiveSessionID != "" && claims.SessionID != identity.ActiveSessionID {
+				writeAuthError(w, http.StatusUnauthorized, "Your session ended because you signed in on another device.")
+				return
+			}
 
 			// Derive effective permissions from the verified role + any branch capability overrides.
 			perms := identity.Permissions

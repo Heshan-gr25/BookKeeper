@@ -23,6 +23,7 @@ type AccessClaims struct {
 	Email       string    `json:"email"`
 	Role        string    `json:"role"`
 	Permissions []string  `json:"permissions"`
+	SessionID   string    `json:"sid,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -69,6 +70,11 @@ func (m *JWTManager) AccessTTL() time.Duration {
 
 // SignAccessToken creates a signed RS256 JWT containing the user's tenant, role, and permissions.
 func (m *JWTManager) SignAccessToken(userID, tenantID uuid.UUID, email, role string, perms []string) (string, error) {
+	return m.SignAccessTokenWithSession(userID, tenantID, email, role, perms, "")
+}
+
+// SignAccessTokenWithSession creates a signed RS256 JWT bound to a specific active session ID.
+func (m *JWTManager) SignAccessTokenWithSession(userID, tenantID uuid.UUID, email, role string, perms []string, sessionID string) (string, error) {
 	now := time.Now().UTC()
 	claims := AccessClaims{
 		UserID:      userID,
@@ -76,6 +82,7 @@ func (m *JWTManager) SignAccessToken(userID, tenantID uuid.UUID, email, role str
 		Email:       email,
 		Role:        role,
 		Permissions: perms,
+		SessionID:   sessionID,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ID:        uuid.NewString(),
 			Subject:   userID.String(),

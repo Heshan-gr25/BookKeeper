@@ -1034,7 +1034,15 @@ func (s *AuthService) issueTokens(ctx context.Context, tenant *models.Tenant, us
 		return nil, ErrForbiddenTenant
 	}
 	perms := models.PermissionsForRole(user.Role)
-	accessToken, err := s.jwtMgr.SignAccessToken(user.ID, tenant.ID, user.Email, user.Role, perms)
+	sessionID := ""
+	if user.Role != models.RoleProductOwner {
+		sid, err := s.repo.RotateActiveSession(ctx, tenant.ID, user.ID)
+		if err != nil {
+			return nil, err
+		}
+		sessionID = sid.String()
+	}
+	accessToken, err := s.jwtMgr.SignAccessTokenWithSession(user.ID, tenant.ID, user.Email, user.Role, perms, sessionID)
 	if err != nil {
 		return nil, err
 	}

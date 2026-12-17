@@ -280,6 +280,31 @@ func (r *AuthRepository) FindUserByID(ctx context.Context, tenantID, userID uuid
 	return user, nil
 }
 
+// RotateActiveSession revokes all existing refresh tokens for a user and sets a fresh active_session_id
+// so only one device session remains valid at a time.
+func (r *AuthRepository) RotateActiveSession(ctx context.Context, tenantID, userID uuid.UUID) (uuid.UUID, error) {
+	sessionID := uuid.New()
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			UPDATE refresh_tokens
+			SET revoked_at = NOW()
+			WHERE user_id = $1 AND revoked_at IS NULL
+		`, userID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE users
+			SET active_session_id = $2, updated_at = NOW()
+			WHERE id = $1
+		`, userID, sessionID)
+		return err
+	})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return sessionID, nil
+}
+
 // VerifyAccessIdentity returns current access state only while the user and every tenant ancestor are active.
 func (r *AuthRepository) VerifyAccessIdentity(ctx context.Context, userID, tenantID uuid.UUID, claimedRole string) (models.AccessIdentity, error) {
 	var identity models.AccessIdentity
@@ -294,7 +319,7 @@ func (r *AuthRepository) VerifyAccessIdentity(ctx context.Context, userID, tenan
 				FROM tenants parent
 				INNER JOIN tenant_ancestors child ON child.parent_id = parent.id
 			)
-			SELECT u.role, u.must_change_password
+			SELECT u.role, u.must_change_password, COALESCE(u.active_session_id::text, '')
 			FROM users u
 			WHERE u.id = $1
 				AND u.tenant_id = $2
@@ -303,7 +328,7 @@ func (r *AuthRepository) VerifyAccessIdentity(ctx context.Context, userID, tenan
 				AND NOT EXISTS (
 					SELECT 1 FROM tenant_ancestors WHERE status <> 'active'
 				)
-		`, userID, tenantID, claimedRole, models.RoleTenantType(claimedRole)).Scan(&identity.Role, &identity.MustChangePassword); err != nil {
+		`, userID, tenantID, claimedRole, models.RoleTenantType(claimedRole)).Scan(&identity.Role, &identity.MustChangePassword, &identity.ActiveSessionID); err != nil {
 			return err
 		}
 
