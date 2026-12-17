@@ -109,32 +109,35 @@ export default function NewTransactionPage() {
   // Smart auto-fill Debit / Credit accounts according to the active book and Money In / Out direction.
   useEffect(() => {
     if (!bookType || activeAccounts.length === 0) return;
+    const normType = (a: { type?: string }) => (a.type ?? "").toLowerCase();
     const byName = (needle: string, typeFilter?: string) =>
       activeAccounts.find(
         (a) =>
-          (!typeFilter || a.type === typeFilter) &&
+          (!typeFilter || normType(a) === typeFilter) &&
           a.name.toLowerCase().includes(needle),
       );
     const cashAcc =
       activeAccounts.find(
         (a) =>
-          a.type === "asset" &&
+          normType(a) === "asset" &&
           a.name.toLowerCase().includes("cash on hand"),
       ) ??
       activeAccounts.find(
         (a) =>
-          a.type === "asset" &&
+          normType(a) === "asset" &&
           a.name.toLowerCase().includes("cash") &&
           !a.name.toLowerCase().includes("petty"),
-      );
-    const pettyAcc = byName("petty", "asset");
-    const bankAcc = byName("bank", "asset");
-    const arAcc = byName("receivable", "asset");
+      ) ??
+      activeAccounts.find((a) => a.name.toLowerCase().includes("cash") && !a.name.toLowerCase().includes("petty"));
+    const pettyAcc = byName("petty", "asset") ?? byName("petty");
+    const bankAcc = byName("bank", "asset") ?? byName("bank");
+    const arAcc = byName("receivable", "asset") ?? byName("receivable");
     const salesAcc =
       byName("sales", "income") ??
-      activeAccounts.find((a) => a.type === "income");
+      byName("sales") ??
+      activeAccounts.find((a) => normType(a) === "income" || normType(a) === "revenue");
     const expAcc = activeAccounts.find(
-      (a) => a.type === "expense" || a.type === "cogs",
+      (a) => normType(a) === "expense" || normType(a) === "cogs",
     );
 
     if (bookType === "sales") {
@@ -753,7 +756,7 @@ export default function NewTransactionPage() {
           ) : isEntryReady ? (
             <div className="flex items-center gap-2 rounded-xl bg-[#e9f6ef] px-3 py-2.5 text-xs font-medium text-[#056b4b]">
               <CheckCircle2 className="h-4 w-4 shrink-0" />
-              Balanced — ready to save as a draft journal entry.
+              Balanced — ready to record.
             </div>
           ) : (
             <div className="flex items-center gap-2 rounded-xl border border-[#e4ebe7] bg-[#f4f7f5] px-3 py-2.5 text-xs font-medium text-[#5c6f64]">
