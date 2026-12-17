@@ -477,14 +477,16 @@ export function BranchOverview({
           className="grid grid-cols-1 gap-2 @lg/overview:flex @lg/overview:flex-wrap"
         >
           {preview("invoice", "New invoice", "sales:write")}
-          {preview("cash-sale", "Record sale", "cashbook:write")}
-          {preview("expense", "Add expense", "journal:write")}
           {role === "Cashier" && (
             <>
-              {preview("cash-receipt", "Record receipt", "cashbook:write")}
-              {preview("cash-payment", "Record payment", "cashbook:write")}
+              <Button onClick={() => router.push("/transactions/new?book=cash")}>Record cash sale</Button>
+              <Button onClick={() => router.push("/transactions/new?book=cash&mode=receipt")}>Record cash receipt</Button>
+              <Button onClick={() => router.push("/transactions/new?book=cash&direction=out")}>Record cash payment</Button>
+              <Button onClick={() => router.push("/transactions/new?book=petty_cash&direction=out")}>Record petty cash expense</Button>
             </>
           )}
+          {role !== "Cashier" && preview("cash-sale", "Record sale", "cashbook:write")}
+          {role !== "Cashier" && preview("expense", "Add expense", "journal:write")}
           {role === "Salesperson" && (
             <>
               {preview("credit-sale", "Record sale", "sales:write")}

@@ -1077,6 +1077,10 @@ export interface DailyCloseSummaryResponse {
   cash_inflows: string;
   cash_outflows: string;
   expected_cash: string;
+  net_cash_movement: string;
+  cash_receipt_count: number;
+  cash_payment_count: number;
+  petty_cash_balance: string;
   tolerance_lkr: string;
   unposted_count: number;
   current_close?: DailyCashCloseItem;

@@ -98,14 +98,16 @@ export default function NewTransactionPage() {
 
   const activeAccounts = (accountsQuery.data?.accounts ?? []).filter((a) => a.is_active);
   const [flowDirection, setFlowDirection] = useState<"in" | "out">(
-    requested === "petty_cash" ? "out" : "in",
+    params.get("direction") === "out" || requested === "petty_cash" ? "out" : "in",
   );
 
   // Sync default flow direction when switching books.
   useEffect(() => {
     if (bookType === "petty_cash") setFlowDirection("out");
-    else if (bookType === "cash" || bookType === "sales" || bookType === "bank") setFlowDirection("in");
-  }, [bookType]);
+    else if (bookType === "cash" || bookType === "sales" || bookType === "bank") {
+      setFlowDirection(bookType === requested && params.get("direction") === "out" ? "out" : "in");
+    }
+  }, [bookType, params, requested]);
 
   // Smart auto-fill Debit / Credit accounts according to the active book and Money In / Out direction.
   useEffect(() => {

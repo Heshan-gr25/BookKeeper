@@ -44,7 +44,8 @@ import {
 } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { createWorkspaceTenant, submitBranchPayment, setWorkspaceTenantStatus } from "@/lib/api/workspace";
+import { useQuery } from "@tanstack/react-query";
+import { createWorkspaceTenant, getDailyCloseSummary, submitBranchPayment, setWorkspaceTenantStatus } from "@/lib/api/workspace";
 import { signOutAfterRevocation } from "@/lib/api/auth";
 import {
   type ApiRole,
@@ -78,6 +79,7 @@ import { TrendIndicator } from "./ui/trend-indicator";
 import { CustomSelect } from "./ui/custom-select";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import { FirmUsersPanel } from "./workspace/firm-users-panel";
+import { financialValue } from "@/features/workspace/branch-books";
 
 import { LoginScreen } from "@/features/auth/login-screen";
 import {
@@ -485,6 +487,13 @@ export default function AppDashboard() {
   const isPlatformRole = role === "Product Owner" || role === "Firm Administrator" || role === "Business Owner";
   const isCashier = role === "Cashier";
   const isSalesperson = role === "Salesperson";
+  const cashierSummaryQuery = useQuery({
+    queryKey: ["workspace", "cashier-dashboard", authUser?.tenant_id, authUser?.id, refreshVersion],
+    queryFn: () => getDailyCloseSummary(accessToken!, toLocalDateInputValue(new Date())),
+    enabled: Boolean(isCashier && accessToken),
+    refetchInterval: 30_000,
+    refetchOnWindowFocus: true,
+  });
   const workspaceAccessState = getWorkspaceAccessState(
     liveSubscription,
     liveSubscriptionError,
@@ -619,6 +628,10 @@ export default function AppDashboard() {
       setToast(`${role} preview does not have access to that action.`);
       return;
     }
+    if (role === "Cashier" && kind === "sale") {
+      router.push("/transactions/new?book=sales");
+      return;
+    }
     setDialog(kind);
     setFormError("");
     setDescription("");
@@ -634,6 +647,20 @@ export default function AppDashboard() {
     if (!canUseAction(role, action)) {
       setToast(`${role} preview does not have access to that action.`);
       return;
+    }
+    if (role === "Cashier") {
+      const destinations: Partial<Record<WorkflowAction | ActionKind, string>> = {
+        sale: "/transactions/new?book=sales",
+        "cash-sale": "/transactions/new?book=cash",
+        "cash-receipt": "/transactions/new?book=cash&mode=receipt",
+        "cash-payment": "/transactions/new?book=cash&direction=out",
+        "petty-expense": "/transactions/new?book=petty_cash&direction=out",
+      };
+      const destination = destinations[action];
+      if (destination) {
+        router.push(destination);
+        return;
+      }
     }
     if (action === "invoice" || action === "sale" || action === "expense") {
       setEditingRecord(null);
@@ -1484,10 +1511,34 @@ export default function AppDashboard() {
               <section className="metrics-grid" aria-label="Business summary">
                 {isCashier ? (
                   <>
-                    <MetricCard label="Cash on hand" amount={money(cashOnHand)} change="Main cash book" icon={Wallet} iconTone="mint" />
-                    <MetricCard label="Receipts" amount={money(salesTotal - outstandingTotal)} change="Collected total" icon={ArrowDownLeft} iconTone="lavender" />
-                    <MetricCard label="Petty cash" amount={money(pettyCashBalance)} change="Branch petty fund" icon={ArrowUpRight} iconTone="peach" />
-                    <MetricCard label="Cash closing" amount="Open" change="Current cash register" icon={Check} iconTone="rose" />
+                    <MetricCard
+                      label="Cash on hand"
+                      amount={cashierSummaryQuery.isPending ? "Loading…" : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data.expected_cash)}
+                      change="Expected cash · today"
+                      icon={Wallet}
+                      iconTone="mint"
+                    />
+                    <MetricCard
+                      label="Receipts"
+                      amount={cashierSummaryQuery.isPending ? "Loading…" : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data.cash_inflows)}
+                      change="Posted cash receipts · today"
+                      icon={ArrowDownLeft}
+                      iconTone="lavender"
+                    />
+                    <MetricCard
+                      label="Petty cash"
+                      amount={cashierSummaryQuery.isPending ? "Loading…" : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data.petty_cash_balance)}
+                      change="Posted petty cash balance"
+                      icon={ArrowUpRight}
+                      iconTone="peach"
+                    />
+                    <MetricCard
+                      label="Cash closing"
+                      amount={cashierSummaryQuery.isPending ? "Loading…" : cashierSummaryQuery.isError ? "Unavailable" : cashierSummaryQuery.data.current_close?.status === "closed" ? "Closed" : cashierSummaryQuery.data.current_close?.status === "pending_approval" ? "Pending review" : "Open"}
+                      change="Today’s cash register"
+                      icon={Check}
+                      iconTone="rose"
+                    />
                   </>
                 ) : isSalesperson ? (
                   <>
@@ -1511,7 +1562,7 @@ export default function AppDashboard() {
                   <span className="quick-label">Quick actions</span>
                   {role === "Branch Admin" && (
                     <>
-                      <button type="button" className="quick-action" onClick={() => router.push("/transactions/new?book=sales")}>
+                      <button type="button" className="quick-action" onClick={() => router.push("/transactions/new?book=cash")}>
                         <span className="quick-icon green"><ArrowDownLeft size={17} /></span>
                         <span>Record a sale</span>
                       </button>
@@ -1543,7 +1594,7 @@ export default function AppDashboard() {
                   )}
                   {isCashier && (
                     <>
-                      <button type="button" className="quick-action" onClick={() => router.push("/transactions/new?book=cash")}>
+                      <button type="button" className="quick-action" onClick={() => router.push("/transactions/new?book=sales")}>
                         <span className="quick-icon blue"><ShoppingBag size={17} /></span>
                         <span>Record cash sale</span>
                       </button>
@@ -1551,7 +1602,7 @@ export default function AppDashboard() {
                         <span className="quick-icon green"><ArrowDownLeft size={17} /></span>
                         <span>Record cash receipt</span>
                       </button>
-                      <button type="button" className="quick-action" onClick={() => router.push("/transactions/new?book=cash")}>
+                      <button type="button" className="quick-action" onClick={() => router.push("/transactions/new?book=cash&direction=out")}>
                         <span className="quick-icon orange"><ArrowUpRight size={17} /></span>
                         <span>Record cash payment</span>
                       </button>
@@ -1577,8 +1628,12 @@ export default function AppDashboard() {
               )}
 
               {(isCashier || isSalesperson) && (() => {
-                const receiptsNum = activity.filter((a) => a.amount > 0).reduce((s, a) => s + a.amount, 0);
-                const paymentsNum = activity.filter((a) => a.amount < 0).reduce((s, a) => s + Math.abs(a.amount), 0);
+                const receiptsNum = isCashier
+                  ? Number(cashierSummaryQuery.data?.cash_inflows ?? 0)
+                  : activity.filter((a) => a.amount > 0).reduce((s, a) => s + a.amount, 0);
+                const paymentsNum = isCashier
+                  ? Number(cashierSummaryQuery.data?.cash_outflows ?? 0)
+                  : activity.filter((a) => a.amount < 0).reduce((s, a) => s + Math.abs(a.amount), 0);
                 return (
                   <RoleFocusPanel
                     role={role}
@@ -1589,11 +1644,21 @@ export default function AppDashboard() {
                     }}
                     cashReceiptsNum={receiptsNum}
                     cashPaymentsNum={paymentsNum}
-                    cashReceiptsTotal={money(receiptsNum)}
-                    cashReceiptsCount={activity.filter((a) => a.amount > 0).length}
-                    cashPaymentsTotal={money(paymentsNum)}
-                    cashPaymentsCount={activity.filter((a) => a.amount < 0).length}
-                    netCashTotal={money(receiptsNum - paymentsNum)}
+                    cashReceiptsTotal={isCashier && cashierSummaryQuery.data
+                      ? financialValue(cashierSummaryQuery.data.cash_inflows)
+                      : money(receiptsNum)}
+                    cashReceiptsCount={isCashier && cashierSummaryQuery.data
+                      ? cashierSummaryQuery.data.cash_receipt_count
+                      : activity.filter((a) => a.amount > 0).length}
+                    cashPaymentsTotal={isCashier && cashierSummaryQuery.data
+                      ? financialValue(cashierSummaryQuery.data.cash_outflows)
+                      : money(paymentsNum)}
+                    cashPaymentsCount={isCashier && cashierSummaryQuery.data
+                      ? cashierSummaryQuery.data.cash_payment_count
+                      : activity.filter((a) => a.amount < 0).length}
+                    netCashTotal={isCashier && cashierSummaryQuery.data
+                      ? financialValue(cashierSummaryQuery.data.net_cash_movement)
+                      : money(receiptsNum - paymentsNum)}
                     salesTotal={money(salesTotal)}
                     totalInvoicesCount={activity.filter((a) => a.amount > 0).length}
                   />
