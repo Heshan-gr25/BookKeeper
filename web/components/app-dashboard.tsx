@@ -502,7 +502,7 @@ export default function AppDashboard() {
   }, [activityStatusFilter, filteredActivity, role]);
 
   const activeTitle = activePage === "Dashboard" ? "Overview" : activePage;
-  const { chartData, chartMax, totalExpenses } = useMemo(() => {
+  const { chartData, chartMax, totalIncome, totalExpenses, liveCashNet, livePettyNet } = useMemo(() => {
     const now = new Date();
     const buckets: Array<{ key: string; label: string; incomeRaw: number; expenseRaw: number }> = [];
 
@@ -539,9 +539,18 @@ export default function AppDashboard() {
       }
     }
 
+    const incSum = activity
+      .filter((item) => item.direction === "in")
+      .reduce((sum, item) => sum + item.amount, 0);
     const expSum = activity
       .filter((item) => item.direction === "out")
       .reduce((sum, item) => sum + item.amount, 0);
+    const cashNet = activity
+      .filter((item) => item.category === "cash" && item.status === "posted")
+      .reduce((sum, item) => sum + (item.direction === "in" ? item.amount : -item.amount), 0);
+    const pettyNet = activity
+      .filter((item) => item.category === "petty cash" && item.status === "posted")
+      .reduce((sum, item) => sum + (item.direction === "in" ? item.amount : -item.amount), 0);
     const maxRaw = Math.max(
       1,
       ...buckets.map((b) => Math.max(b.incomeRaw, b.expenseRaw)),
@@ -551,7 +560,14 @@ export default function AppDashboard() {
       income: Math.round((b.incomeRaw / maxRaw) * 100),
       expenses: Math.round((b.expenseRaw / maxRaw) * 100),
     }));
-    return { chartData: normalized, chartMax: maxRaw, totalExpenses: expSum };
+    return {
+      chartData: normalized,
+      chartMax: maxRaw,
+      totalIncome: incSum,
+      totalExpenses: expSum,
+      liveCashNet: cashNet,
+      livePettyNet: pettyNet,
+    };
   }, [activity, period]);
 
   const formatAxisTick = (value: number) => {
@@ -1482,10 +1498,10 @@ export default function AppDashboard() {
                   </>
                 ) : (
                   <>
-                    <MetricCard label="Cash & bank" amount={money(cashOnHand + accounts.reduce((s, a) => s + a.balance, 0))} change={`Across ${accounts.length + (cashOnHand > 0 ? 1 : 0)} accounts`} icon={Wallet} iconTone="mint" comparison={{ currentValue: cashOnHand + accounts.reduce((s, a) => s + a.balance, 0) }} />
-                    <MetricCard label="Outstanding invoices" amount={money(outstandingTotal)} change={`${invoiceCount} total invoices`} icon={FileText} iconTone="lavender" />
-                    <MetricCard label="Sales total" amount={money(salesTotal)} change="Billed revenue" icon={CreditCard} iconTone="peach" />
-                    <MetricCard label="Petty cash" amount={money(pettyCashBalance)} change="Branch petty fund" icon={Activity} iconTone="rose" />
+                      <MetricCard label="Cash & bank" amount={money(cashOnHand + liveCashNet + accounts.reduce((s, a) => s + a.balance, 0))} change={`Across ${accounts.length + (cashOnHand + liveCashNet > 0 ? 1 : 0)} accounts`} icon={Wallet} iconTone="mint" comparison={{ currentValue: cashOnHand + liveCashNet + accounts.reduce((s, a) => s + a.balance, 0) }} />
+                      <MetricCard label="Outstanding invoices" amount={money(outstandingTotal)} change={`${invoiceCount} total invoices`} icon={FileText} iconTone="lavender" />
+                      <MetricCard label="Sales total" amount={money(Math.max(salesTotal, totalIncome))} change="Billed & counter sales" icon={CreditCard} iconTone="peach" />
+                      <MetricCard label="Petty cash" amount={money(pettyCashBalance + livePettyNet)} change="Branch petty fund" icon={Activity} iconTone="rose" />
                   </>
                 )}
               </section>
@@ -1607,7 +1623,7 @@ export default function AppDashboard() {
                   <div className="chart-summary">
                     <div>
                       <span className="summary-label">Income</span>
-                      <strong>{money(salesTotal)}</strong>
+                      <strong>{money(Math.max(salesTotal, totalIncome))}</strong>
                       <span className="neutral-change"><span>{period}</span></span>
                     </div>
                     <div>
