@@ -2,6 +2,7 @@
 
 import { Suspense, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import {
   Building2,
@@ -24,13 +25,10 @@ import { CustomSelect } from "@/components/ui/custom-select";
 import { WorkspaceStatCard } from "@/components/branch/stat-card";
 import { formatLKR } from "@/components/admin/admin-types";
 import { csvLabel } from "@/features/workspace/report-display";
+import { getStatementTab, type StatementTab } from "@/features/workspace/navigation-state";
 
-function StatementsContent() {
+function StatementsContent({ tab }: { tab: StatementTab }) {
   const { accessToken, tenant } = useWorkspaceSession();
-  const searchParams = useSearchParams();
-  const initialTab = searchParams.get("tab") === "suppliers" ? "suppliers" : "customers";
-
-  const [tab, setTab] = useState<"customers" | "suppliers">(initialTab);
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string>("");
 
@@ -173,13 +171,10 @@ function StatementsContent() {
             ["suppliers", "Supplier statements"],
           ] as const
         ).map(([key, label]) => (
-          <button
+          <Link
             key={key}
-            type="button"
-            onClick={() => {
-              setTab(key);
-              setSelectedId("");
-            }}
+            href={`/statements?tab=${key}`}
+            aria-current={tab === key ? "page" : undefined}
             className={`rounded-xl px-4 py-2 text-xs font-semibold transition-all ${
               tab === key
                 ? "bg-[#07865e] text-white shadow-[0_1px_2px_rgba(7,134,94,0.25)]"
@@ -187,7 +182,7 @@ function StatementsContent() {
             }`}
           >
             {label}
-          </button>
+          </Link>
         ))}
       </div>
 
@@ -347,10 +342,16 @@ function StatementsContent() {
   );
 }
 
+function StatementsRoute() {
+  const params = useSearchParams();
+  const tab = getStatementTab(params);
+  return <StatementsContent key={tab} tab={tab} />;
+}
+
 export default function StatementsPage() {
   return (
     <Suspense fallback={<div className="h-40 animate-pulse rounded-2xl bg-[#eff4f1]" />}>
-      <StatementsContent />
+      <StatementsRoute />
     </Suspense>
   );
 }
