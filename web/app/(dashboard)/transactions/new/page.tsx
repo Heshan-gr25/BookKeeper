@@ -5,7 +5,7 @@ import { useForm } from "react-hook-form";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AlertCircle, ArrowLeft, ArrowRightLeft, Building2, CheckCircle2, CreditCard, FileCheck2, Info, Landmark } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import {
   useCreateWorkspaceTransactionMutation,
@@ -96,6 +96,77 @@ export default function NewTransactionPage() {
   const setCreditAccountId = (id: string) => setValue("credit_account_id", id);
 
   const activeAccounts = (accountsQuery.data?.accounts ?? []).filter((a) => a.is_active);
+  const [flowDirection, setFlowDirection] = useState<"in" | "out">(
+    requested === "petty_cash" ? "out" : "in",
+  );
+
+  // Sync default flow direction when switching books.
+  useEffect(() => {
+    if (bookType === "petty_cash") setFlowDirection("out");
+    else if (bookType === "cash" || bookType === "sales" || bookType === "bank") setFlowDirection("in");
+  }, [bookType]);
+
+  // Smart auto-fill Debit / Credit accounts according to the active book and Money In / Out direction.
+  useEffect(() => {
+    if (!bookType || activeAccounts.length === 0) return;
+    const byName = (needle: string, typeFilter?: string) =>
+      activeAccounts.find(
+        (a) =>
+          (!typeFilter || a.type === typeFilter) &&
+          a.name.toLowerCase().includes(needle),
+      );
+    const cashAcc =
+      activeAccounts.find(
+        (a) =>
+          a.type === "asset" &&
+          a.name.toLowerCase().includes("cash on hand"),
+      ) ??
+      activeAccounts.find(
+        (a) =>
+          a.type === "asset" &&
+          a.name.toLowerCase().includes("cash") &&
+          !a.name.toLowerCase().includes("petty"),
+      );
+    const pettyAcc = byName("petty", "asset");
+    const bankAcc = byName("bank", "asset");
+    const arAcc = byName("receivable", "asset");
+    const salesAcc =
+      byName("sales", "income") ??
+      activeAccounts.find((a) => a.type === "income");
+    const expAcc = activeAccounts.find(
+      (a) => a.type === "expense" || a.type === "cogs",
+    );
+
+    if (bookType === "sales") {
+      if (arAcc) setValue("debit_account_id", arAcc.id);
+      else if (cashAcc) setValue("debit_account_id", cashAcc.id);
+      if (salesAcc) setValue("credit_account_id", salesAcc.id);
+    } else if (bookType === "cash") {
+      if (flowDirection === "in") {
+        if (cashAcc) setValue("debit_account_id", cashAcc.id);
+        if (salesAcc) setValue("credit_account_id", salesAcc.id);
+      } else {
+        if (expAcc) setValue("debit_account_id", expAcc.id);
+        if (cashAcc) setValue("credit_account_id", cashAcc.id);
+      }
+    } else if (bookType === "petty_cash") {
+      if (flowDirection === "out") {
+        if (expAcc) setValue("debit_account_id", expAcc.id);
+        if (pettyAcc) setValue("credit_account_id", pettyAcc.id);
+      } else {
+        if (pettyAcc) setValue("debit_account_id", pettyAcc.id);
+        if (cashAcc) setValue("credit_account_id", cashAcc.id);
+      }
+    } else if (bookType === "bank") {
+      if (flowDirection === "in") {
+        if (bankAcc) setValue("debit_account_id", bankAcc.id);
+        if (salesAcc) setValue("credit_account_id", salesAcc.id);
+      } else {
+        if (expAcc) setValue("debit_account_id", expAcc.id);
+        if (bankAcc) setValue("credit_account_id", bankAcc.id);
+      }
+    }
+  }, [bookType, flowDirection, activeAccounts.length, setValue]);
   const accountOptions = activeAccounts.map((a) => ({
     value: a.id,
     label: `${a.code} · ${a.name}`,
@@ -546,15 +617,43 @@ export default function NewTransactionPage() {
                 <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#7c8982]">
                   Double-entry accounts
                 </span>
-                <button
-                  type="button"
-                  onClick={handleSwapAccounts}
-                  disabled={!debitAccountId && !creditAccountId}
-                  className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-[#dce5e0] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#4a5c53] transition-colors hover:border-[#c3d3ca] hover:bg-[#f5f8f6] hover:text-[#16261e] disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  <ArrowRightLeft className="h-3 w-3" />
-                  Swap Dr / Cr
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {(bookType === "cash" || bookType === "petty_cash" || bookType === "bank") && (
+                    <div className="inline-flex rounded-lg bg-[#edf3ef] p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setFlowDirection("in")}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                          flowDirection === "in"
+                            ? "bg-white text-[#07865e] shadow-xs"
+                            : "text-[#5c6f64] hover:text-[#16261e]"
+                        }`}
+                      >
+                        Money in
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFlowDirection("out")}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                          flowDirection === "out"
+                            ? "bg-white text-[#b91c1c] shadow-xs"
+                            : "text-[#5c6f64] hover:text-[#16261e]"
+                        }`}
+                      >
+                        Money out
+                      </button>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleSwapAccounts}
+                    disabled={!debitAccountId && !creditAccountId}
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-[#dce5e0] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#4a5c53] transition-colors hover:border-[#c3d3ca] hover:bg-[#f5f8f6] hover:text-[#16261e] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    <ArrowRightLeft className="h-3 w-3" />
+                    Swap Dr / Cr
+                  </button>
+                </div>
               </div>
 
               <div className="grid gap-4 grid-cols-1 @xl/draft:grid-cols-2">
