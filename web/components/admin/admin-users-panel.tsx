@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Search, UserCog, UserPlus } from "lucide-react";
@@ -144,14 +145,13 @@ export function AdminUsersPanel({
         header: "Action",
         enableSorting: false,
         cell: ({ row }) => (
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => setSelectedUserId(row.original.id)}
+          <Link
+            href={`/admin/users/manage?id=${encodeURIComponent(row.original.id)}`}
+            className="inline-flex h-8 items-center gap-1.5 rounded-[10px] border border-[#dce6e0] bg-white px-3 text-xs font-semibold text-[#16261e] no-underline transition-colors hover:border-[#07865e] hover:bg-[#f5f8f6] hover:text-[#07865e]"
           >
             <UserCog className="h-3.5 w-3.5" />
             Manage
-          </Button>
+          </Link>
         ),
       },
     ],
