@@ -298,6 +298,7 @@ export const roleNavigation: Record<UserRole, NavigationSection[]> = {
       { label: "Approval queue", icon: ShieldCheck },
       { label: "Reports", icon: FileBarChart },
       { label: "Audit log", icon: ShieldCheck },
+      { label: "Business settings", icon: Settings2 },
     ] },
   ],
   "Branch Admin": branchAdminNavigation,
@@ -1121,6 +1122,9 @@ export const DASHBOARD_ROUTE_MAP: Record<string, string> = {
   "Month-end close": "/month-end-close",
   Subscriptions: "/subscriptions",
   "Role capabilities": "/permissions",
+  "Branch settings": "/settings",
+  "Business settings": "/settings",
+  "Firm settings": "/settings",
 };
 
 const ROUTE_TO_LABEL_MAP: Record<string, string> = {
@@ -1140,6 +1144,7 @@ const ROUTE_TO_LABEL_MAP: Record<string, string> = {
   "/month-end-close": "Month-end close",
   "/subscriptions": "Subscriptions",
   "/permissions": "Role capabilities",
+  "/settings": "Settings",
 };
 
 export function getRouteForNavLabel(label: string): string | null {

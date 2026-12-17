@@ -311,6 +311,8 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 							Get("/sequences/next", deps.WorkspaceHandler.PeekNextDocumentNumber)
 						r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).
 							Get("/branch/capabilities", deps.WorkspaceHandler.GetBranchCapabilities)
+						r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin, models.RoleAccountant)).
+							Get("/workspace/settings", deps.WorkspaceHandler.GetWorkspaceSettings)
 						r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).
 							Get("/governance/policy", deps.WorkspaceHandler.GetGovernancePolicy)
 						r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).
@@ -322,6 +324,8 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 							}
 							r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).
 								Put("/branch/capabilities", deps.WorkspaceHandler.SaveBranchCapabilities)
+							r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).
+								Put("/workspace/settings", deps.WorkspaceHandler.UpdateWorkspaceSettings)
 							r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).
 								Delete("/branch/capabilities", deps.WorkspaceHandler.ResetBranchCapabilities)
 							r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner)).

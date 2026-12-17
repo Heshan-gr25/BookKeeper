@@ -1133,3 +1133,62 @@ export function rejectDailyClose(
     },
   );
 }
+
+export type WorkspaceSettingsPayload = {
+  tenant_name: string;
+  short_code: string;
+  legal_name: string;
+  tax_id: string;
+  email: string;
+  phone: string;
+  address: string;
+  city: string;
+  country: string;
+  base_currency: string;
+  fiscal_year_start_month: number;
+  default_payment_terms_days: number;
+  invoice_footer_note: string;
+  bank_payment_instructions: string;
+  show_tax_id_on_invoices: boolean;
+  daily_close_reminder_time: string;
+  low_cash_alert_threshold_lkr: string;
+  require_receipt_for_expenses: boolean;
+};
+
+export type WorkspaceSettingsResponse = {
+  tenant_id: string;
+  tenant_type: "firm" | "business" | "branch" | string;
+  tenant_name: string;
+  domain: string;
+  settings: WorkspaceSettingsPayload;
+};
+
+export function getWorkspaceSettings(
+  accessToken: string,
+  branchId?: string,
+): Promise<WorkspaceSettingsResponse> {
+  return apiFetch<WorkspaceSettingsResponse>(
+    "/api/v1/workspace/settings" + branchQuery(branchId),
+    {
+      authScope: "workspace",
+      accessToken,
+      cache: "no-store",
+    },
+  );
+}
+
+export function updateWorkspaceSettings(
+  accessToken: string,
+  payload: WorkspaceSettingsPayload,
+  branchId?: string,
+): Promise<WorkspaceSettingsResponse> {
+  return apiFetch<WorkspaceSettingsResponse>(
+    "/api/v1/workspace/settings" + branchQuery(branchId),
+    {
+      method: "PUT",
+      authScope: "workspace",
+      accessToken,
+      body: JSON.stringify(payload),
+    },
+  );
+}
