@@ -244,10 +244,23 @@ export function useCreateWorkspaceCustomerMutation(accessToken: string | null) {
 export function useUpdateWorkspaceCustomerMutation(accessToken: string | null) {
   return useWorkspaceWorkflowMutation(
     accessToken,
-    (token, input: { customerId: string; is_active?: boolean; name?: string }) =>
+    (
+      token,
+      input: {
+        customerId: string;
+        is_active?: boolean;
+        name?: string;
+        email?: string;
+        phone?: string;
+        credit_limit?: string;
+      }
+    ) =>
       updateWorkspaceCustomer(token, input.customerId, {
         is_active: input.is_active,
         name: input.name,
+        email: input.email,
+        phone: input.phone,
+        credit_limit: input.credit_limit,
       })
   );
 }

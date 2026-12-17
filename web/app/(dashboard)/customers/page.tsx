@@ -31,16 +31,39 @@ export default function CustomersPage() {
   const { accessToken, user } = useWorkspaceSession();
   const perms = user?.permissions ?? [];
   const canWrite =
-    perms.includes("sales:write") || perms.includes("journal:write");
+    perms.includes("sales:write") ||
+    perms.includes("journal:write") ||
+    perms.includes("customers:manage");
 
   const filters = useLedgerFilters();
   const { offset, search } = filters;
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editingCustomer, setEditingCustomer] = useState<WorkspaceCustomerItem | null>(null);
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [creditLimit, setCreditLimit] = useState("0.00");
+
+  const openCreateModal = () => {
+    setEditingCustomer(null);
+    setCode("");
+    setName("");
+    setEmail("");
+    setPhone("");
+    setCreditLimit("0.00");
+    setDrawerOpen(true);
+  };
+
+  const openEditModal = (item: WorkspaceCustomerItem) => {
+    setEditingCustomer(item);
+    setCode(item.code);
+    setName(item.name);
+    setEmail(item.email ?? "");
+    setPhone(item.phone ?? "");
+    setCreditLimit(item.credit_limit || "0.00");
+    setDrawerOpen(true);
+  };
   const [feedback, setFeedback] = useState<{
     kind: "ok" | "err";
     text: string;
@@ -60,28 +83,40 @@ export default function CustomersPage() {
     enabled: Boolean(accessToken && drawerOpen),
   });
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
     try {
-      await createMutation.mutateAsync({
-        code: "",
-        name: name.trim(),
-        email: email.trim() || undefined,
-        phone: phone.trim() || undefined,
-        credit_limit: creditLimit.trim() || "0.00",
-      });
+      if (editingCustomer) {
+        await updateMutation.mutateAsync({
+          customerId: editingCustomer.id,
+          name: name.trim(),
+          email: email.trim(),
+          phone: phone.trim(),
+          credit_limit: creditLimit.trim() || "0.00",
+        });
+        setFeedback({ kind: "ok", text: `Updated ${name.trim()}.` });
+      } else {
+        await createMutation.mutateAsync({
+          code: "",
+          name: name.trim(),
+          email: email.trim() || undefined,
+          phone: phone.trim() || undefined,
+          credit_limit: creditLimit.trim() || "0.00",
+        });
+        setFeedback({ kind: "ok", text: "Customer created." });
+      }
+      setEditingCustomer(null);
       setCode("");
       setName("");
       setEmail("");
       setPhone("");
       setCreditLimit("0.00");
       setDrawerOpen(false);
-      setFeedback({ kind: "ok", text: "Customer created." });
     } catch (err) {
       setFeedback({
         kind: "err",
-        text: err instanceof Error ? err.message : "Could not create customer.",
+        text: err instanceof Error ? err.message : "Could not save customer.",
       });
     }
   };
@@ -159,18 +194,29 @@ export default function CustomersPage() {
               id: "actions",
               header: "Actions",
               cell: ({ row }: { row: { original: WorkspaceCustomerItem } }) => (
-                <button
-                  type="button"
-                  aria-label={
-                    (row.original.is_active ? "Deactivate " : "Activate ") +
-                    row.original.code
-                  }
-                  disabled={updateMutation.isPending}
-                  onClick={() => handleToggleActive(row.original)}
-                  className="rounded-lg border border-[#d6e2dc] px-2.5 py-1 text-xs font-medium text-[#16261e] hover:bg-[#f5f8f6] disabled:opacity-50"
-                >
-                  {row.original.is_active ? "Deactivate" : "Activate"}
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label={"Edit " + row.original.code}
+                    disabled={updateMutation.isPending}
+                    onClick={() => openEditModal(row.original)}
+                    className="rounded-lg border border-[#d6e2dc] px-2.5 py-1 text-xs font-medium text-[#16261e] hover:border-[#07865e] hover:bg-[#f5f8f6] hover:text-[#07865e] disabled:opacity-50"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={
+                      (row.original.is_active ? "Deactivate " : "Activate ") +
+                      row.original.code
+                    }
+                    disabled={updateMutation.isPending}
+                    onClick={() => handleToggleActive(row.original)}
+                    className="rounded-lg border border-[#d6e2dc] px-2.5 py-1 text-xs font-medium text-[#16261e] hover:bg-[#f5f8f6] disabled:opacity-50"
+                  >
+                    {row.original.is_active ? "Deactivate" : "Activate"}
+                  </button>
+                </div>
               ),
             },
           ]
@@ -237,17 +283,26 @@ export default function CustomersPage() {
 
       <BranchDialog
         open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
-        title="New customer"
-        subtitle="Add a customer profile for invoicing and statements."
+        onClose={() => {
+          setDrawerOpen(false);
+          setEditingCustomer(null);
+        }}
+        title={editingCustomer ? `Edit ${editingCustomer.name}` : "New customer"}
+        subtitle={
+          editingCustomer
+            ? `Update contact details and credit limit for ${editingCustomer.code}.`
+            : "Add a customer profile for invoicing and statements."
+        }
       >
-        <form onSubmit={handleCreate} className="space-y-4">
+        <form onSubmit={handleSave} className="space-y-4">
           {feedback?.kind === "err" && (
             <p role="alert" className="text-sm">
               {feedback.text}
             </p>
           )}
-          <p className="text-xs">Fields marked * are required.</p>
+          <p className="text-xs text-[#6b7d73]">
+            Fields marked * are required. Email and phone number are optional.
+          </p>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <span className="mb-1 block text-xs font-semibold text-[#4a5c53]">
@@ -255,7 +310,7 @@ export default function CustomersPage() {
               </span>
               <div className="flex min-h-10 items-center justify-between gap-2 rounded-xl border border-[#e3ece7] bg-[#f5f8f6] px-3 text-xs text-[#4a5c53]">
                 <span className="font-mono font-semibold text-[#16261e]">
-                  {nextCodeQuery.data?.next_number ?? "Loading..."}
+                  {editingCustomer ? editingCustomer.code : (nextCodeQuery.data?.next_number ?? "Loading...")}
                 </span>
                 <Lock className="h-3.5 w-3.5 shrink-0 text-[#056b4b]" />
               </div>
@@ -298,7 +353,7 @@ export default function CustomersPage() {
                 className="mb-1 block text-xs font-semibold text-[#4a5c53]"
                 htmlFor="email"
               >
-                Email
+                Email <span className="font-normal text-[#829089]">(optional)</span>
               </label>
               <Input
                 id="email"
@@ -313,13 +368,13 @@ export default function CustomersPage() {
                 className="mb-1 block text-xs font-semibold text-[#4a5c53]"
                 htmlFor="phone"
               >
-                Phone
+                Phone number <span className="font-normal text-[#829089]">(optional)</span>
               </label>
               <Input
                 id="phone"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                placeholder="+94 11 234 5678"
+                placeholder="+94 77 123 4567"
               />
             </div>
           </div>
@@ -327,17 +382,24 @@ export default function CustomersPage() {
             <Button
               type="button"
               variant="secondary"
-              onClick={() => setDrawerOpen(false)}
+              onClick={() => {
+                setDrawerOpen(false);
+                setEditingCustomer(null);
+              }}
               className="h-11 sm:h-auto"
             >
               Cancel
             </Button>
             <Button
               type="submit"
-              disabled={createMutation.isPending}
+              disabled={createMutation.isPending || updateMutation.isPending}
               className="h-11 sm:h-auto"
             >
-              {createMutation.isPending ? "Saving..." : "Create customer"}
+              {createMutation.isPending || updateMutation.isPending
+                ? "Saving..."
+                : editingCustomer
+                  ? "Save changes"
+                  : "Create customer"}
             </Button>
           </div>
         </form>
