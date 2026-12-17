@@ -11,6 +11,7 @@ import {
   useCreateWorkspaceTransactionMutation,
   useWorkspaceAccounts,
   useWorkspaceBooks,
+  useWorkspaceCustomers,
   useWorkspaceSubscription,
 } from "@/hooks/use-workspace-queries";
 import { transactionDraftSchema } from "@/lib/validation/schemas";
@@ -33,11 +34,24 @@ export default function NewTransactionPage() {
   const permitted = writableBooks(user);
   const subscription = useWorkspaceSubscription(accessToken);
   const access = getWorkspaceAccessState(subscription.data, subscription.error, subscription.isPending);
-  const canRead = user?.permissions?.some((p) => p === "reports:view" || p === "journal:write");
+  const canRead = Boolean(
+    user?.permissions?.some(
+      (p) =>
+        p === "reports:view" ||
+        p === "journal:write" ||
+        p === "cashbook:write" ||
+        p === "sales:write" ||
+        p === "petty_cash:manage" ||
+        p === "bank:reconcile",
+    ),
+  );
   const lookupToken = canRead && access.canWrite && permitted.length ? accessToken : null;
   const branch = useWorkspaceBooks(lookupToken);
   const allowed = writableBooks(user, branch.data?.books ?? []);
   const accountsQuery = useWorkspaceAccounts(lookupToken, { limit: 200, offset: 0 });
+  const customersQuery = useWorkspaceCustomers(lookupToken, { limit: 200, offset: 0 });
+  const activeCustomers = (customersQuery.data?.customers ?? []).filter((c) => c.is_active);
+  const [selectedCustomerId, setSelectedCustomerId] = useState("");
   const createMutation = useCreateWorkspaceTransactionMutation(accessToken);
   const client = useQueryClient();
   const router = useRouter();
@@ -306,6 +320,44 @@ export default function NewTransactionPage() {
                   </div>
                 </div>
               </div>
+
+              {(bookType === "cash" || bookType === "sales") && (
+                <div>
+                  <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
+                    Customer <span className="font-normal text-[#7c8982]">(optional)</span>
+                  </span>
+                  <CustomSelect
+                    variant="form"
+                    ariaLabel="Customer"
+                    placeholder="Walk-in / General customer"
+                    value={selectedCustomerId}
+                    onChange={(val) => {
+                      setSelectedCustomerId(val);
+                      const cust = activeCustomers.find((c) => c.id === val);
+                      if (cust) {
+                        const current = watch("description").trim();
+                        if (!current) {
+                          setValue(
+                            "description",
+                            bookType === "sales"
+                              ? `Sale to ${cust.name}`
+                              : `Cash sale / receipt — ${cust.name}`,
+                          );
+                        } else if (!current.includes(cust.name)) {
+                          setValue("description", `${current} — ${cust.name}`);
+                        }
+                      }
+                    }}
+                    options={[
+                      { value: "", label: "Walk-in / General customer" },
+                      ...activeCustomers.map((c) => ({
+                        value: c.id,
+                        label: `${c.name}${c.phone ? ` · ${c.phone}` : ""}`,
+                      })),
+                    ]}
+                  />
+                </div>
+              )}
 
               <div>
                 <label htmlFor="description" className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">

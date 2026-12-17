@@ -767,6 +767,8 @@ func (r *WorkspaceRepository) TransitionInvoiceStatus(
 	var updated models.WorkspaceInvoice
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		var actorID uuid.UUID
+		var prevStatus string
+		_ = tx.QueryRow(ctx, `SELECT status FROM invoices WHERE id = $1 AND tenant_id = $2`, invoiceID, tenantID).Scan(&prevStatus)
 		err := tx.QueryRow(ctx, `
 			UPDATE invoices i
 			SET status = $3, updated_at = NOW()
@@ -784,8 +786,9 @@ func (r *WorkspaceRepository) TransitionInvoiceStatus(
 			return err
 		}
 
-		// Auto-post balanced Sales Journal entry when an invoice is issued/sent.
-		if toStatus == "sent" {
+		// Auto-post balanced Sales Journal entry when an invoice is issued/sent,
+		// or auto-reverse when a previously sent invoice is cancelled.
+		if toStatus == "sent" || (toStatus == "cancelled" && prevStatus == "sent") {
 			var salesBookID, arAccountID, revAccountID uuid.UUID
 			_ = tx.QueryRow(ctx, `
 				SELECT id FROM accounting_books
@@ -810,7 +813,15 @@ func (r *WorkspaceRepository) TransitionInvoiceStatus(
 			_, _ = fmt.Sscanf(updated.TotalAmount, "%f", &amt)
 
 			if salesBookID != uuid.Nil && arAccountID != uuid.Nil && revAccountID != uuid.Nil && arAccountID != revAccountID && amt > 0 {
+				isReversal := toStatus == "cancelled"
+				debitAcc, creditAcc := arAccountID, revAccountID
 				desc := fmt.Sprintf("Sales invoice %s — %s", updated.InvoiceNumber, updated.CustomerName)
+				batch := "INV-" + updated.InvoiceNumber
+				if isReversal {
+					debitAcc, creditAcc = revAccountID, arAccountID
+					desc = fmt.Sprintf("Reversal of cancelled invoice %s — %s", updated.InvoiceNumber, updated.CustomerName)
+					batch = "REV-" + updated.InvoiceNumber
+				}
 				var journalID uuid.UUID
 				if err := tx.QueryRow(ctx, `
 					INSERT INTO journal_entries (tenant_id, book_id, entry_date, reference, description, state, created_by)
@@ -825,12 +836,11 @@ func (r *WorkspaceRepository) TransitionInvoiceStatus(
 					INSERT INTO journal_line_items (tenant_id, journal_entry_id, account_id, amount, debit_credit, description, sort_order)
 					VALUES ($1, $2, $3, $4::numeric(15,2), 'debit', $5, 0),
 					       ($1, $2, $6, $4::numeric(15,2), 'credit', $5, 1)`,
-					tenantID, journalID, arAccountID, updated.TotalAmount, desc, revAccountID,
+					tenantID, journalID, debitAcc, updated.TotalAmount, desc, creditAcc,
 				); err != nil {
 					return err
 				}
 
-				batch := "INV-" + updated.InvoiceNumber
 				if _, err := tx.Exec(ctx, `
 					INSERT INTO transactions (tenant_id, journal_entry_id, transaction_date, batch_number, reference, description)
 					VALUES ($1, $2, $3::date, $4, $5, $6)`,
@@ -881,7 +891,8 @@ func (r *WorkspaceRepository) TransitionInvoiceStatus(
 	return &updated, nil
 }
 
-// RecordInvoicePayment updates an invoice's paid_amount and status atomically.
+// RecordInvoicePayment updates an invoice's paid_amount and status atomically
+// and posts the corresponding Cash Book receipt (Dr Cash on Hand / Cr Accounts Receivable).
 func (r *WorkspaceRepository) RecordInvoicePayment(
 	ctx context.Context,
 	tenantID, invoiceID uuid.UUID,
@@ -889,6 +900,7 @@ func (r *WorkspaceRepository) RecordInvoicePayment(
 ) (*models.WorkspaceInvoice, error) {
 	var updated models.WorkspaceInvoice
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var actorID uuid.UUID
 		err := tx.QueryRow(ctx, `
 			UPDATE invoices i
 			SET paid_amount = i.paid_amount + $3::numeric(15,2),
@@ -902,14 +914,105 @@ func (r *WorkspaceRepository) RecordInvoicePayment(
 			  AND i.status IN ('sent', 'partial')
 			  AND i.paid_amount + $3::numeric(15,2) <= i.total_amount
 			RETURNING i.id, i.invoice_number, c.name, to_char(i.invoice_date,'YYYY-MM-DD'), to_char(i.due_date,'YYYY-MM-DD'),
-			          i.status, i.total_amount::text, i.paid_amount::text, (i.total_amount - i.paid_amount)::text`,
+			          i.status, i.total_amount::text, i.paid_amount::text, (i.total_amount - i.paid_amount)::text, i.created_by`,
 			invoiceID, tenantID, amount,
 		).Scan(&updated.ID, &updated.InvoiceNumber, &updated.CustomerName, &updated.InvoiceDate, &updated.DueDate,
-			&updated.Status, &updated.TotalAmount, &updated.PaidAmount, &updated.Outstanding)
+			&updated.Status, &updated.TotalAmount, &updated.PaidAmount, &updated.Outstanding, &actorID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errors.New("invoice is not payable or payment exceeds outstanding balance")
 		}
-		return err
+		if err != nil {
+			return err
+		}
+
+		// Auto-post Cash Book receipt (Dr Cash on Hand / Cr Accounts Receivable).
+		var cashBookID, cashAccountID, arAccountID uuid.UUID
+		_ = tx.QueryRow(ctx, `
+			SELECT id FROM accounting_books
+			WHERE tenant_id = $1 AND book_type = 'cash' AND is_active = TRUE
+			LIMIT 1`, tenantID).Scan(&cashBookID)
+
+		_ = tx.QueryRow(ctx, `
+			SELECT a.id FROM accounts a
+			JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
+			WHERE a.tenant_id = $1 AND a.is_active = TRUE AND c.type = 'asset'
+			ORDER BY CASE WHEN LOWER(a.name) LIKE '%cash on hand%' THEN 0 WHEN LOWER(a.name) LIKE '%cash%' THEN 1 ELSE 2 END, a.created_at ASC
+			LIMIT 1`, tenantID).Scan(&cashAccountID)
+
+		_ = tx.QueryRow(ctx, `
+			SELECT a.id FROM accounts a
+			JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
+			WHERE a.tenant_id = $1 AND a.is_active = TRUE AND c.type = 'asset'
+			ORDER BY CASE WHEN LOWER(a.name) LIKE '%receivable%' THEN 0 WHEN c.code LIKE '12%' THEN 1 ELSE 2 END, a.created_at ASC
+			LIMIT 1`, tenantID).Scan(&arAccountID)
+
+		var payAmt float64
+		_, _ = fmt.Sscanf(amount, "%f", &payAmt)
+
+		if cashBookID != uuid.Nil && cashAccountID != uuid.Nil && arAccountID != uuid.Nil && cashAccountID != arAccountID && payAmt > 0 {
+			desc := fmt.Sprintf("Payment received for %s — %s", updated.InvoiceNumber, updated.CustomerName)
+			var journalID uuid.UUID
+			if err := tx.QueryRow(ctx, `
+				INSERT INTO journal_entries (tenant_id, book_id, entry_date, reference, description, state, created_by)
+				VALUES ($1, $2, CURRENT_DATE, $3, $4, 'draft', $5)
+				RETURNING id`,
+				tenantID, cashBookID, updated.InvoiceNumber, desc, actorID,
+			).Scan(&journalID); err != nil {
+				return err
+			}
+
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO journal_line_items (tenant_id, journal_entry_id, account_id, amount, debit_credit, description, sort_order)
+				VALUES ($1, $2, $3, $4::numeric(15,2), 'debit', $5, 0),
+				       ($1, $2, $6, $4::numeric(15,2), 'credit', $5, 1)`,
+				tenantID, journalID, cashAccountID, amount, desc, arAccountID,
+			); err != nil {
+				return err
+			}
+
+			batch := "RCPT-" + updated.InvoiceNumber + "-" + uuid.New().String()[:4]
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO transactions (tenant_id, journal_entry_id, transaction_date, batch_number, reference, description)
+				VALUES ($1, $2, CURRENT_DATE, $3, $4, $5)`,
+				tenantID, journalID, batch, updated.InvoiceNumber, desc,
+			); err != nil {
+				return err
+			}
+
+			var requireApproval bool = false
+			_ = tx.QueryRow(ctx, `
+				SELECT require_journal_approval FROM branch_workflow_settings WHERE tenant_id = $1`,
+				tenantID,
+			).Scan(&requireApproval)
+
+			var approvalThreshold float64 = 1000000.00
+			_ = tx.QueryRow(ctx, `
+				WITH RECURSIVE chain AS (
+					SELECT id, parent_id, 0 AS depth FROM tenants WHERE id = $1
+					UNION ALL
+					SELECT t.id, t.parent_id, c.depth + 1 FROM tenants t INNER JOIN chain c ON t.id = c.parent_id
+				)
+				SELECT gp.approval_threshold_lkr::float8
+				FROM chain c JOIN governance_policies gp ON gp.tenant_id = c.id
+				ORDER BY c.depth ASC LIMIT 1`, tenantID).Scan(&approvalThreshold)
+
+			if !requireApproval && payAmt < approvalThreshold {
+				if _, err := tx.Exec(ctx, `
+					UPDATE journal_entries
+					SET state = 'posted', posted_by = $3, posted_at = NOW(), updated_at = NOW()
+					WHERE id = $1 AND tenant_id = $2 AND state = 'draft'`,
+					journalID, tenantID, actorID,
+				); err != nil {
+					return err
+				}
+			} else {
+				req := &models.ApprovalRequest{}
+				if err := submitJournalApprovalTx(ctx, tx, tenantID, journalID, actorID, req, nil); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err

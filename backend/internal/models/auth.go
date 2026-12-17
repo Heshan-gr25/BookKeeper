@@ -102,7 +102,7 @@ var rolePermissions = map[string][]string{
 		PermAuditView, PermSettingsManage,
 	},
 	RoleAccountant: {
-		PermJournalWrite, PermJournalApprove, PermJournalReverse, PermAccountsManage,
+		PermJournalWrite, PermJournalApprove, PermJournalPost, PermJournalReverse, PermAccountsManage,
 		PermCashBookWrite, PermSalesWrite, PermCustomersManage,
 		PermSuppliersManage, PermBillsWrite, PermBillsPay,
 		PermInvoicesCancel, PermInvoicesPayment, PermBankReconcile, PermBankChequeIssue, PermBankStmtImport,

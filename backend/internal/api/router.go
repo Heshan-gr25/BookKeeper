@@ -298,7 +298,7 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 						r.Use(deps.AuthHandler.ApprovalBranch)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite, models.PermCashBookWrite, models.PermSalesWrite)).
 							Get("/books", deps.WorkspaceHandler.ListBooks)
-						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite)).
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite, models.PermCashBookWrite, models.PermSalesWrite, models.PermPettyCashManage, models.PermBankReconcile, models.PermInvoicesPayment)).
 							Get("/accounts", deps.WorkspaceHandler.ListAccounts)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite, models.PermJournalApprove)).
 							Get("/journals", deps.WorkspaceHandler.ListJournals)
@@ -328,7 +328,7 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 							Get("/bank/reconciliation", deps.WorkspaceHandler.GetBankReconciliation)
 						r.With(middleware.RequireAnyPermission(models.PermCashBookWrite, models.PermReportsView, models.PermJournalWrite)).
 							Get("/daily-close", deps.WorkspaceHandler.GetDailyCloseSummary)
-						r.With(middleware.RequireAnyPermission(models.PermSalesWrite, models.PermJournalWrite, models.PermReportsView)).
+						r.With(middleware.RequireAnyPermission(models.PermSalesWrite, models.PermJournalWrite, models.PermReportsView, models.PermInvoicesPayment, models.PermCashBookWrite)).
 							Get("/sequences/next", deps.WorkspaceHandler.PeekNextDocumentNumber)
 						r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).
 							Get("/branch/capabilities", deps.WorkspaceHandler.GetBranchCapabilities)
