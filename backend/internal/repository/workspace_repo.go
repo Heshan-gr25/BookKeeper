@@ -2222,65 +2222,51 @@ func (r *WorkspaceRepository) GetARAgingReport(ctx context.Context, tenantID uui
 	return report, err
 }
 
-func queryDailyCashMetrics(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, closeDate string) (opening, inflows, outflows, tolerance float64, unposted int, err error) {
-	tolerance = 500.00
-	_ = tx.QueryRow(ctx, `
-		WITH RECURSIVE chain AS (
-			SELECT id, parent_id, 0 AS depth FROM tenants WHERE id = $1
-			UNION ALL
-			SELECT t.id, t.parent_id, c.depth + 1 FROM tenants t INNER JOIN chain c ON t.id = c.parent_id
-		)
-		SELECT gp.cash_variance_tolerance_lkr::float8
-		FROM chain c JOIN governance_policies gp ON gp.tenant_id = c.id
-		ORDER BY c.depth ASC LIMIT 1`, tenantID).Scan(&tolerance)
-
-	_ = tx.QueryRow(ctx, `
-		SELECT COALESCE((
-			SELECT SUM(a.opening_balance)
-			FROM accounts a
-			JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
-			WHERE a.tenant_id = $1 AND c.type = 'asset'
-			  AND LOWER(a.name) LIKE '%cash%' AND LOWER(a.name) NOT LIKE '%petty%'
-		), 0)::float8 + COALESCE(SUM(CASE WHEN jli.debit_credit = 'debit' THEN jli.amount ELSE -jli.amount END), 0)::float8
-		FROM journal_entries je
-		JOIN accounting_books b ON b.id = je.book_id
-		JOIN journal_line_items jli ON jli.journal_entry_id = je.id
-		JOIN accounts a ON a.id = jli.account_id AND a.tenant_id = je.tenant_id
-		JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = je.tenant_id
-		WHERE je.tenant_id = $1 AND je.state = 'posted' AND je.entry_date < $2::date
-		  AND c.type = 'asset' AND LOWER(a.name) LIKE '%cash%' AND LOWER(a.name) NOT LIKE '%petty%'`,
-		tenantID, closeDate,
-	).Scan(&opening)
-
-	_ = tx.QueryRow(ctx, `
-		SELECT
-			COALESCE(SUM(CASE WHEN jli.debit_credit = 'debit' THEN jli.amount ELSE 0 END), 0)::float8,
-			COALESCE(SUM(CASE WHEN jli.debit_credit = 'credit' THEN jli.amount ELSE 0 END), 0)::float8
-		FROM journal_entries je
-		JOIN accounting_books b ON b.id = je.book_id
-		JOIN journal_line_items jli ON jli.journal_entry_id = je.id
-		JOIN accounts a ON a.id = jli.account_id AND a.tenant_id = je.tenant_id
-		JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = je.tenant_id
-		WHERE je.tenant_id = $1 AND je.state = 'posted' AND je.entry_date = $2::date
-		  AND c.type = 'asset' AND LOWER(a.name) LIKE '%cash%' AND LOWER(a.name) NOT LIKE '%petty%'`,
-		tenantID, closeDate,
-	).Scan(&inflows, &outflows)
-
-	_ = tx.QueryRow(ctx, `
-		SELECT COUNT(*)
-		FROM journal_entries je
-		JOIN accounting_books b ON b.id = je.book_id
-		WHERE je.tenant_id = $1 AND b.book_type = 'cash' AND je.state IN ('draft', 'pending_approval', 'approved') AND je.entry_date = $2::date`,
-		tenantID, closeDate,
-	).Scan(&unposted)
-
-	return opening, inflows, outflows, tolerance, unposted, nil
+// Daily drawer metrics keep operational starting cash separate from ledger assets.
+func queryDailyCashMetrics(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, closeDate string) (opening, inflows, outflows, tolerance decimal.Decimal, unposted int, err error) {
+	tolerance = decimal.NewFromInt(500)
+	openingSummary, err := cashOpeningSummary(ctx, tx, tenantID, closeDate)
+	if err != nil {
+		return opening, inflows, outflows, tolerance, unposted, err
+	}
+	opening, err = decimal.NewFromString(openingSummary.ExpectedCash)
+	if err != nil {
+		return opening, inflows, outflows, tolerance, unposted, err
+	}
+	if openingSummary.Current != nil && openingSummary.Current.Status != "rejected" {
+		opening, err = decimal.NewFromString(openingSummary.Current.CountedCash)
+		if err != nil {
+			return opening, inflows, outflows, tolerance, unposted, err
+		}
+	}
+	err = tx.QueryRow(ctx, `WITH RECURSIVE chain AS (
+        SELECT id,parent_id,0 AS depth FROM tenants WHERE id=$1
+        UNION ALL SELECT t.id,t.parent_id,c.depth+1 FROM tenants t JOIN chain c ON t.id=c.parent_id
+    ) SELECT COALESCE((SELECT gp.cash_variance_tolerance_lkr FROM chain c JOIN governance_policies gp ON gp.tenant_id=c.id ORDER BY c.depth LIMIT 1),500)`, tenantID).Scan(&tolerance)
+	if err != nil {
+		return opening, inflows, outflows, tolerance, unposted, err
+	}
+	err = tx.QueryRow(ctx, `SELECT
+        COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit='debit'),0),
+        COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit='credit'),0)
+        FROM journal_entries j
+        JOIN journal_line_items l ON l.journal_entry_id=j.id AND l.tenant_id=j.tenant_id
+        JOIN accounts a ON a.id=l.account_id AND a.tenant_id=j.tenant_id
+        JOIN chart_of_accounts c ON c.id=a.chart_account_id AND c.tenant_id=a.tenant_id
+        WHERE j.tenant_id=$1 AND j.state='posted' AND j.entry_date=$2::date
+          AND c.type='asset' AND lower(a.name) LIKE '%cash%' AND lower(a.name) NOT LIKE '%petty%'`, tenantID, closeDate).Scan(&inflows, &outflows)
+	if err != nil {
+		return opening, inflows, outflows, tolerance, unposted, err
+	}
+	err = tx.QueryRow(ctx, `SELECT COUNT(*) FROM journal_entries j JOIN accounting_books b ON b.id=j.book_id AND b.tenant_id=j.tenant_id
+        WHERE j.tenant_id=$1 AND b.book_type='cash' AND j.state IN ('draft','pending_approval','approved') AND j.entry_date=$2::date`, tenantID, closeDate).Scan(&unposted)
+	return
 }
 
 // GetDailyCloseSummary loads expected cash, tolerance, current close, and recent history for a date.
 func (r *WorkspaceRepository) GetDailyCloseSummary(ctx context.Context, tenantID uuid.UUID, closeDate string) (*models.DailyCloseSummary, error) {
 	if strings.TrimSpace(closeDate) == "" {
-		closeDate = time.Now().Format("2006-01-02")
+		closeDate = models.ColomboBusinessDate(time.Now())
 	}
 	summary := &models.DailyCloseSummary{
 		CloseDate: closeDate,
@@ -2291,11 +2277,20 @@ func (r *WorkspaceRepository) GetDailyCloseSummary(ctx context.Context, tenantID
 		if err != nil {
 			return err
 		}
-		expected := opening + inflows - outflows
-		summary.OpeningCash = fmt.Sprintf("%.2f", opening)
-		summary.CashInflows = fmt.Sprintf("%.2f", inflows)
-		summary.CashOutflows = fmt.Sprintf("%.2f", outflows)
-		summary.ExpectedCash = fmt.Sprintf("%.2f", expected)
+		expected := opening.Add(inflows).Sub(outflows)
+		summary.OpeningCash = opening.StringFixed(2)
+		summary.CashInflows = inflows.StringFixed(2)
+		summary.CashOutflows = outflows.StringFixed(2)
+		summary.ExpectedCash = expected.StringFixed(2)
+		openingContext, err := cashOpeningSummary(ctx, tx, tenantID, closeDate)
+		if err != nil {
+			return err
+		}
+		summary.OpeningSource = "ledger"
+		if openingContext.Current != nil && openingContext.Current.Status != "rejected" {
+			summary.OpeningSource = "drawer"
+		}
+
 		if err := tx.QueryRow(ctx, `
 			WITH cash_entries AS (
 				SELECT j.id,
@@ -2317,7 +2312,7 @@ func (r *WorkspaceRepository) GetDailyCloseSummary(ctx context.Context, tenantID
 		).Scan(&summary.NetCashMovement, &summary.CashReceiptCount, &summary.CashPaymentCount); err != nil {
 			return err
 		}
-		summary.ToleranceLKR = fmt.Sprintf("%.2f", tolerance)
+		summary.ToleranceLKR = tolerance.StringFixed(2)
 		summary.UnpostedCount = unposted
 		if err := tx.QueryRow(ctx, `
 			WITH petty_accounts AS (
@@ -2370,6 +2365,11 @@ func (r *WorkspaceRepository) GetDailyCloseSummary(ctx context.Context, tenantID
 			if item.CloseDate == closeDate {
 				copyItem := item
 				summary.CurrentClose = &copyItem
+				if item.Status == "closed" || item.Status == "pending_approval" {
+					summary.OpeningCash, summary.CashInflows, summary.CashOutflows, summary.ExpectedCash = item.OpeningCash, item.CashInflows, item.CashOutflows, item.ExpectedCash
+					summary.ToleranceLKR = item.ToleranceLKR
+					summary.OpeningSource = "closed_snapshot"
+				}
 			}
 		}
 		return rows.Err()
@@ -2384,7 +2384,7 @@ func (r *WorkspaceRepository) SubmitDailyClose(
 	in models.SubmitDailyCloseInput,
 ) (*models.DailyCashClose, error) {
 	if strings.TrimSpace(in.CloseDate) == "" {
-		in.CloseDate = time.Now().Format("2006-01-02")
+		in.CloseDate = models.ColomboBusinessDate(time.Now())
 	}
 	var created models.DailyCashClose
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -2398,30 +2398,22 @@ func (r *WorkspaceRepository) SubmitDailyClose(
 		if pendingReceipts {
 			return ErrReceiptDayLocked
 		}
-		var unresolvedOpening bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM daily_cash_openings WHERE tenant_id=$1 AND open_date=$2::date AND status <> 'confirmed')`, tenantID, in.CloseDate).Scan(&unresolvedOpening); err != nil {
-			return err
-		}
-		if unresolvedOpening {
-			return ErrCashOpeningUnresolved
-		}
 		opening, inflows, outflows, tolerance, _, err := queryDailyCashMetrics(ctx, tx, tenantID, in.CloseDate)
 		if err != nil {
 			return err
 		}
-		expected := opening + inflows - outflows
-		var counted float64
-		_, _ = fmt.Sscanf(in.CountedCash, "%f", &counted)
-		variance := counted - expected
-		absVar := variance
-		if absVar < 0 {
-			absVar = -absVar
+		expected := opening.Add(inflows).Sub(outflows)
+		counted, err := decimal.NewFromString(in.CountedCash)
+		if err != nil || counted.IsNegative() || !counted.Equal(counted.Round(2)) {
+			return models.ErrInvalidJournalEntry
 		}
+		variance := counted.Sub(expected)
+		absVar := variance.Abs()
 
 		status := "closed"
-		if absVar > tolerance {
+		if absVar.GreaterThan(tolerance) {
 			if strings.TrimSpace(in.Notes) == "" {
-				return fmt.Errorf("variance of LKR %.2f exceeds tolerance of LKR %.2f; an explanation note is required", absVar, tolerance)
+				return fmt.Errorf("variance of LKR %s exceeds tolerance of LKR %s; an explanation note is required", absVar.StringFixed(2), tolerance.StringFixed(2))
 			}
 			status = "pending_approval"
 		}
@@ -2452,9 +2444,9 @@ func (r *WorkspaceRepository) SubmitDailyClose(
 			          expected_cash::text, counted_cash::text, variance::text,
 			          tolerance_lkr::text, status, notes, closed_by, approved_by, to_char(created_at,'YYYY-MM-DD HH24:MI')`,
 			tenantID, in.CloseDate,
-			fmt.Sprintf("%.2f", opening), fmt.Sprintf("%.2f", inflows), fmt.Sprintf("%.2f", outflows),
-			fmt.Sprintf("%.2f", expected), fmt.Sprintf("%.2f", counted), fmt.Sprintf("%.2f", variance),
-			fmt.Sprintf("%.2f", tolerance), status, strings.TrimSpace(in.Notes), actorID,
+			opening.StringFixed(2), inflows.StringFixed(2), outflows.StringFixed(2),
+			expected.StringFixed(2), counted.StringFixed(2), variance.StringFixed(2),
+			tolerance.StringFixed(2), status, strings.TrimSpace(in.Notes), actorID,
 		).Scan(
 			&created.ID, &created.TenantID, &created.CloseDate,
 			&created.OpeningCash, &created.CashInflows, &created.CashOutflows,

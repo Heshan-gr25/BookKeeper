@@ -1,5 +1,7 @@
 # Daily Cash Opening Implementation Plan
 
+> Superseded for daily drawer behavior by [Daily drawer opening correction](daily-drawer-opening.md): the owner clarified that the varying starting amount is existing business cash, requires no routine approval, and supplies the day's operational drawer opening. Retain this document as implementation history.
+
 > **For agentic workers:** Execute this plan task by task using executing-plans. The owner requested planning followed by development in this session.
 
 **Goal:** Let staff enter a varying physical cash amount at the start of every day and retain an audited, reviewed opening record.

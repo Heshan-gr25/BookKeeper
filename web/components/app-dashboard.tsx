@@ -1,5 +1,7 @@
 "use client";
 
+import { colomboBusinessDate } from "@/lib/cash-opening";
+
 import {
   Activity,
   AlertTriangle,
@@ -488,10 +490,12 @@ export default function AppDashboard() {
   const isPlatformRole = role === "Product Owner" || role === "Firm Administrator" || role === "Business Owner";
   const isCashier = role === "Cashier";
   const isSalesperson = role === "Salesperson";
+  const drawerDate = colomboBusinessDate();
+  const canReadDrawer = authUser?.permissions?.some((permission) => ["cashbook:write", "reports:view", "journal:write"].includes(permission)) ?? false;
   const cashierSummaryQuery = useQuery({
-    queryKey: ["workspace", "cashier-dashboard", authUser?.tenant_id, authUser?.id, refreshVersion],
-    queryFn: () => getDailyCloseSummary(accessToken!, toLocalDateInputValue(new Date())),
-    enabled: Boolean(isCashier && accessToken),
+    queryKey: ["workspace", "cashier-dashboard", authUser?.tenant_id, authUser?.id, drawerDate, refreshVersion],
+    queryFn: () => getDailyCloseSummary(accessToken!, drawerDate),
+    enabled: Boolean(!isPlatformRole && canReadDrawer && accessToken),
     refetchInterval: 30_000,
     refetchOnWindowFocus: true,
   });
@@ -1550,7 +1554,7 @@ export default function AppDashboard() {
                   </>
                 ) : (
                   <>
-                      <MetricCard label="Cash & bank" amount={money(cashOnHand + liveCashNet + accounts.reduce((s, a) => s + a.balance, 0))} change={`Across ${accounts.length + (cashOnHand + liveCashNet > 0 ? 1 : 0)} accounts`} icon={Wallet} iconTone="mint" comparison={{ currentValue: cashOnHand + liveCashNet + accounts.reduce((s, a) => s + a.balance, 0) }} />
+                      <MetricCard label="Cash drawer" amount={!canReadDrawer ? "Unavailable" : cashierSummaryQuery.isPending ? "Loading?" : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data.expected_cash)} change={cashierSummaryQuery.data?.opening_source === "drawer" ? "Today?s opening + receipts ? payments" : "No daily opening ? accounting fallback"} icon={Wallet} iconTone="mint" />
                       <MetricCard label="Outstanding invoices" amount={money(outstandingTotal)} change={`${invoiceCount} total invoices`} icon={FileText} iconTone="lavender" />
                       <MetricCard label="Sales total" amount={money(Math.max(salesTotal, totalIncome))} change="Billed & counter sales" icon={CreditCard} iconTone="peach" />
                       <MetricCard label="Petty cash" amount={money(pettyCashBalance + livePettyNet)} change="Branch petty fund" icon={Activity} iconTone="rose" />
@@ -1760,6 +1764,14 @@ export default function AppDashboard() {
                     </div>
                   ) : accounts.length > 0 ? (
                     <div className="account-list">
+                      {canReadDrawer && !isPlatformRole && (
+                        <div className="account-item featured">
+                          <div className="account-icon"><Wallet size={18} /></div>
+                          <div className="account-copy"><strong>Cash drawer ? today</strong><span>{drawerDate}</span></div>
+                          <div className="account-balance"><strong>{cashierSummaryQuery.isPending ? "Loading?" : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data.expected_cash)}</strong><span>Daily opening + posted movement</span></div>
+                          <button className="account-menu" type="button" aria-label="Open daily drawer summary" onClick={() => router.push("/daily-close")}><ArrowRight size={16} /></button>
+                        </div>
+                      )}
                       {accounts.map(({ name, number, balance, tone, icon: Icon }) => (
                         <div className={`account-item ${tone}`} key={`${number}-${name}`}>
                           <div className="account-icon"><Icon size={18} /></div>
@@ -1769,7 +1781,7 @@ export default function AppDashboard() {
                           </div>
                           <div className="account-balance">
                             <strong>{money(balance)}</strong>
-                            <span>Available balance</span>
+                            <span>Account opening balance</span>
                           </div>
                           <button className="account-menu" type="button" aria-label={`Open ${name} details`} onClick={() => showPage(name.toLowerCase().includes("petty") ? "Petty cash" : "Bank book")}>
                             <MoreHorizontal size={16} />

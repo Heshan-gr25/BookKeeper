@@ -400,6 +400,7 @@ type DailyCashClose struct {
 
 // DailyCloseSummary is the payload for GET /api/v1/daily-close?date=YYYY-MM-DD.
 type DailyCloseSummary struct {
+	OpeningSource    string           `json:"opening_source"`
 	CloseDate        string           `json:"close_date"`
 	OpeningCash      string           `json:"opening_cash"`
 	CashInflows      string           `json:"cash_inflows"`

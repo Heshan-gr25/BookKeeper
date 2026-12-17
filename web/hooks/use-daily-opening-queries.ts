@@ -12,9 +12,9 @@ export function useDailyCashOpening(token: string | null, tenantID: string | und
   });
 }
 
-export function useDailyCashOpeningMutations(token: string | null, tenantID: string | undefined) {
+export function useDailyCashOpeningMutations(token: string | null, _tenantID: string | undefined) {
   const client = useQueryClient();
-  const invalidate = () => client.invalidateQueries({ queryKey: ["workspace", "daily-opening", tenantID] });
+  const invalidate = () => client.invalidateQueries({ queryKey: ["workspace"] });
   const submit = useMutation({
     mutationFn: (payload: SubmitDailyCashOpeningPayload) => {
       if (!token) throw new Error("Sign in to start the day");

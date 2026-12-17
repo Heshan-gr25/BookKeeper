@@ -110,12 +110,6 @@ func (r *WorkspaceRepository) SubmitDailyCashOpening(ctx context.Context, tenant
 		}
 		variance := counted.Sub(expected)
 		status := "confirmed"
-		if !variance.IsZero() {
-			if in.Notes == "" {
-				return ErrCashOpeningNoteRequired
-			}
-			status = "pending_approval"
-		}
 		out, err = scanCashOpening(tx.QueryRow(ctx, `INSERT INTO daily_cash_openings (tenant_id,open_date,expected_cash,counted_cash,variance,status,notes,opened_by)
    VALUES ($1,$2::date,$3::numeric,$4::numeric,$5::numeric,$6,$7,$8)
    ON CONFLICT (tenant_id,open_date) DO UPDATE SET expected_cash=EXCLUDED.expected_cash,counted_cash=EXCLUDED.counted_cash,variance=EXCLUDED.variance,status=EXCLUDED.status,notes=EXCLUDED.notes,opened_by=EXCLUDED.opened_by,reviewed_by=NULL,reviewed_at=NULL,created_at=NOW()
