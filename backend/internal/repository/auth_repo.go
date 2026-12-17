@@ -347,6 +347,9 @@ func (r *AuthRepository) VerifyAccessIdentity(ctx context.Context, userID, tenan
 				var perm string
 				var granted bool
 				if scanErr := rows.Scan(&perm, &granted); scanErr == nil {
+					if perm == models.PermAuditView && !models.HasPermission(identity.Role, perm) {
+						continue
+					}
 					if granted {
 						permSet[perm] = true
 					} else {

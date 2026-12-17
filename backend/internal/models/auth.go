@@ -106,7 +106,7 @@ var rolePermissions = map[string][]string{
 		PermCashBookWrite, PermSalesWrite, PermCustomersManage,
 		PermSuppliersManage, PermBillsWrite, PermBillsPay,
 		PermInvoicesCancel, PermInvoicesPayment, PermBankReconcile, PermBankChequeIssue, PermBankStmtImport,
-		PermPettyCashManage, PermReportsView, PermReportsExport, PermAuditView,
+		PermPettyCashManage, PermReportsView, PermReportsExport,
 	},
 	RoleCashier: {
 		PermCashBookWrite, PermCustomersManage, PermInvoicesPayment, PermPettyCashManage,
@@ -115,7 +115,7 @@ var rolePermissions = map[string][]string{
 		PermSalesWrite, PermCustomersManage, PermInvoicesPayment, PermCashBookWrite,
 	},
 	RoleViewer: {
-		PermReportsView, PermAuditView,
+		PermReportsView,
 	},
 }
 
