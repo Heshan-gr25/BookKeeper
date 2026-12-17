@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { CashLedgerReconciliation } from "@/components/branch/cash-ledger-reconciliation";
 import {
   AlertTriangle,
   ArrowDownLeft,
@@ -389,6 +390,7 @@ export default function ReportsPage() {
         </div>
       </div>
 
+      {(tab === "trial-balance" || tab === "balance-sheet") && <CashLedgerReconciliation date={toDate} />}
       {/* Dynamic 3-Card KPI Stat Row */}
       {tab === "trial-balance" && tbQuery.data && (
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">

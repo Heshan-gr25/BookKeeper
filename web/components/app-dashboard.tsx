@@ -47,8 +47,8 @@ import {
 } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
-import { createWorkspaceTenant, getDailyCloseSummary, submitBranchPayment, setWorkspaceTenantStatus } from "@/lib/api/workspace";
+import { useDailyCloseSummary } from "@/hooks/use-daily-close-queries";
+import { createWorkspaceTenant, submitBranchPayment, setWorkspaceTenantStatus } from "@/lib/api/workspace";
 import { signOutAfterRevocation } from "@/lib/api/auth";
 import {
   type ApiRole,
@@ -492,13 +492,7 @@ export default function AppDashboard() {
   const isSalesperson = role === "Salesperson";
   const drawerDate = colomboBusinessDate();
   const canReadDrawer = authUser?.permissions?.some((permission) => ["cashbook:write", "reports:view", "journal:write"].includes(permission)) ?? false;
-  const cashierSummaryQuery = useQuery({
-    queryKey: ["workspace", "cashier-dashboard", authUser?.tenant_id, authUser?.id, drawerDate, refreshVersion],
-    queryFn: () => getDailyCloseSummary(accessToken!, drawerDate),
-    enabled: Boolean(!isPlatformRole && canReadDrawer && accessToken),
-    refetchInterval: 30_000,
-    refetchOnWindowFocus: true,
-  });
+  const cashierSummaryQuery = useDailyCloseSummary(accessToken, authTenant?.id ?? authUser?.tenant_id, drawerDate, !isPlatformRole && canReadDrawer);
   const workspaceAccessState = getWorkspaceAccessState(
     liveSubscription,
     liveSubscriptionError,
@@ -1518,21 +1512,21 @@ export default function AppDashboard() {
                   <>
                     <MetricCard
                       label="Cash Book"
-                      amount={cashierSummaryQuery.isPending ? "Loading…" : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data.expected_cash)}
+                      amount={cashierSummaryQuery.isPending ? "Loading…" : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data?.expected_cash)}
                       change="Expected cash · today"
                       icon={Wallet}
                       iconTone="mint"
                     />
                     <MetricCard
                       label="Receipts"
-                      amount={cashierSummaryQuery.isPending ? "Loading…" : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data.cash_inflows)}
+                      amount={cashierSummaryQuery.isPending ? "Loading…" : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data?.cash_inflows)}
                       change="Posted cash receipts · today"
                       icon={ArrowDownLeft}
                       iconTone="lavender"
                     />
                     <MetricCard
                       label="Petty cash"
-                      amount={cashierSummaryQuery.isPending ? "Loading…" : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data.petty_cash_balance)}
+                      amount={cashierSummaryQuery.isPending ? "Loading…" : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data?.petty_cash_balance)}
                       change="Posted petty cash balance"
                       icon={ArrowUpRight}
                       iconTone="peach"
@@ -1554,7 +1548,7 @@ export default function AppDashboard() {
                   </>
                 ) : (
                   <>
-                      <MetricCard label="Cash drawer" amount={!canReadDrawer ? "Unavailable" : cashierSummaryQuery.isPending ? "Loading?" : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data.expected_cash)} change={cashierSummaryQuery.data?.opening_source === "drawer" ? "Today?s opening + receipts ? payments" : "No daily opening ? accounting fallback"} icon={Wallet} iconTone="mint" />
+                      <MetricCard label="Cash drawer" amount={!canReadDrawer ? "Unavailable" : cashierSummaryQuery.isPending ? "Loading..." : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data?.expected_cash)} change={cashierSummaryQuery.isPending ? "Loading today's cash balance" : cashierSummaryQuery.isError ? "Open Cash Book to retry" : cashierSummaryQuery.data?.opening_source === "drawer" ? "Today: opening + receipts - payments" : cashierSummaryQuery.data?.opening_source === "closed_snapshot" ? "Saved daily closing balance" : "Accounting opening + posted movements"} icon={Wallet} iconTone="mint" />
                       <MetricCard label="Outstanding invoices" amount={money(outstandingTotal)} change={`${invoiceCount} total invoices`} icon={FileText} iconTone="lavender" />
                       <MetricCard label="Sales total" amount={money(Math.max(salesTotal, totalIncome))} change="Billed & counter sales" icon={CreditCard} iconTone="peach" />
                       <MetricCard label="Petty cash" amount={money(pettyCashBalance + livePettyNet)} change="Branch petty fund" icon={Activity} iconTone="rose" />
@@ -1658,19 +1652,19 @@ export default function AppDashboard() {
                     cashReceiptsNum={receiptsNum}
                     cashPaymentsNum={paymentsNum}
                     cashReceiptsTotal={isCashier && cashierSummaryQuery.data
-                      ? financialValue(cashierSummaryQuery.data.cash_inflows)
+                      ? financialValue(cashierSummaryQuery.data?.cash_inflows)
                       : money(receiptsNum)}
                     cashReceiptsCount={isCashier && cashierSummaryQuery.data
                       ? cashierSummaryQuery.data.cash_receipt_count
                       : activity.filter((a) => a.amount > 0).length}
                     cashPaymentsTotal={isCashier && cashierSummaryQuery.data
-                      ? financialValue(cashierSummaryQuery.data.cash_outflows)
+                      ? financialValue(cashierSummaryQuery.data?.cash_outflows)
                       : money(paymentsNum)}
                     cashPaymentsCount={isCashier && cashierSummaryQuery.data
                       ? cashierSummaryQuery.data.cash_payment_count
                       : activity.filter((a) => a.amount < 0).length}
                     netCashTotal={isCashier && cashierSummaryQuery.data
-                      ? financialValue(cashierSummaryQuery.data.net_cash_movement)
+                      ? financialValue(cashierSummaryQuery.data?.net_cash_movement)
                       : money(receiptsNum - paymentsNum)}
                     salesTotal={money(salesTotal)}
                     totalInvoicesCount={activity.filter((a) => a.amount > 0).length}
@@ -1743,7 +1737,7 @@ export default function AppDashboard() {
                   <div className="card-heading">
                     <div>
                       <span className="section-kicker">YOUR MONEY</span>
-                      <h2>Accounts & balances</h2>
+                      <h2>Accounting opening balances</h2>
                     </div>
                     <button className="icon-button subtle-button" type="button" aria-label="Open chart of accounts" onClick={() => showPage("Chart of accounts")}>
                       <MoreHorizontal size={19} />
@@ -1764,14 +1758,6 @@ export default function AppDashboard() {
                     </div>
                   ) : accounts.length > 0 ? (
                     <div className="account-list">
-                      {canReadDrawer && !isPlatformRole && (
-                        <div className="account-item featured">
-                          <div className="account-icon"><Wallet size={18} /></div>
-                          <div className="account-copy"><strong>Cash drawer ? today</strong><span>{drawerDate}</span></div>
-                          <div className="account-balance"><strong>{cashierSummaryQuery.isPending ? "Loading?" : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data.expected_cash)}</strong><span>Daily opening + posted movement</span></div>
-                          <button className="account-menu" type="button" aria-label="Open daily drawer summary" onClick={() => router.push("/daily-close")}><ArrowRight size={16} /></button>
-                        </div>
-                      )}
                       {accounts.map(({ name, number, balance, tone, icon: Icon }) => (
                         <div className={`account-item ${tone}`} key={`${number}-${name}`}>
                           <div className="account-icon"><Icon size={18} /></div>
@@ -1783,7 +1769,7 @@ export default function AppDashboard() {
                             <strong>{money(balance)}</strong>
                             <span>Account opening balance</span>
                           </div>
-                          <button className="account-menu" type="button" aria-label={`Open ${name} details`} onClick={() => showPage(name.toLowerCase().includes("petty") ? "Petty cash" : "Bank book")}>
+                          <button className="account-menu" type="button" aria-label={`Open ${name} details`} onClick={() => showPage(name.toLowerCase().includes("petty") ? "Petty cash" : name.toLowerCase().includes("cash") ? "Cash book" : "Bank book")}>
                             <MoreHorizontal size={16} />
                           </button>
                         </div>

@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { useAnnouncements } from "@/hooks/use-announcement-queries";
+import { AnnouncementActions } from "@/components/communications/announcement-actions";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, CheckCheck } from "lucide-react";
@@ -13,6 +15,7 @@ import {
 
 interface NotificationBellProps {
   accessToken: string;
+  userId: string;
   authScope?: "workspace" | "admin";
 }
 
@@ -39,13 +42,16 @@ function relativeTime(iso: string) {
 
 export function NotificationBell({
   accessToken,
+  userId,
   authScope = "workspace",
 }: NotificationBellProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const queryClient = useQueryClient();
 
-  const queryKey = ["notifications", authScope];
+  const identity = userId;
+  const announcements = useAnnouncements(accessToken, authScope, identity);
+  const queryKey = ["notifications", authScope, identity];
 
   const { data } = useQuery({
     queryKey,
@@ -121,7 +127,8 @@ export function NotificationBell({
           </div>
 
           <div className="max-h-96 overflow-y-auto divide-y divide-[#f1f5f3]">
-            {items.length === 0 ? (
+            {(announcements.query.data?.pinned ?? []).map((item) => <div key={`pinned-${item.id}`} className="space-y-2 bg-[#f8fbf9] px-4 py-3"><details><summary className="cursor-pointer text-xs font-semibold text-[#16261e]">{item.title}{item.require_ack && <span className="ml-2 text-[10px] text-amber-800">Acknowledgment needed</span>}</summary><p className="mt-2 whitespace-pre-wrap break-words text-xs leading-5 text-[#61756a]">{item.body}</p></details><div className="flex flex-wrap gap-3 text-xs"><AnnouncementActions item={item} token={accessToken} identity={identity} scope={authScope} /></div></div>)}
+            {items.length === 0 && !announcements.query.data?.pinned.length ? (
               <div className="px-4 py-8 text-center">
                 <Bell className="mx-auto h-6 w-6 text-[#9aa8a0]" />
                 <p className="mt-2 text-xs font-semibold text-[#16261e]">All caught up</p>

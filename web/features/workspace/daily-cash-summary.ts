@@ -8,6 +8,10 @@ export function cashDayState(current?: Pick<DailyCashCloseItem, "status">) {
   return { label: "Day open", action: "Count drawer", tone: "open" } as const;
 }
 
+export function needsDailyCloseReminder(status: string | undefined, clock: string, reminderTime: string) {
+  return clock >= reminderTime && status !== "closed" && status !== "pending_approval";
+}
+
 export function countDifference(counted: string, expected: string, tolerance: string) {
   if (!/^\d{1,13}(\.\d{1,2})?$/.test(counted.trim())) return null;
   const difference = cashOpeningDifference(counted, expected);
@@ -19,6 +23,21 @@ export function countDifference(counted: string, expected: string, tolerance: st
 }
 
 export const cashNoteValues = [5000, 2000, 1000, 500, 100, 50, 20, 10] as const;
+
+export function accountingCashBalance(opening: string, receipts: string, payments: string): string | null {
+  const parse = (value: string) => {
+    if (!/^-?\d+(\.\d{1,2})?$/.test(value)) return null;
+    const negative = value.startsWith("-");
+    const [whole, fraction = ""] = value.replace(/^-/, "").split(".");
+    const cents = BigInt(whole) * BigInt(100) + BigInt(fraction.padEnd(2, "0"));
+    return negative ? -cents : cents;
+  };
+  const start = parse(opening), incoming = parse(receipts), outgoing = parse(payments);
+  if (start === null || incoming === null || outgoing === null) return null;
+  const total = start + incoming - outgoing;
+  const absolute = total < BigInt(0) ? -total : total;
+  return `${total < BigInt(0) ? "-" : ""}${absolute / BigInt(100)}.${String(absolute % BigInt(100)).padStart(2, "0")}`;
+}
 
 export function denominationTotal(quantities: Record<number, string>, coins: string): string | null {
   let cents = BigInt(0);

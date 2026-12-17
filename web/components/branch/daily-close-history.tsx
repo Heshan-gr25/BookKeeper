@@ -17,8 +17,8 @@ export function DailyCloseHistory({ rows, onSelectDate }: { rows: DailyCashClose
     { accessorKey: "status", header: "Status", cell: ({ row }) => <span className={`inline-flex rounded-full px-2.5 py-1 text-xs ${row.original.status === "closed" ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>{cashDayState(row.original).label}</span> },
     { accessorKey: "notes", header: "Notes", cell: ({ row }) => <span className="block max-w-56 whitespace-normal text-xs text-[#61756a]">{row.original.notes || "—"}</span> },
   ], [onSelectDate]);
-  return <Card className="space-y-4">
-    <div className="flex items-center gap-3"><CalendarCheck2 size={18} className="text-[#61756a]" /><div><h2 className="text-base font-semibold">Recent closes</h2><p className="mt-1 text-xs text-[#61756a]">Select a date to view its saved count and review details.</p></div></div>
-    <DataTable columns={columns} data={rows} pageSize={7} emptyTitle="No closing records yet" emptyDescription="Your first closing record will appear here after you count the drawer at day end." />
+  return <Card className="space-y-4 !rounded-xl !p-5">
+    <div className="flex items-center gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#f0f5f2] text-[#61756a]"><CalendarCheck2 size={19} /></span><div><h2 className="text-sm font-semibold">Recent closes</h2><p className="mt-1 text-xs text-[#61756a]">Select a date to view its saved count and review details.</p></div></div>
+    {rows.length === 0 ? <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-[#dce5e0] bg-[#fafcfb] px-4 py-5 text-xs text-[#61756a]"><span className="font-medium text-[#354d40]">No closing records yet</span><span>Saved day-end counts will appear here.</span></div> : <DataTable columns={columns} data={rows} pageSize={7} emptyTitle="No closing records yet" emptyDescription="Your first closing record will appear here after you count the drawer at day end." />}
   </Card>;
 }
