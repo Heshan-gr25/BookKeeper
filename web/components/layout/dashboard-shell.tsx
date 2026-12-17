@@ -7,6 +7,7 @@ import { CircleHelp, Menu, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import { AccountMenu } from "@/components/account-menu";
+import { DailyCloseReminderBanner } from "@/components/branch/daily-close-reminder-banner";
 import { formatRoleLabel } from "@/components/admin/admin-types";
 import { WorkspaceLoadingScreen } from "@/components/ui/workspace-loading-screen";
 import {
@@ -227,6 +228,8 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             />
           </div>
         </header>
+
+        <DailyCloseReminderBanner />
 
         {pathname === "/" ? (
           children

@@ -139,6 +139,9 @@ func main() {
 		IdleTimeout:  60 * time.Second,
 	}
 
+	reminderWorker := service.NewDailyCloseReminderWorker(db, cfg, logger)
+	go reminderWorker.Start(ctx)
+
 	go func() {
 		logger.Info("Book-Keeper API listening", slog.String("addr", "http://localhost:"+cfg.Port), slog.String("env", cfg.AppEnv))
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
