@@ -24,6 +24,7 @@ import {
   type BroadcastItem,
 } from "@/lib/api/communications";
 import { Button, Card, Input } from "@/components/ui/primitives";
+import { CustomSelect } from "@/components/ui/custom-select";
 import { Drawer } from "@/components/ui/drawer";
 
 interface CommunicationsConsoleProps {
@@ -412,30 +413,34 @@ export function CommunicationsConsole({
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-[#2b3d33]">Category</label>
-                <select
+                <CustomSelect
+                  ariaLabel="Category"
+                  variant="form"
                   value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  className="h-10 w-full rounded-[10px] border border-[#d6e1db] bg-white px-3 text-xs font-medium text-[#16261e] outline-none focus:border-[#07865e]"
-                >
-                  <option value="announcement">Announcement</option>
-                  <option value="compliance">Compliance / Audit</option>
-                  <option value="operations">Operations</option>
-                  <option value="billing">Billing &amp; Quotas</option>
-                  <option value="maintenance">System Maintenance</option>
-                </select>
+                  onChange={setCategory}
+                  options={[
+                    { value: "announcement", label: "Announcement" },
+                    { value: "compliance", label: "Compliance / Audit" },
+                    { value: "operations", label: "Operations" },
+                    { value: "billing", label: "Billing & Quotas" },
+                    { value: "maintenance", label: "System Maintenance" },
+                  ]}
+                />
               </div>
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-[#2b3d33]">Severity</label>
-                <select
+                <CustomSelect
+                  ariaLabel="Severity"
+                  variant="form"
                   value={severity}
-                  onChange={(e) => setSeverity(e.target.value)}
-                  className="h-10 w-full rounded-[10px] border border-[#d6e1db] bg-white px-3 text-xs font-medium text-[#16261e] outline-none focus:border-[#07865e]"
-                >
-                  <option value="info">Info (Standard)</option>
-                  <option value="success">Success / Release</option>
-                  <option value="warning">Warning / Deadline</option>
-                  <option value="critical">Critical / Urgent</option>
-                </select>
+                  onChange={setSeverity}
+                  options={[
+                    { value: "info", label: "Info (Standard)" },
+                    { value: "success", label: "Success / Release" },
+                    { value: "warning", label: "Warning / Deadline" },
+                    { value: "critical", label: "Critical / Urgent" },
+                  ]}
+                />
               </div>
               <div className="sm:col-span-2">
                 <label className="mb-1.5 block text-xs font-semibold text-[#2b3d33]">

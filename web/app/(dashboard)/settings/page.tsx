@@ -24,6 +24,7 @@ import {
   type WorkspaceSettingsPayload,
 } from "@/lib/api/workspace";
 import { Button, Card, Input } from "@/components/ui/primitives";
+import { CustomSelect } from "@/components/ui/custom-select";
 
 type SettingsTab = "profile" | "invoicing" | "controls" | "operations";
 
@@ -431,20 +432,19 @@ export default function WorkspaceSettingsPage() {
                     <label className="mb-1.5 block text-xs font-semibold text-[#2b3d33]">
                       Fiscal Year Start Month
                     </label>
-                    <select
-                      value={form.fiscal_year_start_month}
-                      onChange={(e) =>
-                        setForm({ ...form, fiscal_year_start_month: Number(e.target.value) })
+                    <CustomSelect
+                      ariaLabel="Fiscal Year Start Month"
+                      variant="form"
+                      value={String(form.fiscal_year_start_month)}
+                      onChange={(v) =>
+                        setForm({ ...form, fiscal_year_start_month: Number(v) })
                       }
                       disabled={!canEditSettings}
-                      className="h-10 w-full rounded-[10px] border border-[#d6e1db] bg-white px-3 text-xs font-medium text-[#16261e] outline-none focus:border-[#07865e]"
-                    >
-                      {MONTHS.map((m) => (
-                        <option key={m.value} value={m.value}>
-                          {m.label}
-                        </option>
-                      ))}
-                    </select>
+                      options={MONTHS.map((m) => ({
+                        value: String(m.value),
+                        label: m.label,
+                      }))}
+                    />
                   </div>
                 </div>
               </Card>

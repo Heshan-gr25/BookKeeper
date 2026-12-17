@@ -20,6 +20,7 @@ import {
   listWorkspaceSuppliers,
 } from "@/lib/api/workspace";
 import { Button, Card, Input, PageHeader } from "@/components/ui/primitives";
+import { CustomSelect } from "@/components/ui/custom-select";
 import { WorkspaceStatCard } from "@/components/branch/stat-card";
 import { formatLKR } from "@/components/admin/admin-types";
 import { csvLabel } from "@/features/workspace/report-display";
@@ -221,22 +222,20 @@ function StatementsContent() {
 
       <Card className="space-y-4">
         <div className="flex flex-col gap-3 border-b border-[#eef3f0] pb-4 sm:flex-row sm:items-center sm:justify-between print:hidden">
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label={tab === "customers" ? "Filter customer" : "Filter supplier"}
+          <div className="w-full sm:w-64">
+            <CustomSelect
+              ariaLabel={tab === "customers" ? "Filter customer" : "Filter supplier"}
+              variant="form"
               value={selectedId}
-              onChange={(e) => setSelectedId(e.target.value)}
-              className="h-10 rounded-xl border border-[#d6e2dc] bg-white px-3 text-xs font-medium text-[#16261e] outline-none focus:border-[#07865e]"
-            >
-              <option value="">
-                {tab === "customers" ? "All customers" : "All suppliers"}
-              </option>
-              {(tab === "customers" ? customers : suppliers).map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.code} · {item.name}
-                </option>
-              ))}
-            </select>
+              onChange={setSelectedId}
+              options={[
+                { value: "", label: tab === "customers" ? "All customers" : "All suppliers" },
+                ...(tab === "customers" ? customers : suppliers).map((item) => ({
+                  value: item.id,
+                  label: `${item.code} · ${item.name}`,
+                })),
+              ]}
+            />
           </div>
 
           <div className="relative w-full sm:w-64">
