@@ -248,17 +248,24 @@ export default function AppDashboard() {
         setOutstandingTotal(liveInvoices.reduce((sum, inv) => sum + (Number(inv.outstanding) || 0), 0));
 
         setActivity(
-          liveTx.map((tx) => ({
-            id: tx.reference || tx.id.slice(0, 8),
-            title: tx.description || "Transaction",
-            detail: `${tx.book_type.replace(/_/g, " ")} · ${tx.reference || tx.id.slice(0, 8)}`,
-            category: tx.book_type.replace(/_/g, " "),
-            date: tx.transaction_date,
-            amount: Number(tx.amount) || 0,
-            direction: tx.book_type === "sales" ? "in" : "out",
-            status: tx.state.replace(/_/g, " "),
-            kind: tx.book_type === "sales" ? "Invoice" : tx.book_type === "bank" ? "Transfer" : "Payment",
-          })),
+          liveTx.map((tx) => {
+            const text = `${tx.description ?? ""} ${tx.reference ?? ""}`;
+            const isInflow =
+              tx.book_type === "sales" ||
+              (tx.book_type !== "petty_cash" &&
+                /\b(sale|receipt|income|deposit|rcpt|payment received|inflow)\b/i.test(text));
+            return {
+              id: tx.reference || tx.id.slice(0, 8),
+              title: tx.description || "Transaction",
+              detail: `${tx.book_type.replace(/_/g, " ")} · ${tx.reference || tx.id.slice(0, 8)}`,
+              category: tx.book_type.replace(/_/g, " "),
+              date: tx.transaction_date,
+              amount: Number(tx.amount) || 0,
+              direction: isInflow ? "in" : "out",
+              status: tx.state.replace(/_/g, " "),
+              kind: isInflow ? "Invoice" : tx.book_type === "bank" ? "Transfer" : "Payment",
+            };
+          }),
         );
 
         setPreviewModules((prev) => ({
