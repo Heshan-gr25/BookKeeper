@@ -60,6 +60,19 @@ func (m *Mailer) SendBrandedEmail(to, subject, title, body, ctaLabel, ctaURL str
 		plain += fmt.Sprintf("\n%s: %s\n", ctaLabel, ctaURL)
 	}
 
+	user := strings.TrimSpace(os.Getenv("SMTP_USER"))
+	pass := os.Getenv("SMTP_PASS")
+	if pass == "" {
+		pass = os.Getenv("SMTP_PASSWORD")
+	}
+
+	if host == "smtp.resend.com" && user == "resend" {
+		if ok := sendResend(pass, from, to, subject, plain, htmlBuf.String(), ""); !ok {
+			return fmt.Errorf("resend api delivery failed")
+		}
+		return nil
+	}
+
 	msg, err := accountMIME(from, to, subject, plain, htmlBuf.String())
 	if err != nil {
 		return err
@@ -68,11 +81,6 @@ func (m *Mailer) SendBrandedEmail(to, subject, title, body, ctaLabel, ctaURL str
 	port := strings.TrimSpace(os.Getenv("SMTP_PORT"))
 	if port == "" {
 		port = "587"
-	}
-	user := strings.TrimSpace(os.Getenv("SMTP_USER"))
-	pass := os.Getenv("SMTP_PASS")
-	if pass == "" {
-		pass = os.Getenv("SMTP_PASSWORD")
 	}
 
 	var auth smtp.Auth
