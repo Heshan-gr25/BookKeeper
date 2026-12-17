@@ -80,11 +80,19 @@ export function useWorkspaceCustomers(accessToken: string | null, params?: PageQ
   });
 }
 
+const LIVE_REGISTER_POLL_OPTIONS = {
+  staleTime: 10_000,
+  refetchOnWindowFocus: true,
+  refetchInterval: 15_000,
+  refetchIntervalInBackground: false,
+} as const;
+
 export function useWorkspaceInvoices(accessToken: string | null, params?: PageQuery) {
   return useQuery({
     queryKey: workspaceKeys.invoices(params),
     queryFn: () => listWorkspaceInvoices(accessToken!, params),
     enabled: Boolean(accessToken),
+    ...LIVE_REGISTER_POLL_OPTIONS,
   });
 }
 
@@ -93,6 +101,7 @@ export function useWorkspaceTransactions(accessToken: string | null, params?: Pa
     queryKey: [...workspaceKeys.transactions(params), scope],
     queryFn: () => listWorkspaceTransactions(accessToken!, params),
     enabled: Boolean(accessToken),
+    ...LIVE_REGISTER_POLL_OPTIONS,
   });
 }
 
@@ -115,6 +124,7 @@ export function useWorkspaceApprovals(accessToken: string | null, enabled = true
     queryKey: [...workspaceKeys.approvals(), branchId],
     queryFn: () => listWorkspaceApprovals(accessToken!, branchId),
     enabled: Boolean(accessToken) && enabled,
+    ...LIVE_REGISTER_POLL_OPTIONS,
   });
 }
 
