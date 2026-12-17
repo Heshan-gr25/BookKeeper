@@ -311,6 +311,8 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite, models.PermInvoicesPayment, models.PermCashBookWrite)).
 							Get("/invoices", deps.WorkspaceHandler.ListInvoices)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite, models.PermInvoicesPayment, models.PermCashBookWrite)).
+							Get("/invoices/{id}/payments", deps.WorkspaceHandler.ListInvoiceCollections)
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite, models.PermInvoicesPayment, models.PermCashBookWrite)).
 							Get("/invoices/{id}/pdf", deps.WorkspaceHandler.DownloadInvoicePDF)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermCashBookWrite, models.PermJournalWrite, models.PermSalesWrite)).
 							Get("/transactions", deps.WorkspaceHandler.ListTransactions)
@@ -382,8 +384,10 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 								Post("/invoices/{id}/send", deps.WorkspaceHandler.SendInvoice)
 							r.With(middleware.RequireAnyPermission(models.PermInvoicesCancel, models.PermSalesWrite, models.PermJournalWrite)).
 								Post("/invoices/{id}/cancel", deps.WorkspaceHandler.CancelInvoice)
-							r.With(middleware.RequireAnyPermission(models.PermInvoicesPayment, models.PermSalesWrite, models.PermCashBookWrite, models.PermJournalWrite)).
-								Post("/invoices/{id}/payments", deps.WorkspaceHandler.RecordInvoicePayment)
+							if deps.InvoiceHandler != nil {
+								r.With(middleware.RequireAnyPermission(models.PermInvoicesPayment, models.PermSalesWrite, models.PermCashBookWrite, models.PermJournalWrite)).
+									Post("/invoices/{id}/payments", deps.InvoiceHandler.RecordPayment)
+							}
 							r.With(middleware.RequireAnyPermission(models.PermSuppliersManage, models.PermJournalWrite)).
 								Post("/suppliers", deps.WorkspaceHandler.CreateSupplier)
 							r.With(middleware.RequireAnyPermission(models.PermSuppliersManage, models.PermJournalWrite)).

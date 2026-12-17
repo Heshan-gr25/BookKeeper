@@ -298,31 +298,6 @@ func (h *WorkspaceHandler) CancelInvoice(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, inv)
 }
 
-// RecordInvoicePayment handles POST /api/v1/invoices/{id}/payments.
-func (h *WorkspaceHandler) RecordInvoicePayment(w http.ResponseWriter, r *http.Request) {
-	ac, ok := middleware.FromContext(r.Context())
-	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
-		return
-	}
-	id, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid invoice id"})
-		return
-	}
-	var in models.RecordInvoicePaymentInput
-	if err := DecodeJSON(w, r, &in); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
-		return
-	}
-	inv, err := h.workspaceService.RecordInvoicePayment(r.Context(), ac.TenantID, id, in)
-	if err != nil {
-		HandleServiceError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, inv)
-}
-
 // DownloadInvoicePDF handles GET /api/v1/invoices/{id}/pdf.
 func (h *WorkspaceHandler) DownloadInvoicePDF(w http.ResponseWriter, r *http.Request) {
 	ac, ok := middleware.FromContext(r.Context())

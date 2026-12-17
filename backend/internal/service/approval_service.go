@@ -210,6 +210,11 @@ func (s *ApprovalService) transition(
 	} else {
 		current, err = s.repo.FindByID(ctx, tenantID, approvalID)
 	}
+	if errors.Is(err, repository.ErrNotFound) && byEntry && newState == models.ApprovalStateCancelled {
+		audit := approvalAudit(tenantID, actorID, actorEmail, actorRole, "ACC.JOURNAL_CANCELLED", entryID, "CANCEL")
+		req, transitionErr := s.repo.TransitionJournalByEntry(ctx, tenantID, entryID, newState, actorID, rejectionReason, audit)
+		return req, normalizeApprovalWorkflowError(transitionErr)
+	}
 	if err != nil {
 		return nil, err
 	}

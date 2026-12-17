@@ -2,13 +2,13 @@ package service
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/middleware"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
 )
 
@@ -116,13 +116,15 @@ func (s *InvoiceService) SendInvoice(ctx context.Context, actorID, tenantID uuid
 // RecordPayment creates a balanced receipt journal and reserves the invoice balance
 // until that journal is approved and posted.
 func (s *InvoiceService) RecordPayment(ctx context.Context, actorID, tenantID uuid.UUID, email, role string, payment *models.InvoicePaymentRequest) error {
-	canCash := models.HasPermission(role, models.PermCashBookWrite)
-	canSales := models.HasPermission(role, models.PermSalesWrite)
-	if !canCash && !canSales {
+	canCollect := middleware.ContextHasPermission(ctx, role, models.PermCashBookWrite) || middleware.ContextHasPermission(ctx, role, models.PermInvoicesPayment) || middleware.ContextHasPermission(ctx, role, models.PermSalesWrite) || middleware.ContextHasPermission(ctx, role, models.PermJournalWrite)
+	if !canCollect {
 		return ErrAccountingForbidden
 	}
 	if payment == nil || actorID == uuid.Nil || tenantID == uuid.Nil || payment.InvoiceID == uuid.Nil ||
 		!payment.Amount.IsPositive() || !payment.Amount.Round(2).Equal(payment.Amount) || payment.PaymentDate.IsZero() {
+		return ErrInvalidInput
+	}
+	if payment.Amount.GreaterThan(decimal.RequireFromString("9999999999999.99")) || payment.PaymentDate.Format("2006-01-02") > models.ColomboBusinessDate(time.Now()) {
 		return ErrInvalidInput
 	}
 	payment.PaymentMethod = strings.ToLower(strings.TrimSpace(payment.PaymentMethod))
@@ -130,9 +132,6 @@ func (s *InvoiceService) RecordPayment(ctx context.Context, actorID, tenantID uu
 	case "cash", "bank_transfer", "card", "cheque", "other":
 	default:
 		return ErrInvalidInput
-	}
-	if !canSales && payment.PaymentMethod != "cash" {
-		return fmt.Errorf("cashiers may only record cash receipts: %w", ErrAccountingForbidden)
 	}
 	payment.Reference = strings.TrimSpace(payment.Reference)
 	payment.Notes = strings.TrimSpace(payment.Notes)
@@ -142,7 +141,7 @@ func (s *InvoiceService) RecordPayment(ctx context.Context, actorID, tenantID uu
 	payment.TenantID, payment.CreatedBy = tenantID, actorID
 	// Users without journal-write permission cannot submit a draft themselves, so
 	// their receipt journals enter the approval queue as part of this operation.
-	autoSubmit := !models.HasPermission(role, models.PermJournalWrite)
+	autoSubmit := !middleware.ContextHasPermission(ctx, role, models.PermJournalWrite)
 	audit := &models.AuditLog{
 		TenantID: tenantID, ActorID: &actorID, ActorEmail: strings.TrimSpace(email), ActorRole: role,
 		EventType: "ACC.INVOICE_PAYMENT_REQUESTED", ResourceType: "invoice", ResourceID: payment.InvoiceID.String(),

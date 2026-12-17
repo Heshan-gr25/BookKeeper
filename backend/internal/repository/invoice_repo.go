@@ -35,7 +35,7 @@ func (r *InvoiceRepository) CreateDraft(ctx context.Context, invoice *models.Inv
 	}
 	invoice.InvoiceNumber = strings.TrimSpace(invoice.InvoiceNumber)
 	return r.db.WithTenantTx(ctx, invoice.TenantID, func(tx pgx.Tx) error {
-		var creditLimit decimal.Decimal
+		var creditLimit *decimal.Decimal
 		var customerActive bool
 		var paymentTermsDays int
 		if err := tx.QueryRow(ctx, `SELECT cb.credit_limit,cb.is_active,cb.payment_terms_days
@@ -61,20 +61,8 @@ func (r *InvoiceRepository) CreateDraft(ctx context.Context, invoice *models.Inv
 			return err
 		}
 
-		if invoice.InvoiceType == models.InvoiceTypeCredit && creditLimit.IsPositive() {
-			var outstanding decimal.Decimal
-			if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(total_amount-paid_amount),0)
-				FROM invoices WHERE tenant_id=$1 AND customer_id=$2 AND status IN ('draft','sent','partial')`,
-				invoice.TenantID, invoice.CustomerID).Scan(&outstanding); err != nil {
-				return err
-			}
-			available := creditLimit.Sub(outstanding)
-			if invoice.TotalAmount.GreaterThan(available) {
-				return &models.InvoiceCreditLimitError{
-					CreditLimit: creditLimit, CurrentOutstanding: outstanding,
-					ProposedTotal: invoice.TotalAmount, AvailableCredit: available,
-				}
-			}
+		if _, err := checkCustomerCreditTx(ctx, tx, invoice.TenantID, invoice.CustomerID, uuid.Nil, invoice.TotalAmount, invoice.InvoiceType == models.InvoiceTypeCredit); err != nil {
+			return err
 		}
 
 		if invoice.InvoiceNumber == "" {
@@ -120,6 +108,19 @@ func (r *InvoiceRepository) CreateDraft(ctx context.Context, invoice *models.Inv
 func (r *InvoiceRepository) MarkSent(ctx context.Context, tenantID, id uuid.UUID) (time.Time, error) {
 	var sentAt time.Time
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var customerID uuid.UUID
+		var total decimal.Decimal
+		var kind string
+		if err := tx.QueryRow(ctx, `SELECT customer_id,total_amount,invoice_type FROM invoices WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenantID, id).Scan(&customerID, &total, &kind); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if _, err := checkCustomerCreditTx(ctx, tx, tenantID, customerID, id, total, kind != "cash"); err != nil {
+			return err
+		}
+
 		err := tx.QueryRow(ctx, `UPDATE invoices SET status='sent',updated_at=NOW() WHERE id=$1 AND tenant_id=$2 AND status='draft' RETURNING updated_at`, id, tenantID).Scan(&sentAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			var exists bool
@@ -148,10 +149,22 @@ func (r *InvoiceRepository) CreatePaymentRequest(ctx context.Context, payment *m
 		var total, paid decimal.Decimal
 		var invoiceStatus string
 		var customerID uuid.UUID
-		if err := tx.QueryRow(ctx, `SELECT total_amount,paid_amount,status,customer_id FROM invoices WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, payment.TenantID, payment.InvoiceID).Scan(&total, &paid, &invoiceStatus, &customerID); err != nil {
+		var invoiceNumber string
+		if payment.PaymentMethod == "cash" {
+			if err := lockCashDay(ctx, tx, payment.TenantID); err != nil {
+				return err
+			}
+		}
+		if err := tx.QueryRow(ctx, `SELECT total_amount,paid_amount,status,customer_id,invoice_number FROM invoices WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, payment.TenantID, payment.InvoiceID).Scan(&total, &paid, &invoiceStatus, &customerID, &invoiceNumber); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrNotFound
 			}
+			return err
+		}
+		if replay, err := receiptReplayTx(ctx, tx, payment); err != nil || replay {
+			return err
+		}
+		if err := checkReceiptDateTx(ctx, tx, payment.TenantID, payment.PaymentDate.Format("2006-01-02"), payment.PaymentMethod == "cash"); err != nil {
 			return err
 		}
 		if invoiceStatus != "sent" && invoiceStatus != "partial" {
@@ -173,7 +186,7 @@ func (r *InvoiceRepository) CreatePaymentRequest(ctx context.Context, payment *m
 		if err := tx.QueryRow(ctx, `SELECT id FROM accounting_books WHERE tenant_id=$1 AND book_type=$2 AND is_active`, payment.TenantID, bookType).Scan(&bookID); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `SELECT id FROM accounts WHERE tenant_id=$1 AND account_code=$2 AND is_active`, payment.TenantID, accountCode).Scan(&debitAccountID); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT a.id FROM accounts a JOIN chart_of_accounts c ON c.id=a.chart_account_id AND c.tenant_id=a.tenant_id WHERE a.tenant_id=$1 AND a.account_code=$2 AND a.is_active AND c.type='asset'`, payment.TenantID, accountCode).Scan(&debitAccountID); err != nil {
 			return errors.New("active receipt account is not configured")
 		}
 		if err := tx.QueryRow(ctx, `SELECT COALESCE(customer_ar.id, default_ar.id, '00000000-0000-0000-0000-000000000000'::uuid)
@@ -183,17 +196,23 @@ func (r *InvoiceRepository) CreatePaymentRequest(ctx context.Context, payment *m
 			WHERE cb.tenant_id=$1 AND cb.customer_id=$2`, payment.TenantID, customerID).Scan(&receivableAccountID); err != nil {
 			return err
 		}
-		if receivableAccountID == uuid.Nil {
+		if receivableAccountID == uuid.Nil || receivableAccountID == debitAccountID {
 			return errors.New("customer receivable account is not configured")
+		}
+		var validReceivable bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM accounts a JOIN chart_of_accounts c ON c.id=a.chart_account_id AND c.tenant_id=a.tenant_id WHERE a.tenant_id=$1 AND a.id=$2 AND a.is_active AND c.type='asset')`, payment.TenantID, receivableAccountID).Scan(&validReceivable); err != nil {
+			return err
+		}
+		if !validReceivable {
+			return errors.New("customer receivable account must be an active asset account")
 		}
 
 		state := models.JournalStateDraft
 		journalID := uuid.New()
-		description := "Invoice payment receipt"
-		if payment.Notes != "" {
-			description = payment.Notes
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO journal_entries(id,tenant_id,book_id,entry_date,reference,description,state,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, journalID, payment.TenantID, bookID, payment.PaymentDate, payment.Reference, description, state, payment.CreatedBy); err != nil {
+		description := fmt.Sprintf("Invoice %s payment (%s)", invoiceNumber, payment.PaymentMethod)
+		internalReference := "RCPT-" + payment.ID.String()
+
+		if _, err := tx.Exec(ctx, `INSERT INTO journal_entries(id,tenant_id,book_id,entry_date,reference,description,state,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, journalID, payment.TenantID, bookID, payment.PaymentDate, internalReference, description, state, payment.CreatedBy); err != nil {
 			return err
 		}
 		for i, line := range []struct {
@@ -203,6 +222,9 @@ func (r *InvoiceRepository) CreatePaymentRequest(ctx context.Context, payment *m
 			if _, err := tx.Exec(ctx, `INSERT INTO journal_line_items(tenant_id,journal_entry_id,account_id,amount,debit_credit,description,sort_order) VALUES($1,$2,$3,$4,$5,$6,$7)`, payment.TenantID, journalID, line.accountID, payment.Amount, line.side, description, i); err != nil {
 				return err
 			}
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO transactions (tenant_id,journal_entry_id,transaction_date,batch_number,reference,description) VALUES ($1,$2,$3,$4,$4,$5)`, payment.TenantID, journalID, payment.PaymentDate, internalReference, description); err != nil {
+			return err
 		}
 		payment.JournalEntryID, payment.JournalState = journalID, state
 		if err := tx.QueryRow(ctx, `INSERT INTO invoice_payment_requests(id,tenant_id,invoice_id,journal_entry_id,payment_date,amount,payment_method,reference,notes,created_by,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending') RETURNING created_at`, payment.ID, payment.TenantID, payment.InvoiceID, payment.JournalEntryID, payment.PaymentDate, payment.Amount, payment.PaymentMethod, payment.Reference, payment.Notes, payment.CreatedBy).Scan(&payment.CreatedAt); err != nil {
@@ -380,6 +402,9 @@ func settleReceiptJournalTx(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UU
 		return nil
 	}
 	if err != nil {
+		return err
+	}
+	if err := checkReceiptDateTx(ctx, tx, tenantID, payment.PaymentDate.Format("2006-01-02"), payment.PaymentMethod == "cash"); err != nil {
 		return err
 	}
 	tag, err := tx.Exec(ctx, `UPDATE invoices SET paid_amount=paid_amount+$3,status=CASE WHEN paid_amount+$3=total_amount THEN 'paid' ELSE 'partial' END,updated_at=NOW() WHERE tenant_id=$1 AND id=$2 AND status IN ('sent','partial') AND paid_amount+$3<=total_amount`, tenantID, payment.InvoiceID, payment.Amount)

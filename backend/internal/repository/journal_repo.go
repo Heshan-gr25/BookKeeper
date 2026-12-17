@@ -279,6 +279,11 @@ func (r *JournalRepository) DirectPostDraftIfAllowed(
 			return err
 		}
 		posted = tag.RowsAffected() > 0
+		if posted {
+			if err := settleReceiptJournalTx(ctx, tx, tenantID, entryID, models.JournalStatePosted); err != nil {
+				return err
+			}
+		}
 		if posted && audit != nil {
 			if err := appendAuditTx(ctx, tx, audit); err != nil {
 				return err

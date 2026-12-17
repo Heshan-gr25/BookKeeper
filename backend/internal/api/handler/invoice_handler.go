@@ -169,6 +169,7 @@ func (h *InvoiceHandler) Send(w http.ResponseWriter, r *http.Request) {
 }
 
 type recordInvoicePaymentRequest struct {
+	RequestID     string          `json:"request_id"`
 	Amount        decimal.Decimal `json:"amount"`
 	PaymentMethod string          `json:"payment_method"`
 	PaymentDate   string          `json:"payment_date"`
@@ -218,6 +219,13 @@ func (h *InvoiceHandler) RecordPayment(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	payment := &models.InvoicePaymentRequest{InvoiceID: invoiceID, Amount: input.Amount, PaymentMethod: method, PaymentDate: date, Reference: input.Reference, Notes: input.Notes}
+	if strings.TrimSpace(input.RequestID) != "" {
+		payment.ID, err = uuid.Parse(strings.TrimSpace(input.RequestID))
+		if err != nil || payment.ID == uuid.Nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "request_id must be a nonzero UUID"})
+			return
+		}
+	}
 	if err := h.invoices.RecordPayment(r.Context(), auth.UserID, auth.TenantID, auth.Email, auth.Role, payment); err != nil {
 		HandleServiceError(w, err)
 		return

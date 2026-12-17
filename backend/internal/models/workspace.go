@@ -30,7 +30,7 @@ type WorkspaceCustomer struct {
 	Name         string    `json:"name"`
 	Email        string    `json:"email"`
 	Phone        string    `json:"phone"`
-	CreditLimit  string    `json:"credit_limit"`
+	CreditLimit  *string   `json:"credit_limit"`
 	OpenInvoices int       `json:"open_invoices"`
 	Outstanding  string    `json:"outstanding"`
 	IsActive     bool      `json:"is_active"`
@@ -38,15 +38,18 @@ type WorkspaceCustomer struct {
 
 // WorkspaceInvoice is a branch invoice with its derived outstanding balance.
 type WorkspaceInvoice struct {
-	ID            uuid.UUID `json:"id"`
-	InvoiceNumber string    `json:"invoice_number"`
-	CustomerName  string    `json:"customer_name"`
-	InvoiceDate   string    `json:"invoice_date"`
-	DueDate       string    `json:"due_date"`
-	Status        string    `json:"status"`
-	TotalAmount   string    `json:"total_amount"`
-	PaidAmount    string    `json:"paid_amount"`
-	Outstanding   string    `json:"outstanding"`
+	InvoiceType        string    `json:"invoice_type"`
+	PendingAmount      string    `json:"pending_amount"`
+	AvailableToCollect string    `json:"available_to_collect"`
+	ID                 uuid.UUID `json:"id"`
+	InvoiceNumber      string    `json:"invoice_number"`
+	CustomerName       string    `json:"customer_name"`
+	InvoiceDate        string    `json:"invoice_date"`
+	DueDate            string    `json:"due_date"`
+	Status             string    `json:"status"`
+	TotalAmount        string    `json:"total_amount"`
+	PaidAmount         string    `json:"paid_amount"`
+	Outstanding        string    `json:"outstanding"`
 }
 
 // WorkspaceTransaction is a branch transaction batch linked to its journal state and book.
@@ -123,6 +126,7 @@ type CreateInvoiceLineInput struct {
 
 // CreateInvoiceInput creates a draft branch invoice with line items.
 type CreateInvoiceInput struct {
+	InvoiceType   string                   `json:"invoice_type"`
 	CustomerID    uuid.UUID                `json:"customer_id"`
 	InvoiceNumber string                   `json:"invoice_number"`
 	InvoiceDate   string                   `json:"invoice_date"`
@@ -343,13 +347,13 @@ type CreateBankStatementLineInput struct {
 
 // BankReconciliationSummary is the full payload for GET /api/v1/bank/reconciliation.
 type BankReconciliationSummary struct {
-	StatementLines    []BankStatementLine    `json:"statement_lines"`
-	BookTransactions  []WorkspaceTransaction `json:"book_transactions"`
-	StatementBalance  string                 `json:"statement_balance"`
-	ClearedBalance    string                 `json:"cleared_balance"`
-	Difference        string                 `json:"difference"`
-	UnmatchedCount    int                    `json:"unmatched_count"`
-	MatchedCount      int                    `json:"matched_count"`
+	StatementLines   []BankStatementLine    `json:"statement_lines"`
+	BookTransactions []WorkspaceTransaction `json:"book_transactions"`
+	StatementBalance string                 `json:"statement_balance"`
+	ClearedBalance   string                 `json:"cleared_balance"`
+	Difference       string                 `json:"difference"`
+	UnmatchedCount   int                    `json:"unmatched_count"`
+	MatchedCount     int                    `json:"matched_count"`
 }
 
 // ARAgingCustomerRow represents open invoice aging buckets for one customer.

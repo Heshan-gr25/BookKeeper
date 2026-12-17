@@ -276,13 +276,16 @@ export interface WorkspaceCustomerItem {
   name: string;
   email: string;
   phone: string;
-  credit_limit: string;
+  credit_limit: string | null;
   open_invoices: number;
   outstanding: string;
   is_active: boolean;
 }
 
 export interface WorkspaceInvoiceItem {
+  invoice_type?: "cash" | "credit";
+  pending_amount?: string;
+  available_to_collect?: string;
   id: string;
   invoice_number: string;
   customer_name: string;

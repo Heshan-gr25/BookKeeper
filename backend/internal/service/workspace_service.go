@@ -177,17 +177,21 @@ func (s *WorkspaceService) CreateCustomer(
 	in.Email = strings.TrimSpace(in.Email)
 	in.Phone = strings.TrimSpace(in.Phone)
 	in.CreditLimit = strings.TrimSpace(in.CreditLimit)
-	if in.CreditLimit == "" {
-		in.CreditLimit = "0.00"
-	}
+
 	if tenantID == uuid.Nil || actorID == uuid.Nil || in.Name == "" {
 		return nil, ErrInvalidInput
 	}
-	cl, err := decimal.NewFromString(in.CreditLimit)
-	if err != nil || cl.IsNegative() {
-		return nil, ErrInvalidInput
+	if in.CreditLimit != "" {
+		if !middleware.ContextHasPermission(ctx, "", models.PermCustomersCredit) {
+			return nil, ErrAccountingForbidden
+		}
+		normalized, err := models.NormalizeOptionalCreditLimit(in.CreditLimit)
+		if err != nil {
+			return nil, ErrInvalidInput
+		}
+		in.CreditLimit = normalized
 	}
-	in.CreditLimit = cl.StringFixed(2)
+
 	return s.repo.CreateCustomer(ctx, tenantID, actorID, in)
 }
 
@@ -203,11 +207,10 @@ func (s *WorkspaceService) UpdateCustomer(
 		if !middleware.ContextHasPermission(ctx, "", models.PermCustomersCredit) {
 			return nil, ErrAccountingForbidden
 		}
-		cl, err := decimal.NewFromString(strings.TrimSpace(*in.CreditLimit))
-		if err != nil || cl.IsNegative() {
+		formatted, err := models.NormalizeOptionalCreditLimit(*in.CreditLimit)
+		if err != nil {
 			return nil, ErrInvalidInput
 		}
-		formatted := cl.StringFixed(2)
 		in.CreditLimit = &formatted
 	}
 	return s.repo.UpdateCustomer(ctx, tenantID, customerID, in)
@@ -220,7 +223,16 @@ func (s *WorkspaceService) CreateInvoice(
 ) (*models.WorkspaceInvoice, error) {
 	in.InvoiceNumber = strings.TrimSpace(in.InvoiceNumber)
 	// Enforce tamper-proof server date on invoice creation.
-	in.InvoiceDate = time.Now().Format("2006-01-02")
+	in.InvoiceDate = models.ColomboBusinessDate(time.Now())
+	if in.InvoiceType == "" {
+		in.InvoiceType = "credit"
+	}
+	if in.InvoiceType != "credit" && in.InvoiceType != "cash" {
+		return nil, ErrInvalidInput
+	}
+	if in.InvoiceType == "cash" {
+		in.DueDate = in.InvoiceDate
+	}
 	in.DueDate = strings.TrimSpace(in.DueDate)
 	if tenantID == uuid.Nil || actorID == uuid.Nil || in.CustomerID == uuid.Nil ||
 		in.DueDate == "" || len(in.Lines) == 0 {
@@ -270,23 +282,11 @@ func (s *WorkspaceService) CreateInvoice(
 }
 
 func (s *WorkspaceService) SendInvoice(ctx context.Context, tenantID, invoiceID uuid.UUID) (*models.WorkspaceInvoice, error) {
-	return s.repo.TransitionInvoiceStatus(ctx, tenantID, invoiceID, []string{"draft"}, "sent")
+	return s.repo.TransitionInvoiceStatus(ctx, tenantID, invoiceID, []string{"draft"}, "sent", workspaceInvoiceActor(ctx))
 }
 
 func (s *WorkspaceService) CancelInvoice(ctx context.Context, tenantID, invoiceID uuid.UUID) (*models.WorkspaceInvoice, error) {
-	return s.repo.TransitionInvoiceStatus(ctx, tenantID, invoiceID, []string{"draft", "sent"}, "cancelled")
-}
-
-func (s *WorkspaceService) RecordInvoicePayment(
-	ctx context.Context,
-	tenantID, invoiceID uuid.UUID,
-	in models.RecordInvoicePaymentInput,
-) (*models.WorkspaceInvoice, error) {
-	amt, err := decimal.NewFromString(strings.TrimSpace(in.Amount))
-	if err != nil || !amt.IsPositive() {
-		return nil, ErrInvalidInput
-	}
-	return s.repo.RecordInvoicePayment(ctx, tenantID, invoiceID, amt.StringFixed(2))
+	return s.repo.TransitionInvoiceStatus(ctx, tenantID, invoiceID, []string{"draft", "sent"}, "cancelled", workspaceInvoiceActor(ctx))
 }
 
 func (s *WorkspaceService) GenerateInvoicePDF(

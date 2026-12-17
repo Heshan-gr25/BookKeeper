@@ -34,17 +34,17 @@ type Customer struct {
 }
 
 type CustomerBranch struct {
-	ID                  uuid.UUID       `json:"id"`
-	TenantID            uuid.UUID       `json:"tenant_id"`
-	FirmTenantID        uuid.UUID       `json:"firm_tenant_id"`
-	CustomerID          uuid.UUID       `json:"customer_id"`
-	BranchCode          string          `json:"branch_code"`
-	IsActive            bool            `json:"is_active"`
-	CreditLimit         decimal.Decimal `json:"credit_limit"`
-	PaymentTermsDays    int             `json:"payment_terms_days"`
-	ReceivableAccountID *uuid.UUID      `json:"receivable_account_id,omitempty"`
-	CreatedAt           time.Time       `json:"created_at"`
-	UpdatedAt           time.Time       `json:"updated_at"`
+	ID                  uuid.UUID        `json:"id"`
+	TenantID            uuid.UUID        `json:"tenant_id"`
+	FirmTenantID        uuid.UUID        `json:"firm_tenant_id"`
+	CustomerID          uuid.UUID        `json:"customer_id"`
+	BranchCode          string           `json:"branch_code"`
+	IsActive            bool             `json:"is_active"`
+	CreditLimit         *decimal.Decimal `json:"credit_limit"`
+	PaymentTermsDays    int              `json:"payment_terms_days"`
+	ReceivableAccountID *uuid.UUID       `json:"receivable_account_id,omitempty"`
+	CreatedAt           time.Time        `json:"created_at"`
+	UpdatedAt           time.Time        `json:"updated_at"`
 }
 
 func (c *Customer) Validate() error {
@@ -60,8 +60,8 @@ func (c *Customer) Validate() error {
 
 func (b *CustomerBranch) Validate() error {
 	if b == nil || b.TenantID == uuid.Nil || b.FirmTenantID == uuid.Nil ||
-		strings.TrimSpace(b.BranchCode) == "" || b.PaymentTermsDays < 0 || b.CreditLimit.IsNegative() ||
-		!b.CreditLimit.Round(2).Equal(b.CreditLimit) {
+		strings.TrimSpace(b.BranchCode) == "" || b.PaymentTermsDays < 0 || (b.CreditLimit != nil && (b.CreditLimit.IsNegative() ||
+		!b.CreditLimit.Round(2).Equal(*b.CreditLimit))) {
 		return ErrInvalidCustomer
 	}
 	return nil

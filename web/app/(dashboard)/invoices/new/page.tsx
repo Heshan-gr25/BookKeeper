@@ -1,5 +1,7 @@
 "use client";
 
+import { colomboBusinessDate } from "@/lib/cash-opening";
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Lock, Plus, Receipt, Trash2, Users } from "lucide-react";
@@ -51,9 +53,10 @@ export default function NewInvoicePage() {
     subscription.isPending,
   );
 
+  const [invoiceType, setInvoiceType] = useState<"cash" | "credit">("credit");
   const [customerId, setCustomerId] = useState("");
   const [issuedAt] = useState(() => new Date());
-  const todayIso = issuedAt.toISOString().slice(0, 10);
+  const todayIso = colomboBusinessDate(issuedAt);
   const formattedIssuedAt = new Intl.DateTimeFormat("en-GB", {
     day: "2-digit",
     month: "short",
@@ -64,12 +67,12 @@ export default function NewInvoicePage() {
   const [dueDate, setDueDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() + 30);
-    return d.toISOString().slice(0, 10);
+    return colomboBusinessDate(d);
   });
   const setDueDays = (days: number) => {
     const d = new Date(issuedAt);
     d.setDate(d.getDate() + days);
-    setDueDate(d.toISOString().slice(0, 10));
+    setDueDate(colomboBusinessDate(d));
   };
   const sequence = useRef(1);
   const [lines, setLines] = useState<DraftInvoiceLine[]>([
@@ -173,9 +176,10 @@ export default function NewInvoicePage() {
     try {
       await createMutation.mutateAsync({
         customer_id: customerId,
+        invoice_type: invoiceType,
         invoice_number: "",
         invoice_date: todayIso,
-        due_date: dueDate,
+        due_date: invoiceType === "cash" ? todayIso : dueDate,
         lines: normalizedLines.map((l) => ({
           description: l.description.trim(),
           quantity: l.quantity,
@@ -240,6 +244,11 @@ export default function NewInvoicePage() {
               </Button>
             </div>
           )}
+          <div className="space-y-2">
+            <span className="text-xs font-semibold">Payment terms</span>
+            <CustomSelect ariaLabel="Payment terms" variant="form" value={invoiceType} onChange={(value) => setInvoiceType(value as "cash" | "credit")} options={[{ value: "credit", label: "Credit ? Pay later" }, { value: "cash", label: "Cash ? Payment due now" }]} />
+            <p className="text-xs text-[#6b7d73]">Create the invoice, send it, then record the amount actually collected from Invoices. Payment is confirmed when its receipt is posted.</p>
+          </div>
           <div className="grid gap-4 @lg/invoice:grid-cols-2">
             <div className="sm:col-span-2 lg:col-span-1">
               <label className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
@@ -307,6 +316,7 @@ export default function NewInvoicePage() {
                     <button
                       key={days}
                       type="button"
+                      disabled={invoiceType === "cash"}
                       onClick={() => setDueDays(days)}
                       className="rounded-md border border-[#d6e2dc] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#4a5c53] transition-colors hover:border-[#07865e] hover:text-[#056b4b]"
                     >
@@ -320,7 +330,8 @@ export default function NewInvoicePage() {
                 type="date"
                 required
                 min={todayIso}
-                value={dueDate}
+                disabled={invoiceType === "cash"}
+                value={invoiceType === "cash" ? todayIso : dueDate}
                 onChange={(e) => setDueDate(e.target.value)}
               />
             </div>
