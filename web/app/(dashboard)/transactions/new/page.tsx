@@ -271,17 +271,26 @@ export default function NewTransactionPage() {
               </div>
 
               <div className="grid gap-4 grid-cols-1 @xl/draft:grid-cols-2">
-                <div>
-                  <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Accounting book</span>
-                  <CustomSelect
-                    variant="form"
-                    ariaLabel="Accounting book"
-                    placeholder="Choose an active book"
-                    value={bookType}
-                    onChange={setBookType}
-                    options={allowed}
-                  />
-                </div>
+                {params.get("book") && selected ? (
+                  <div>
+                    <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Accounting book</span>
+                    <div className="flex h-10 items-center rounded-xl border border-[#dce6e0] bg-[#f6f9f7] px-3.5 text-sm font-semibold text-[#16261e]">
+                      {selected.label}
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Accounting book</span>
+                    <CustomSelect
+                      variant="form"
+                      ariaLabel="Accounting book"
+                      placeholder="Choose an active book"
+                      value={bookType}
+                      onChange={setBookType}
+                      options={allowed}
+                    />
+                  </div>
+                )}
                 <div>
                   <label
                     htmlFor="transaction_date"
