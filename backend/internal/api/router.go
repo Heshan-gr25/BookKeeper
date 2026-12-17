@@ -41,6 +41,7 @@ type Dependencies struct {
 	WorkspaceHandler           *handler.WorkspaceHandler
 	SystemAdminHandler         *handler.SystemAdminHandler
 	TenantInspectHandler       *handler.TenantInspectHandler
+	NotificationHandler        *handler.NotificationHandler
 }
 
 // NewRouter builds the Chi HTTP router with logging, recovery, CORS, health, and /api/v1 routes.
@@ -114,6 +115,11 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 				r.Use(middleware.RequirePasswordChangeComplete)
 
 				r.Get("/tenants", deps.AuthHandler.ListTenants)
+				if deps.NotificationHandler != nil {
+					r.Get("/notifications", deps.NotificationHandler.List)
+					r.Patch("/notifications/{id}/read", deps.NotificationHandler.MarkRead)
+					r.Post("/notifications/read-all", deps.NotificationHandler.MarkAllRead)
+				}
 				r.Group(func(r chi.Router) {
 					if deps.SubscriptionChecker != nil {
 						r.Use(middleware.RequireActiveSubscription(deps.SubscriptionChecker))

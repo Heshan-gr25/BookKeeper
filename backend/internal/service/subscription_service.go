@@ -19,6 +19,7 @@ type SubscriptionService struct {
 	authRepo         *repository.AuthRepository
 	audit            AuditLogger
 	cacheInvalidator SubscriptionCacheInvalidator
+	notifications    *NotificationService
 }
 
 // SubscriptionCacheInvalidator evicts cached write decisions after billing changes.
@@ -32,6 +33,10 @@ func NewSubscriptionService(repo *repository.SubscriptionRepository, authRepo *r
 
 func (s *SubscriptionService) SetSubscriptionCacheInvalidator(invalidator SubscriptionCacheInvalidator) {
 	s.cacheInvalidator = invalidator
+}
+
+func (s *SubscriptionService) SetNotificationService(n *NotificationService) {
+	s.notifications = n
 }
 
 func (s *SubscriptionService) invalidateSubscriptionCache(tenantID uuid.UUID) {
@@ -281,6 +286,19 @@ func (s *SubscriptionService) VerifyPayment(ctx context.Context, actorID, actorT
 		return nil, nil, err
 	}
 	s.invalidateSubscriptionCache(effectiveTenant)
+	if s.notifications != nil {
+		s.notifications.NotifyTenantRoles(
+			ctx,
+			effectiveTenant,
+			[]string{models.RoleFirmAdmin},
+			"subscription",
+			"success",
+			"Subscription Payment Verified",
+			"Your subscription payment has been verified and your billing period has been extended.",
+			"/subscriptions",
+			true,
+		)
+	}
 	return sub, pay, nil
 }
 
@@ -298,6 +316,23 @@ func (s *SubscriptionService) RejectPayment(ctx context.Context, actorID, actorT
 	})
 	if err != nil {
 		return nil, err
+	}
+	if s.notifications != nil {
+		msg := "Your subscription payment receipt was rejected."
+		if reason != "" {
+			msg = "Your subscription payment receipt was rejected: " + reason
+		}
+		s.notifications.NotifyTenantRoles(
+			ctx,
+			effectiveTenant,
+			[]string{models.RoleFirmAdmin},
+			"subscription",
+			"warning",
+			"Subscription Payment Rejected",
+			msg,
+			"/subscriptions",
+			true,
+		)
 	}
 	return pay, nil
 }

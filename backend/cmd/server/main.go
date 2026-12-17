@@ -113,6 +113,11 @@ func main() {
 	workspaceHandler := handler.NewWorkspaceHandler(workspaceSvc)
 	systemAdminHandler := handler.NewSystemAdminHandler(db, auditSvc)
 	tenantInspectHandler := handler.NewTenantInspectHandler(db, auditSvc)
+	mailer := service.NewMailer(logger)
+	notificationRepo := repository.NewNotificationRepository(db)
+	notificationSvc := service.NewNotificationService(notificationRepo, mailer, logger)
+	subSvc.SetNotificationService(notificationSvc)
+	notificationHandler := handler.NewNotificationHandler(notificationSvc)
 
 	router := api.NewRouter(cfg, &api.Dependencies{
 		JWTManager:                 jwtMgr,
@@ -129,6 +134,7 @@ func main() {
 		WorkspaceHandler:           workspaceHandler,
 		SystemAdminHandler:         systemAdminHandler,
 		TenantInspectHandler:       tenantInspectHandler,
+		NotificationHandler:        notificationHandler,
 	})
 
 	srv := &http.Server{
@@ -139,7 +145,7 @@ func main() {
 		IdleTimeout:  60 * time.Second,
 	}
 
-	reminderWorker := service.NewDailyCloseReminderWorker(db, cfg, logger)
+	reminderWorker := service.NewDailyCloseReminderWorker(db, cfg, logger, notificationSvc)
 	go reminderWorker.Start(ctx)
 
 	go func() {

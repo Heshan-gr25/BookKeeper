@@ -8,6 +8,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import { AccountMenu } from "@/components/account-menu";
 import { DailyCloseReminderBanner } from "@/components/branch/daily-close-reminder-banner";
+import { NotificationBell } from "@/components/ui/notification-bell";
 import { formatRoleLabel } from "@/components/admin/admin-types";
 import { WorkspaceLoadingScreen } from "@/components/ui/workspace-loading-screen";
 import {
@@ -209,6 +210,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
                 {signOutError}
               </p>
             )}
+            {accessToken && <NotificationBell accessToken={accessToken} authScope="workspace" />}
             <AccountMenu
               email={user.email}
               roleLabel={formatRoleLabel(user.role)}
