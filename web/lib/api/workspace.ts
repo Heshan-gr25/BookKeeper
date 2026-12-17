@@ -1106,6 +1106,7 @@ export interface DailyCashCloseItem {
 }
 
 export interface DailyCloseSummaryResponse {
+  opening_source?: "drawer" | "ledger" | "closed_snapshot";
   close_date: string;
   opening_cash: string;
   cash_inflows: string;

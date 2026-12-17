@@ -22,6 +22,8 @@ export const dailyCashOpeningSchema = z.object({
   notes: z.string().trim().refine((value) => new TextEncoder().encode(value).length <= 1000, "Notes must not exceed 1000 bytes"),
 });
 
+export const dailyCashCloseSchema = dailyCashOpeningSchema;
+
 export const PASSWORD_MAX_BYTES = 72;
 export const PASSWORD_POLICY_MESSAGE =
   "Password must be at least 8 characters and include uppercase, lowercase, number, and special character";

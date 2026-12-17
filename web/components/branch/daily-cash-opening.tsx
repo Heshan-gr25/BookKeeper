@@ -1,102 +1,69 @@
 "use client";
 
+import { useRef } from "react";
 import { useForm } from "react-hook-form";
+import { CheckCircle2, Wallet } from "lucide-react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import { useDailyCashOpening, useDailyCashOpeningMutations } from "@/hooks/use-daily-opening-queries";
 import { useWorkspaceSubscription } from "@/hooks/use-workspace-queries";
 import { getWorkspaceAccessMessage, getWorkspaceAccessState } from "@/lib/subscription-access";
-import { cashOpeningDifference, colomboBusinessDate } from "@/lib/cash-opening";
+import { colomboBusinessDate } from "@/lib/cash-opening";
 import { dailyCashOpeningSchema } from "@/lib/validation/schemas";
 import { financialValue } from "@/features/workspace/branch-books";
-import { Button, Card, Input, StatusBadge } from "@/components/ui/primitives";
+import { Button, Card, Input } from "@/components/ui/primitives";
 
 export function DailyCashOpeningPanel({ date }: { date: string }) {
   const { accessToken, user, tenant } = useWorkspaceSession();
   const query = useDailyCashOpening(accessToken, tenant?.id, date);
-  const { submit, review } = useDailyCashOpeningMutations(accessToken, tenant?.id);
+  const { submit } = useDailyCashOpeningMutations(accessToken, tenant?.id);
   const subscription = useWorkspaceSubscription(accessToken);
   const access = getWorkspaceAccessState(subscription.data, subscription.error, subscription.isPending);
-  const permissions = user?.permissions ?? [];
-  const canSubmit = permissions.some((p) => ["cashbook:write", "journal:write", "period:close"].includes(p));
-  const canReview = permissions.some((p) => ["journal:approve", "period:close"].includes(p));
-  const { register, watch, handleSubmit, setError, formState: { errors } } = useForm({ defaultValues: { counted_cash: "", notes: "" } });
+  const canSubmit = user?.permissions?.some((permission) => ["cashbook:write", "journal:write", "period:close"].includes(permission)) ?? false;
+  const { register, handleSubmit, setError, formState: { errors } } = useForm({ defaultValues: { counted_cash: "", notes: "" } });
+  const saving = useRef(false);
   const data = query.data;
   const current = data?.current;
-  const difference = cashOpeningDifference(watch("counted_cash"), data?.expected_cash ?? "");
-  const busy = submit.isPending || review.isPending;
-  const error = submit.error ?? review.error;
-  const recordOpening = handleSubmit(async (values) => {
+  const saved = current && current.status !== "rejected";
+  const save = handleSubmit(async (values) => {
+    if (saving.current) return;
     const parsed = dailyCashOpeningSchema.safeParse(values);
     if (!parsed.success) {
-      for (const issue of parsed.error.issues) {
-        const field = issue.path[0] === "notes" ? "notes" : "counted_cash";
-        setError(field, { message: issue.message });
-      }
+      for (const issue of parsed.error.issues) setError(issue.path[0] === "notes" ? "notes" : "counted_cash", { message: issue.message });
       return;
     }
-    if (difference !== null && difference !== "0.00" && !parsed.data.notes) {
-      setError("notes", { message: "Explain the difference from the recorded opening balance" });
-      return;
-    }
-    await submit.mutateAsync({ open_date: date, ...parsed.data }).catch(() => undefined);
+    saving.current = true;
+    try { await submit.mutateAsync({ open_date: date, ...parsed.data }); }
+    catch { /* The mutation error is shown below the form. */ }
+    finally { saving.current = false; }
   });
-
   return (
     <Card id="day-opening" className="scroll-mt-6 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-base font-semibold">Start day · Opening cash</h2>
-          <p className="mt-1 text-sm text-[#61756a]">Enter the physical cash held at the start of {date}. The amount may vary each day.</p>
+      {query.isPending ? <p role="status" className="text-sm text-[#61756a]">Loading opening cash...</p> : query.isError ? <div role="alert" className="flex flex-wrap items-center justify-between gap-3 text-sm"><p>Opening cash could not be loaded.</p><Button onClick={() => query.refetch()}>Try again</Button></div> : data && <>
+        <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3">
+          <div className="flex items-start gap-3">
+            <div className={`mt-0.5 rounded-md p-2 ${saved ? "bg-emerald-50 text-emerald-800" : "bg-[#f0f5f2] text-[#61756a]"}`}>{saved ? <CheckCircle2 size={18} /> : <Wallet size={18} />}</div>
+            <div><h2 className="text-base font-semibold">{saved ? "Opening cash saved" : "Start with your opening cash"}</h2><p className="mt-1 max-w-xl text-xs leading-relaxed text-[#61756a]">{saved ? `Recorded at ${new Date(current.created_at).toLocaleTimeString("en-LK", { timeZone: "Asia/Colombo", hour: "2-digit", minute: "2-digit" })}. This is the starting amount for ${date}.` : "Enter the business cash in the drawer before the day's transactions. No approval is needed."}</p></div>
+          </div>
+          {saved && <strong className="text-xl font-semibold tabular-nums">{financialValue(current.counted_cash)}</strong>}
         </div>
-        {current && <StatusBadge status={current.status} />}
-      </div>
-      {query.isPending ? <p role="status">Loading opening cash…</p> : query.isError ? (
-        <div role="alert" className="space-y-2"><p>Could not load opening cash.</p><Button onClick={() => query.refetch()}>Try again</Button></div>
-      ) : data && (
-        <>
-          <dl className="grid gap-3 sm:grid-cols-3">
-            <div><dt className="text-xs text-[#61756a]">Recorded opening balance</dt><dd className="mt-1 font-semibold">{financialValue(current?.expected_cash ?? data.expected_cash)}</dd></div>
-            <div><dt className="text-xs text-[#61756a]">Physical opening count</dt><dd className="mt-1 font-semibold">{current ? financialValue(current.counted_cash) : "Not entered"}</dd></div>
-            <div><dt className="text-xs text-[#61756a]">Opening difference</dt><dd className="mt-1 font-semibold">{current ? financialValue(current.variance) : "—"}</dd></div>
-          </dl>
-          <p className="text-xs text-[#61756a]">This count does not change the ledger. Record cash added or removed as a transfer or funding transaction. Day-end expected cash continues to use posted balances.</p>
-          {data.has_posted_movements && !current && <p role="status" className="text-sm text-amber-800">Transactions have already been posted for this date. Enter the cash held before those transactions, rather than the current drawer total.</p>}
-          {current && (
-            <div className="space-y-1 text-sm">
-              {current.notes && <p className="whitespace-pre-wrap">{current.notes}</p>}
-              <p className="text-xs text-[#61756a]">Recorded {new Date(current.created_at).toLocaleString("en-LK", { timeZone: "Asia/Colombo" })}</p>
-              {current.status === "pending_approval" && <p className="text-amber-800">The opening difference is awaiting manager review before day-end closing. Approval acknowledges the count; a ledger adjustment remains a separate journal.</p>}
-              {current.status === "rejected" && <p className="text-amber-800">Opening count rejected. Recount and submit again before closing the day.</p>}
-              {current.status === "confirmed" && <p className="text-emerald-800">Opening count confirmed and locked.</p>}
+        {saved ? <>
+          {current.notes && <p className="whitespace-pre-wrap text-sm text-[#61756a]">{current.notes}</p>}
+          <details className="text-xs text-[#61756a]"><summary className="w-fit cursor-pointer rounded-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-600">How this amount is used</summary><div className="mt-2 max-w-2xl space-y-2 leading-relaxed"><p>The starting cash is already owned by the business. It supplies this day's drawer calculation without adding income or changing the accounting ledger.</p><p>Accounting opening for reference: {financialValue(current.expected_cash)}. This can differ from the amount assigned to the drawer.</p></div></details>
+        </> : <>
+          {current?.status === "rejected" && <p className="text-sm text-amber-900">The previous opening was rejected. Enter the correct starting amount.</p>}
+          {data.has_posted_movements && <p className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">Cash transactions are already posted for this date. Enter the amount held before those transactions, rather than the current total.</p>}
+          {data.day_closed ? <p className="text-sm text-[#61756a]">This day already has a closing count. Its opening cannot be changed.</p> : canSubmit && access.canWrite ? <form onSubmit={save} className="space-y-3">
+            <div className="grid items-end gap-3 md:grid-cols-[minmax(180px,1fr)_minmax(180px,1.5fr)_auto]">
+              <label className="space-y-1.5 text-xs font-medium" htmlFor="opening-count">Opening cash (LKR)<Input id="opening-count" inputMode="decimal" placeholder="e.g. 5000.00" aria-invalid={Boolean(errors.counted_cash)} aria-describedby={errors.counted_cash ? "opening-count-error" : undefined} {...register("counted_cash")} /></label>
+              <label className="space-y-1.5 text-xs font-medium" htmlFor="opening-notes">Handover note (optional)<Input id="opening-notes" placeholder="Anything to note about the opening?" aria-invalid={Boolean(errors.notes)} {...register("notes")} /></label>
+              <Button type="submit" variant="primary" disabled={submit.isPending || date > colomboBusinessDate()}>{submit.isPending ? "Saving opening..." : "Save opening cash"}</Button>
             </div>
-          )}
-          {!access.canWrite && <p role="status" className="text-sm">{getWorkspaceAccessMessage(access)}</p>}
-          {data.day_closed && <p className="text-sm">The day is closed or awaiting closing approval. Opening changes are locked.</p>}
-          {canSubmit && access.canWrite && !data.day_closed && (!current || current.status === "rejected") && (
-            <form onSubmit={recordOpening} className="space-y-3">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="space-y-1 text-sm font-medium" htmlFor="opening-count">Opening cash in hand (LKR)
-                  <Input id="opening-count" inputMode="decimal" placeholder="0.00" aria-invalid={Boolean(errors.counted_cash)} aria-describedby={errors.counted_cash ? "opening-count-error" : undefined} {...register("counted_cash")} />
-                  {errors.counted_cash && <span id="opening-count-error" role="alert" className="block text-xs text-red-700">{errors.counted_cash.message}</span>}
-                </label>
-                <label className="space-y-1 text-sm font-medium" htmlFor="opening-notes">Explanation / notes
-                  <Input id="opening-notes" placeholder="Required when the count differs" aria-invalid={Boolean(errors.notes)} aria-describedby={errors.notes ? "opening-notes-error" : undefined} {...register("notes")} />
-                  {errors.notes && <span id="opening-notes-error" role="alert" className="block text-xs text-red-700">{errors.notes.message}</span>}
-                </label>
-              </div>
-              {difference !== null && <p className="text-sm" aria-live="polite">Difference from recorded opening: {financialValue(difference)}{difference !== "0.00" ? " · Manager review required" : ""}</p>}
-              <Button type="submit" variant="primary" disabled={busy || date > colomboBusinessDate()}>{submit.isPending ? "Saving…" : current ? "Submit recount" : "Start day"}</Button>
-            </form>
-          )}
-          {canReview && access.canWrite && !data.day_closed && current?.status === "pending_approval" && current.opened_by !== user?.id && (
-            <div className="flex flex-wrap gap-2">
-              <Button disabled={busy} onClick={() => review.mutate({ id: current.id, decision: "approve" })}>Approve count</Button>
-              <Button disabled={busy} onClick={() => review.mutate({ id: current.id, decision: "reject" })}>Request recount</Button>
-            </div>
-          )}
-        </>
-      )}
-      {error && <p role="alert" className="text-sm text-red-700">{error.message}</p>}
+            {errors.counted_cash && <p id="opening-count-error" role="alert" className="text-xs text-red-700">{errors.counted_cash.message}</p>}
+            {errors.notes && <p role="alert" className="text-xs text-red-700">{errors.notes.message}</p>}
+          </form> : <p className="text-sm text-[#61756a]">{access.canWrite ? "Ask a cashier or accountant to record the opening cash." : getWorkspaceAccessMessage(access)}</p>}
+        </>}
+      </>}
+      {submit.error && <p role="alert" className="text-sm text-red-700">{submit.error.message}</p>}
     </Card>
   );
 }

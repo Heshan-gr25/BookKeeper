@@ -32,9 +32,6 @@ func TestDailyCashOpeningWorkflow(t *testing.T) {
 		t.Fatalf("initial summary=%+v err=%v", summary, err)
 	}
 
-	if _, err := repo.SubmitDailyCashOpening(ctx, f.tenantID, f.creatorID, input("2026-01-02", "950.00", ""), actor); !errors.Is(err, repository.ErrCashOpeningNoteRequired) {
-		t.Fatalf("missing note: %v", err)
-	}
 	// A failed audit rolls the opening back.
 	if _, err := repo.SubmitDailyCashOpening(ctx, f.tenantID, f.creatorID, input("2026-01-02", "1000.00", ""), nil); err == nil {
 		t.Fatal("missing audit accepted")
@@ -44,33 +41,19 @@ func TestDailyCashOpeningWorkflow(t *testing.T) {
 		t.Fatalf("failed write persisted: %+v %v", summary, err)
 	}
 
-	record, err := repo.SubmitDailyCashOpening(ctx, f.tenantID, f.creatorID, input("2026-01-02", "950.00", "Morning count is short"), actor)
+	record, err := repo.SubmitDailyCashOpening(ctx, f.tenantID, f.creatorID, input("2026-01-02", "975.00", ""), actor)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if record.Status != "pending_approval" || record.Variance != "-50.00" {
-		t.Fatalf("wrong discrepancy: %+v", record)
-	}
-	if _, err := repo.SubmitDailyClose(ctx, f.tenantID, f.creatorID, models.SubmitDailyCloseInput{CloseDate: "2026-01-02", CountedCash: "1000.00"}); err == nil {
-		t.Fatal("closed day with unresolved opening")
-	}
-	if _, err := repo.ReviewDailyCashOpening(ctx, f.tenantID, f.creatorID, record.ID, true, actor); !errors.Is(err, repository.ErrConflict) {
-		t.Fatalf("self review: %v", err)
+	if record.Status != "confirmed" || record.CountedCash != "975.00" {
+		t.Fatalf("opening should save without approval: %+v", record)
 	}
 	other := createApprovalFixture(t, ctx, db, "other-opening")
 	if _, err := repo.ReviewDailyCashOpening(ctx, other.tenantID, other.reviewerID, record.ID, true, actor); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("cross tenant review: %v", err)
 	}
-	if _, err := repo.ReviewDailyCashOpening(ctx, f.tenantID, f.reviewerID, record.ID, false, actor); err != nil {
-		t.Fatal(err)
-	}
-	record, err = repo.SubmitDailyCashOpening(ctx, f.tenantID, f.creatorID, input("2026-01-02", "975.00", "Recount still short"), actor)
-	if err != nil {
-		t.Fatal(err)
-	}
-	record, err = repo.ReviewDailyCashOpening(ctx, f.tenantID, f.reviewerID, record.ID, true, actor)
-	if err != nil || record.Status != "confirmed" {
-		t.Fatalf("review: %+v %v", record, err)
+	if _, err := repo.ReviewDailyCashOpening(ctx, f.tenantID, f.reviewerID, record.ID, true, actor); !errors.Is(err, repository.ErrConflict) {
+		t.Fatalf("saved opening should not need review: %v", err)
 	}
 	if _, err := repo.SubmitDailyCashOpening(ctx, f.tenantID, f.creatorID, input("2026-01-02", "975.00", ""), actor); !errors.Is(err, repository.ErrConflict) {
 		t.Fatalf("duplicate: %v", err)
@@ -94,8 +77,8 @@ func TestDailyCashOpeningWorkflow(t *testing.T) {
 	if err := db.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM audit_logs WHERE tenant_id=$1 AND resource_type='daily_cash_opening'`, f.tenantID).Scan(&audits); err != nil {
 		t.Fatal(err)
 	}
-	if audits != 4 {
-		t.Fatalf("audit events=%d want 4", audits)
+	if audits != 1 {
+		t.Fatalf("audit events=%d want 1", audits)
 	}
 
 	// Concurrent starts serialize; exactly one succeeds and writes an audit.
