@@ -2,9 +2,9 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { CircleHelp, Menu, X } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { Suspense, type ReactNode, useEffect, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import { AccountMenu } from "@/components/account-menu";
 import { DailyCloseReminderBanner } from "@/components/branch/daily-close-reminder-banner";
@@ -16,27 +16,24 @@ import { WorkspaceLoadingScreen } from "@/components/ui/workspace-loading-screen
 import {
   getHrefForNavLabel,
   getNavLabelForPathname,
-  getRouteForNavLabel,
   initialsFromEmail,
   mapApiRoleToUserRole,
   roleNavigation,
 } from "@/features/workspace/dashboard-config";
+import { getStatementTab, isWorkspaceHrefActive } from "@/features/workspace/navigation-state";
 
 export function DashboardShell({ children }: { children: ReactNode }) {
+  return <Suspense fallback={<WorkspaceLoadingScreen />}><DashboardShellContent>{children}</DashboardShellContent></Suspense>;
+}
+
+function DashboardShellContent({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const router = useRouter();
   const { checking, accessToken, user, tenant, signOut } = useWorkspaceSession();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [signOutError, setSignOutError] = useState("");
-  const [activeQueryPage, setActiveQueryPage] = useState<string | null>(null);
-  const [activeQueryBook, setActiveQueryBook] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    setActiveQueryPage(pathname === "/" ? params.get("page") : null);
-    setActiveQueryBook(pathname === "/transactions" ? params.get("book") : null);
-  }, [pathname]);
+  const activeQueryPage = searchParams.get("page");
 
   useEffect(() => {
     if (!checking && !accessToken) {
@@ -53,7 +50,9 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   const activeTitle =
     pathname === "/" && activeQueryPage
       ? activeQueryPage
-      : getNavLabelForPathname(pathname);
+      : pathname === "/statements"
+        ? getStatementTab(searchParams) === "customers" ? "Customer statements" : "Supplier statements"
+        : getNavLabelForPathname(pathname);
 
   return (
     <div className={`workspace${mobileOpen ? " workspace-nav-open" : ""}`}>
@@ -105,34 +104,14 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             <div className="nav-section" key={section.title}>
               <p className="nav-section-title">{section.title}</p>
               {section.items.map(({ label, icon: Icon }) => {
-                const directRoute = getRouteForNavLabel(label);
                 const href = getHrefForNavLabel(label);
-                const [routePath, routeQuery] = (directRoute ?? "").split("?");
-                const routeBook = routeQuery ? new URLSearchParams(routeQuery).get("book") : null;
-                const isActive =
-                  pathname === "/"
-                    ? activeQueryPage
-                      ? activeQueryPage === label
-                      : label === "Dashboard"
-                    : routeBook
-                      ? pathname === routePath && activeQueryBook === routeBook
-                      : Boolean(routePath && routePath !== "/" && pathname?.startsWith(routePath));
+                const isActive = isWorkspaceHrefActive(href, pathname, searchParams);
                 return (
                   <Link
                     key={label}
                     href={href}
                     onClick={() => {
                       setMobileOpen(false);
-                      if (!directRoute) {
-                        setActiveQueryPage(label);
-                        setActiveQueryBook(null);
-                      } else if (directRoute === "/") {
-                        setActiveQueryPage(null);
-                        setActiveQueryBook(null);
-                      } else if (routeBook) {
-                        setActiveQueryBook(routeBook);
-                        setActiveQueryPage(null);
-                      }
                     }}
                     className={`nav-link${isActive ? " active" : ""}`}
                     aria-current={isActive ? "page" : undefined}

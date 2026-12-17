@@ -1,6 +1,7 @@
 "use client";
 
 import { colomboBusinessDate } from "@/lib/cash-opening";
+import { canEnterInvoices } from "@/features/workspace/invoice-access";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -42,10 +43,7 @@ type DraftInvoiceLine = {
 export default function NewInvoicePage() {
   const router = useRouter();
   const { accessToken, user } = useWorkspaceSession();
-  const canWrite =
-    (user?.permissions?.includes("sales:write") ||
-      user?.permissions?.includes("journal:write")) ??
-    false;
+  const canWrite = canEnterInvoices(user?.permissions);
   const subscription = useWorkspaceSubscription(accessToken);
   const access = getWorkspaceAccessState(
     subscription.data,

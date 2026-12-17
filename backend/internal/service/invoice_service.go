@@ -34,7 +34,7 @@ func (s *InvoiceService) CreateDraft(
 	email, role string,
 	invoice *models.Invoice,
 ) (*models.Invoice, error) {
-	if !models.HasPermission(role, models.PermSalesWrite) {
+	if !canEnterInvoices(ctx, role) {
 		return nil, ErrAccountingForbidden
 	}
 	if invoice == nil || actorID == uuid.Nil || tenantID == uuid.Nil {
@@ -93,7 +93,7 @@ func (s *InvoiceService) CreateDraft(
 
 // SendInvoice issues a draft invoice so that it can receive payments.
 func (s *InvoiceService) SendInvoice(ctx context.Context, actorID, tenantID uuid.UUID, email, role string, invoiceID uuid.UUID) (time.Time, error) {
-	if !models.HasPermission(role, models.PermSalesWrite) {
+	if !canEnterInvoices(ctx, role) {
 		return time.Time{}, ErrAccountingForbidden
 	}
 	if actorID == uuid.Nil || tenantID == uuid.Nil || invoiceID == uuid.Nil {
@@ -116,8 +116,7 @@ func (s *InvoiceService) SendInvoice(ctx context.Context, actorID, tenantID uuid
 // RecordPayment creates a balanced receipt journal and reserves the invoice balance
 // until that journal is approved and posted.
 func (s *InvoiceService) RecordPayment(ctx context.Context, actorID, tenantID uuid.UUID, email, role string, payment *models.InvoicePaymentRequest) error {
-	canCollect := middleware.ContextHasPermission(ctx, role, models.PermCashBookWrite) || middleware.ContextHasPermission(ctx, role, models.PermInvoicesPayment) || middleware.ContextHasPermission(ctx, role, models.PermSalesWrite) || middleware.ContextHasPermission(ctx, role, models.PermJournalWrite)
-	if !canCollect {
+	if !canEnterInvoices(ctx, role) {
 		return ErrAccountingForbidden
 	}
 	if payment == nil || actorID == uuid.Nil || tenantID == uuid.Nil || payment.InvoiceID == uuid.Nil ||
@@ -150,6 +149,13 @@ func (s *InvoiceService) RecordPayment(ctx context.Context, actorID, tenantID uu
 		},
 	}
 	return s.invoices.CreatePaymentRequest(ctx, payment, autoSubmit, audit)
+}
+
+func canEnterInvoices(ctx context.Context, role string) bool {
+	return middleware.ContextHasPermission(ctx, role, models.PermCashBookWrite) ||
+		middleware.ContextHasPermission(ctx, role, models.PermInvoicesPayment) ||
+		middleware.ContextHasPermission(ctx, role, models.PermSalesWrite) ||
+		middleware.ContextHasPermission(ctx, role, models.PermJournalWrite)
 }
 
 func sriLankaDate() time.Time {
