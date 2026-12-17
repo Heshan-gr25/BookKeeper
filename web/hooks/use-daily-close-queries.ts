@@ -3,10 +3,10 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { approveDailyClose, getDailyCloseSummary, rejectDailyClose, submitDailyClose } from "@/lib/api/workspace";
 
-export function useDailyCloseSummary(token: string | null, tenantID: string | undefined, date: string) {
+export function useDailyCloseSummary(token: string | null, tenantID: string | undefined, date: string, enabled = true) {
   return useQuery({
     queryKey: ["workspace", "daily-close", tenantID, date],
-    queryFn: token && tenantID ? () => getDailyCloseSummary(token, date) : skipToken,
+    queryFn: enabled && token && tenantID ? () => getDailyCloseSummary(token, date) : skipToken,
     refetchInterval: 30_000,
     refetchOnWindowFocus: true,
   });

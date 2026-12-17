@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import { useToast } from "@/components/ui/toast-provider";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -101,17 +102,11 @@ export function AdminShell({ children }: { children: ReactNode }) {
       if (!desktop.matches) trigger?.focus();
     };
   }, [mobileNavOpen]);
-  const [toast, setToast] = useState<{ message: string; isError: boolean } | null>(null);
-
+  const toastService = useToast();
+  const toastSequence = useRef(0);
   const notify = useCallback((message: string, isError = false) => {
-    setToast({ message, isError });
-  }, []);
-
-  useEffect(() => {
-    if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 4500);
-    return () => window.clearTimeout(timer);
-  }, [toast]);
+    toastService.notify({ id: `admin-action-${Date.now()}-${toastSequence.current++}`, title: message, tone: isError ? "critical" : "success" });
+  }, [toastService.notify]);
 
   useEffect(() => {
     let active = true;
@@ -302,7 +297,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
                 <RefreshCw className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Refresh</span>
               </Button>
-              <NotificationBell accessToken={accessToken} authScope="admin" />
+              <NotificationBell userId={user.id} accessToken={accessToken} authScope="admin" />
               <AccountMenu
                 email={user.email}
                 roleLabel="Product Owner"
@@ -337,18 +332,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
           />
         )}
 
-        {toast && (
-          <div
-            role={toast.isError ? "alert" : "status"}
-            className={`fixed right-5 bottom-5 z-50 rounded-xl border px-4 py-3 text-xs font-semibold backdrop-blur-md shadow-[var(--popover-shadow)] animate-[toast-enter_240ms_var(--ease-out)] ${
-              toast.isError
-                ? "border-[#fecaca] bg-[#fef2f2]/95 text-[#b91c1c]"
-                : "border-[#ccebd9] bg-[#eaf7f1]/95 text-[#0b6e4f]"
-            }`}
-          >
-            {toast.message}
-          </div>
-        )}
+
       </div>
     </AdminSessionContext.Provider>
   );

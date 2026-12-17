@@ -17,3 +17,9 @@ Outcome: backend tests passed against isolated PostgreSQL with owner/runtime rol
 Operational scope remains branch-wide cash, excluding Petty Cash. Bank balances and GL reports do not receive the daily float. Cash movements still use the existing cash-account identification rules, and only posted movements affect the drawer. After closing, the displayed expected amount uses the saved close snapshot. Existing ledger-only dates retain their compatibility fallback.
 
 Implementation is local on `fix/daily-drawer-opening`, pending commit/push authorization.
+
+## Cash Book and dashboard presentation
+
+The Cash Book now shows a dated daily balance (opening cash, posted receipts, posted payments, expected drawer cash), using the same React Query hook and response as Daily Summary and the dashboard. This replaces the cash register's monthly movement cards; other books retain their existing monthly summaries. Transaction search/status filters do not change the daily balance. Historical closing snapshots remain intact.
+
+The dashboard's drawer is a daily metric, not an extra account. Remove its duplicate account-list row; label the existing account list as accounting opening balances. Saving a physical opening remains a count and does not insert a receipt or change the general ledger. Loading/error copy must not claim that no opening exists before data is available.

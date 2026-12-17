@@ -191,7 +191,7 @@ function DashboardShellContent({ children }: { children: ReactNode }) {
                 {signOutError}
               </p>
             )}
-            {accessToken && <NotificationBell accessToken={accessToken} authScope="workspace" />}
+            {accessToken && <NotificationBell userId={user.id} accessToken={accessToken} authScope="workspace" />}
             <AccountMenu
               email={user.email}
               roleLabel={formatRoleLabel(user.role)}

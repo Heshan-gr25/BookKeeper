@@ -1164,6 +1164,7 @@ export function getHrefForNavLabel(label: string): string {
 
 export function getNavLabelForPathname(pathname: string | null): string {
   if (!pathname || pathname === "/") return "Overview";
+  if (pathname === "/cash-funding") return "Record business cash";
   for (const [route, label] of Object.entries(ROUTE_TO_LABEL_MAP)) {
     if (route !== "/" && pathname.startsWith(route)) {
       return label;

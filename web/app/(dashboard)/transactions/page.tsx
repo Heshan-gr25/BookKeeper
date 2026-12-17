@@ -23,6 +23,7 @@ import {
 } from "@/hooks/use-workspace-queries";
 import { Button, Card, EmptyState, Input, LoadError, PageHeader } from "@/components/ui/primitives";
 import { CustomSelect } from "@/components/ui/custom-select";
+import { CashBookDailySummary } from "@/components/branch/cash-book-daily-summary";
 import { TransactionRecords } from "@/components/branch/transaction-records";
 import { getWorkspaceAccessMessage, getWorkspaceAccessState } from "@/lib/subscription-access";
 import { ApiError } from "@/lib/api/http";
@@ -259,7 +260,7 @@ function Register({
           ))}
         </div>
       )}
-      {book && book !== "sales" && user?.permissions?.includes("reports:view") && <BookSummary book={book} />}
+      {book === "cash" ? <CashBookDailySummary /> : book && book !== "sales" && user?.permissions?.includes("reports:view") ? <BookSummary book={book} /> : null}
       <Card className="min-w-0 space-y-4">
         <div className="grid min-w-0 items-end gap-3 @2xl/register:grid-cols-[minmax(0,1fr)_12rem_auto]">
           <label className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#4a5c53]">

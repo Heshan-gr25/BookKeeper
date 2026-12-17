@@ -1,6 +1,16 @@
 import { z } from "zod";
 import { colomboBusinessDate } from "../cash-opening";
 
+export const cashFundingSchema = z.object({
+  source: z.enum(["opening", "transfer"], { errorMap: () => ({ message: "Choose opening business cash or a transfer." }) }),
+  debit_account_id: z.string().uuid("Choose the receiving cash account."),
+  credit_account_id: z.string().uuid("Choose the source account."),
+  amount: z.string().trim().refine((value) => /^\d{1,13}(\.\d{1,2})?$/.test(value) && /[1-9]/.test(value), "Enter a positive amount with at most two decimals."),
+  entry_date: z.string().refine((value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value && value <= colomboBusinessDate(), "Choose a valid entry date, today or earlier."),
+  reference: z.string().trim().min(1, "Enter a reference.").max(100),
+  description: z.string().trim().min(2, "Explain the source of the money.").max(1000),
+}).refine((value) => value.debit_account_id !== value.credit_account_id, { message: "The receiving and source accounts must differ.", path: ["credit_account_id"] });
+
 export const optionalCreditLimitSchema = z.string().trim().refine(
   (value) => value === "" || /^\d{1,13}(\.\d{1,2})?$/.test(value),
   "Leave blank for no limit, or enter a nonnegative amount with up to two decimal places",
