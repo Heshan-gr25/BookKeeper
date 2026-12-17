@@ -1550,7 +1550,22 @@ export default function AppDashboard() {
               )}
 
               {(isCashier || isSalesperson) && (
-                <RoleFocusPanel role={role} onOpen={() => showPage(isCashier ? "Cash book" : "Sales journal")} />
+                <RoleFocusPanel
+                  role={role}
+                  onOpen={() => showPage(isCashier ? "Cash book" : "Sales journal")}
+                  cashReceiptsTotal={money(
+                    activity.filter((a) => a.amount > 0).reduce((s, a) => s + a.amount, 0)
+                  )}
+                  cashReceiptsCount={activity.filter((a) => a.amount > 0).length}
+                  cashPaymentsTotal={money(
+                    activity.filter((a) => a.amount < 0).reduce((s, a) => s + Math.abs(a.amount), 0)
+                  )}
+                  cashPaymentsCount={activity.filter((a) => a.amount < 0).length}
+                  openInvoicesCount={0}
+                  partPaidCount={0}
+                  salesTotal={money(salesTotal)}
+                  totalInvoicesCount={activity.filter((a) => a.amount > 0).length}
+                />
               )}
 
               {!isCashier && !isSalesperson && <section className="dashboard-grid">
@@ -1919,18 +1934,40 @@ export default function AppDashboard() {
   );
 }
 
-function RoleFocusPanel({ role, onOpen }: { role: UserRole; onOpen: () => void }) {
+function RoleFocusPanel({
+  role,
+  onOpen,
+  cashReceiptsTotal,
+  cashReceiptsCount,
+  cashPaymentsTotal,
+  cashPaymentsCount,
+  openInvoicesCount,
+  partPaidCount,
+  salesTotal,
+  totalInvoicesCount,
+}: {
+  role: UserRole;
+  onOpen: () => void;
+  cashReceiptsTotal: string;
+  cashReceiptsCount: number;
+  cashPaymentsTotal: string;
+  cashPaymentsCount: number;
+  openInvoicesCount: number;
+  partPaidCount: number;
+  salesTotal: string;
+  totalInvoicesCount: number;
+}) {
   const isCashier = role === "Cashier";
   const highlights = isCashier
     ? [
-        { label: "Cash receipts", value: "LKR 125,000.00", status: "6 received" },
-        { label: "Cash payments", value: "LKR 18,750.00", status: "3 recorded" },
-        { label: "End-of-day count", value: "Not started", status: "Needs attention" },
+        { label: "Cash receipts", value: cashReceiptsTotal, status: `${cashReceiptsCount} received` },
+        { label: "Cash payments", value: cashPaymentsTotal, status: `${cashPaymentsCount} recorded` },
+        { label: "End-of-day count", value: "Open", status: "Go to Daily summary" },
       ]
     : [
-        { label: "Open invoices", value: "12", status: "Across 8 customers" },
-        { label: "Part-paid invoices", value: "4", status: "Follow-up due" },
-        { label: "Sales this month", value: "LKR 1,842,300.00", status: "126 invoices" },
+        { label: "Open invoices", value: String(openInvoicesCount), status: `${totalInvoicesCount} total invoices` },
+        { label: "Part-paid invoices", value: String(partPaidCount), status: partPaidCount > 0 ? "Follow-up due" : "All clear" },
+        { label: "Sales total", value: salesTotal, status: `${totalInvoicesCount} invoices` },
       ];
 
   return (
