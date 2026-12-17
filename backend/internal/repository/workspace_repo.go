@@ -2385,13 +2385,19 @@ func queryDailyCashMetrics(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, c
 		ORDER BY c.depth ASC LIMIT 1`, tenantID).Scan(&tolerance)
 
 	_ = tx.QueryRow(ctx, `
-		SELECT COALESCE(SUM(CASE WHEN jli.debit_credit = 'debit' THEN jli.amount ELSE -jli.amount END), 0)::float8
+		SELECT COALESCE((
+			SELECT SUM(a.opening_balance)
+			FROM accounts a
+			JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
+			WHERE a.tenant_id = $1 AND c.type = 'asset'
+			  AND LOWER(a.name) LIKE '%cash%' AND LOWER(a.name) NOT LIKE '%petty%'
+		), 0)::float8 + COALESCE(SUM(CASE WHEN jli.debit_credit = 'debit' THEN jli.amount ELSE -jli.amount END), 0)::float8
 		FROM journal_entries je
 		JOIN accounting_books b ON b.id = je.book_id
 		JOIN journal_line_items jli ON jli.journal_entry_id = je.id
 		JOIN accounts a ON a.id = jli.account_id AND a.tenant_id = je.tenant_id
 		JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = je.tenant_id
-		WHERE je.tenant_id = $1 AND b.book_type = 'cash' AND je.state = 'posted' AND je.entry_date < $2::date
+		WHERE je.tenant_id = $1 AND je.state = 'posted' AND je.entry_date < $2::date
 		  AND c.type = 'asset' AND LOWER(a.name) LIKE '%cash%' AND LOWER(a.name) NOT LIKE '%petty%'`,
 		tenantID, closeDate,
 	).Scan(&opening)
@@ -2405,7 +2411,7 @@ func queryDailyCashMetrics(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, c
 		JOIN journal_line_items jli ON jli.journal_entry_id = je.id
 		JOIN accounts a ON a.id = jli.account_id AND a.tenant_id = je.tenant_id
 		JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = je.tenant_id
-		WHERE je.tenant_id = $1 AND b.book_type = 'cash' AND je.state = 'posted' AND je.entry_date = $2::date
+		WHERE je.tenant_id = $1 AND je.state = 'posted' AND je.entry_date = $2::date
 		  AND c.type = 'asset' AND LOWER(a.name) LIKE '%cash%' AND LOWER(a.name) NOT LIKE '%petty%'`,
 		tenantID, closeDate,
 	).Scan(&inflows, &outflows)
@@ -2440,8 +2446,49 @@ func (r *WorkspaceRepository) GetDailyCloseSummary(ctx context.Context, tenantID
 		summary.CashInflows = fmt.Sprintf("%.2f", inflows)
 		summary.CashOutflows = fmt.Sprintf("%.2f", outflows)
 		summary.ExpectedCash = fmt.Sprintf("%.2f", expected)
+		if err := tx.QueryRow(ctx, `
+			WITH cash_entries AS (
+				SELECT j.id,
+				       SUM(CASE WHEN l.debit_credit = 'debit' THEN l.amount ELSE -l.amount END) AS movement
+				FROM journal_entries j
+				JOIN accounting_books b ON b.id = j.book_id AND b.tenant_id = j.tenant_id
+				JOIN journal_line_items l ON l.journal_entry_id = j.id AND l.tenant_id = j.tenant_id
+				JOIN accounts a ON a.id = l.account_id AND a.tenant_id = j.tenant_id
+				JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = j.tenant_id
+				WHERE j.tenant_id = $1 AND j.state = 'posted'
+				  AND j.entry_date = $2::date AND c.type = 'asset'
+				  AND LOWER(a.name) LIKE '%cash%' AND LOWER(a.name) NOT LIKE '%petty%'
+				GROUP BY j.id
+			)
+			SELECT COALESCE(SUM(movement), 0)::text,
+			       COUNT(*) FILTER (WHERE movement > 0)::int,
+			       COUNT(*) FILTER (WHERE movement < 0)::int
+			FROM cash_entries`, tenantID, closeDate,
+		).Scan(&summary.NetCashMovement, &summary.CashReceiptCount, &summary.CashPaymentCount); err != nil {
+			return err
+		}
 		summary.ToleranceLKR = fmt.Sprintf("%.2f", tolerance)
 		summary.UnpostedCount = unposted
+		if err := tx.QueryRow(ctx, `
+			WITH petty_accounts AS (
+				SELECT a.id, a.opening_balance
+				FROM accounts a
+			JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
+			WHERE a.tenant_id = $1 AND c.type = 'asset' AND LOWER(a.name) LIKE '%petty%'
+			), opening AS (
+				SELECT COALESCE(SUM(opening_balance), 0) AS amount FROM petty_accounts
+			), movement AS (
+				SELECT COALESCE(SUM(CASE WHEN l.debit_credit = 'debit' THEN l.amount ELSE -l.amount END), 0) AS amount
+				FROM petty_accounts a
+				JOIN journal_line_items l ON l.account_id = a.id AND l.tenant_id = $1
+				JOIN journal_entries j ON j.id = l.journal_entry_id AND j.tenant_id = $1 AND j.state = 'posted'
+				JOIN accounting_books b ON b.id = j.book_id AND b.tenant_id = $1
+				WHERE j.entry_date <= $2::date
+			)
+			SELECT (opening.amount + movement.amount)::text FROM opening CROSS JOIN movement`, tenantID, closeDate,
+		).Scan(&summary.PettyCashBalance); err != nil {
+			return err
+		}
 
 		rows, err := tx.Query(ctx, `
 			SELECT d.id, d.tenant_id, to_char(d.close_date,'YYYY-MM-DD'),

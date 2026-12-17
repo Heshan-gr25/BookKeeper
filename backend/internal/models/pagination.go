@@ -15,7 +15,7 @@ const (
 
 // PageParams carries the shared limit/offset/search/status filters accepted by list endpoints.
 type PageParams struct {
-	BookScope string `json:"-"` // Set from the authenticated role only.
+	BookScope string `json:"-"` // Set by the handler after role and permission checks.
 	Limit     int
 	Offset    int
 	Search    string
