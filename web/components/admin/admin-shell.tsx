@@ -34,6 +34,7 @@ import type { AuthTenant, AuthUser } from "@/lib/api/types";
 import { adminKeys } from "@/hooks/use-admin-queries";
 import { AccountMenu } from "@/components/account-menu";
 import { WorkspaceLoadingScreen } from "@/components/ui/workspace-loading-screen";
+import { NotificationBell } from "@/components/ui/notification-bell";
 import { ForcePasswordChangeModal } from "@/components/auth/force-password-change-modal";
 import { Button } from "@/components/ui/primitives";
 import { AdminLoginView } from "./admin-login-view";
@@ -301,6 +302,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
                 <RefreshCw className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Refresh</span>
               </Button>
+              <NotificationBell accessToken={accessToken} authScope="admin" />
               <AccountMenu
                 email={user.email}
                 roleLabel="Product Owner"

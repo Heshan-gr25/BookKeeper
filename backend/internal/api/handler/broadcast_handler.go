@@ -92,12 +92,17 @@ func (h *BroadcastHandler) ListBroadcasts(w http.ResponseWriter, r *http.Request
 }
 
 func (h *BroadcastHandler) ListReceipts(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid broadcast id"})
 		return
 	}
-	items, err := h.svc.ListReceipts(r.Context(), id)
+	items, err := h.svc.ListReceipts(r.Context(), id, ac.TenantID, ac.Role)
 	if err != nil {
 		HandleServiceError(w, err)
 		return
@@ -106,12 +111,17 @@ func (h *BroadcastHandler) ListReceipts(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *BroadcastHandler) Unpin(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid broadcast id"})
 		return
 	}
-	if err := h.svc.Unpin(r.Context(), id); err != nil {
+	if err := h.svc.Unpin(r.Context(), id, ac.TenantID, ac.UserID, ac.Email, ac.Role); err != nil {
 		HandleServiceError(w, err)
 		return
 	}
@@ -119,12 +129,17 @@ func (h *BroadcastHandler) Unpin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *BroadcastHandler) RetryEmails(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid broadcast id"})
 		return
 	}
-	queued, err := h.svc.RetryFailedEmails(r.Context(), id)
+	queued, err := h.svc.RetryFailedEmails(r.Context(), id, ac.TenantID, ac.UserID, ac.Email, ac.Role)
 	if err != nil {
 		HandleServiceError(w, err)
 		return

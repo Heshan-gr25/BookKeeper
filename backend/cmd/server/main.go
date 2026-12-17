@@ -119,7 +119,7 @@ func main() {
 	subSvc.SetNotificationService(notificationSvc)
 	notificationHandler := handler.NewNotificationHandler(notificationSvc)
 	broadcastRepo := repository.NewBroadcastRepository(db)
-	broadcastSvc := service.NewBroadcastService(broadcastRepo, mailer, logger)
+	broadcastSvc := service.NewBroadcastService(broadcastRepo, mailer, auditSvc, logger)
 	broadcastHandler := handler.NewBroadcastHandler(broadcastSvc)
 
 	router := api.NewRouter(cfg, &api.Dependencies{

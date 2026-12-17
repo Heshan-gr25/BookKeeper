@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 
@@ -45,15 +46,35 @@ type CreateBroadcastRequest struct {
 type BroadcastService struct {
 	repo   *repository.BroadcastRepository
 	mailer *Mailer
+	audit  AuditLogger
 	logger *slog.Logger
 }
 
 func NewBroadcastService(
 	repo *repository.BroadcastRepository,
 	mailer *Mailer,
+	audit AuditLogger,
 	logger *slog.Logger,
 ) *BroadcastService {
-	return &BroadcastService{repo: repo, mailer: mailer, logger: logger}
+	return &BroadcastService{repo: repo, mailer: mailer, audit: audit, logger: logger}
+}
+
+func buildPublicCTAURL(linkURL string) string {
+	base := strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_WEB_URL")), "/")
+	if base == "" {
+		return ""
+	}
+	link := strings.TrimSpace(linkURL)
+	if link == "" {
+		return base
+	}
+	if strings.HasPrefix(link, "http://") || strings.HasPrefix(link, "https://") {
+		return link
+	}
+	if !strings.HasPrefix(link, "/") {
+		link = "/" + link
+	}
+	return base + link
 }
 
 func (s *BroadcastService) ListTargets(
@@ -165,20 +186,44 @@ func (s *BroadcastService) Send(
 		return uuid.Nil, 0, err
 	}
 
+	if s.audit != nil {
+		_ = s.audit.Log(ctx, &models.AuditLog{
+			TenantID:     senderTenantID,
+			EventType:    "COMM.BROADCAST_SENT",
+			ActorID:      &senderUserID,
+			ActorEmail:   senderEmail,
+			ActorRole:    senderRole,
+			ResourceType: "announcements",
+			ResourceID:   id.String(),
+			Action:       "CREATE",
+			Status:       "success",
+			Metadata: map[string]any{
+				"recipient_count": len(recipients),
+				"target_summary":  summary,
+				"send_email":      req.SendEmail,
+				"pin_banner":      req.PinBanner,
+			},
+		})
+	}
+
 	if req.SendEmail && s.mailer != nil {
+		ctaURL := buildPublicCTAURL(item.LinkURL)
 		go func(bID uuid.UUID, recs []repository.BroadcastRecipient) {
 			bgCtx := context.Background()
-			for _, rec := range recs {
+			for i, rec := range recs {
 				if strings.TrimSpace(rec.Email) == "" {
 					continue
+				}
+				if i > 0 {
+					time.Sleep(550 * time.Millisecond)
 				}
 				mailErr := s.mailer.SendBrandedEmail(
 					rec.Email,
 					title,
 					title,
 					body,
-					"Open BookKeeper",
-					"",
+					"Open in BookKeeper",
+					ctaURL,
 				)
 				if mailErr != nil && s.logger != nil {
 					s.logger.Warn("broadcast: email delivery failed", slog.String("to", rec.Email), slog.Any("error", mailErr))
@@ -199,26 +244,81 @@ func (s *BroadcastService) ListBroadcasts(
 	return s.repo.ListBroadcasts(ctx, senderTenantID, senderRole == models.RoleProductOwner)
 }
 
+func (s *BroadcastService) checkOwnership(ctx context.Context, announcementID, actorTenantID uuid.UUID, actorRole string) error {
+	if actorRole == models.RoleProductOwner {
+		return nil
+	}
+	ok, err := s.repo.IsBroadcastOwner(ctx, announcementID, actorTenantID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrForbiddenTenant
+	}
+	return nil
+}
+
 func (s *BroadcastService) ListReceipts(
 	ctx context.Context,
-	announcementID uuid.UUID,
+	announcementID, actorTenantID uuid.UUID,
+	actorRole string,
 ) ([]repository.BroadcastReceiptItem, error) {
+	if err := s.checkOwnership(ctx, announcementID, actorTenantID, actorRole); err != nil {
+		return nil, err
+	}
 	return s.repo.ListReceipts(ctx, announcementID)
 }
 
-func (s *BroadcastService) Unpin(ctx context.Context, announcementID uuid.UUID) error {
-	return s.repo.UnpinBroadcast(ctx, announcementID)
+func (s *BroadcastService) Unpin(ctx context.Context, announcementID, actorTenantID, actorUserID uuid.UUID, actorEmail, actorRole string) error {
+	if err := s.checkOwnership(ctx, announcementID, actorTenantID, actorRole); err != nil {
+		return err
+	}
+	if err := s.repo.UnpinBroadcast(ctx, announcementID); err != nil {
+		return err
+	}
+	if s.audit != nil {
+		_ = s.audit.Log(ctx, &models.AuditLog{
+			TenantID:     actorTenantID,
+			EventType:    "COMM.BROADCAST_UNPIN",
+			ActorID:      &actorUserID,
+			ActorEmail:   actorEmail,
+			ActorRole:    actorRole,
+			ResourceType: "announcements",
+			ResourceID:   announcementID.String(),
+			Action:       "UPDATE",
+			Status:       "success",
+		})
+	}
+	return nil
 }
 
-func (s *BroadcastService) RetryFailedEmails(ctx context.Context, announcementID uuid.UUID) (int, error) {
-	title, body, recs, err := s.repo.GetUnsentEmailRecipients(ctx, announcementID)
+func (s *BroadcastService) RetryFailedEmails(ctx context.Context, announcementID, actorTenantID, actorUserID uuid.UUID, actorEmail, actorRole string) (int, error) {
+	if err := s.checkOwnership(ctx, announcementID, actorTenantID, actorRole); err != nil {
+		return 0, err
+	}
+	title, body, linkURL, recs, err := s.repo.GetUnsentEmailRecipients(ctx, announcementID)
 	if err != nil {
 		return 0, err
 	}
 	if len(recs) == 0 {
 		return 0, nil
 	}
+	if s.audit != nil {
+		_ = s.audit.Log(ctx, &models.AuditLog{
+			TenantID:     actorTenantID,
+			EventType:    "COMM.BROADCAST_RETRY_EMAILS",
+			ActorID:      &actorUserID,
+			ActorEmail:   actorEmail,
+			ActorRole:    actorRole,
+			ResourceType: "announcements",
+			ResourceID:   announcementID.String(),
+			Action:       "UPDATE",
+			Status:       "success",
+			Metadata:     map[string]any{"queued": len(recs)},
+		})
+	}
 	if s.mailer != nil {
+		ctaURL := buildPublicCTAURL(linkURL)
 		go func(bID uuid.UUID, t, b string, list []repository.BroadcastRecipient) {
 			bgCtx := context.Background()
 			for i, rec := range list {
@@ -228,7 +328,7 @@ func (s *BroadcastService) RetryFailedEmails(ctx context.Context, announcementID
 				if i > 0 {
 					time.Sleep(550 * time.Millisecond)
 				}
-				mailErr := s.mailer.SendBrandedEmail(rec.Email, t, t, b, "Open BookKeeper", "")
+				mailErr := s.mailer.SendBrandedEmail(rec.Email, t, t, b, "Open in BookKeeper", ctaURL)
 				if mailErr != nil && s.logger != nil {
 					s.logger.Warn("broadcast: retry email failed", slog.String("to", rec.Email), slog.Any("error", mailErr))
 				}

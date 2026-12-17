@@ -310,19 +310,36 @@ func (r *BroadcastRepository) RecordEmailDelivery(
 	_ = tx.Commit(ctx)
 }
 
-func (r *BroadcastRepository) GetUnsentEmailRecipients(
+func (r *BroadcastRepository) IsBroadcastOwner(
 	ctx context.Context,
-	announcementID uuid.UUID,
-) (string, string, []BroadcastRecipient, error) {
+	announcementID, senderTenantID uuid.UUID,
+) (bool, error) {
 	tx, err := r.db.BeginIdentityTx(ctx)
 	if err != nil {
-		return "", "", nil, err
+		return false, err
 	}
 	defer tx.Rollback(ctx)
 
-	var title, body string
-	if err := tx.QueryRow(ctx, `SELECT title, body FROM announcements WHERE id = $1`, announcementID).Scan(&title, &body); err != nil {
-		return "", "", nil, err
+	var exists bool
+	err = tx.QueryRow(ctx, `
+		SELECT EXISTS(SELECT 1 FROM announcements WHERE id = $1 AND sender_tenant_id = $2)
+	`, announcementID, senderTenantID).Scan(&exists)
+	return exists, err
+}
+
+func (r *BroadcastRepository) GetUnsentEmailRecipients(
+	ctx context.Context,
+	announcementID uuid.UUID,
+) (string, string, string, []BroadcastRecipient, error) {
+	tx, err := r.db.BeginIdentityTx(ctx)
+	if err != nil {
+		return "", "", "", nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	var title, body, linkURL string
+	if err := tx.QueryRow(ctx, `SELECT title, body, link_url FROM announcements WHERE id = $1`, announcementID).Scan(&title, &body, &linkURL); err != nil {
+		return "", "", "", nil, err
 	}
 
 	rows, err := tx.Query(ctx, `
@@ -333,7 +350,7 @@ func (r *BroadcastRepository) GetUnsentEmailRecipients(
 		WHERE r.announcement_id = $1 AND r.email_status <> 'sent'
 	`, announcementID)
 	if err != nil {
-		return "", "", nil, err
+		return "", "", "", nil, err
 	}
 	defer rows.Close()
 
@@ -344,7 +361,7 @@ func (r *BroadcastRepository) GetUnsentEmailRecipients(
 			recs = append(recs, rec)
 		}
 	}
-	return title, body, recs, nil
+	return title, body, linkURL, recs, nil
 }
 
 func (r *BroadcastRepository) ListBroadcasts(
