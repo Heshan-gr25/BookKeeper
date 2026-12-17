@@ -293,9 +293,14 @@ function Register({
           )}
         </div>
         {query.isPending || updating || correcting ? (
-          <p role="status" className="py-8">
-            Loading transactions…
-          </p>
+          <div role="status" aria-label="Loading transactions" className="space-y-2.5 py-2">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <div
+                key={i}
+                className="h-11 w-full animate-pulse rounded-xl bg-[#edf3ef]"
+              />
+            ))}
+          </div>
         ) : query.isError ? (
           query.error instanceof ApiError && query.error.status === 403 ? (
             <p role="alert">You do not have access to this register.</p>
