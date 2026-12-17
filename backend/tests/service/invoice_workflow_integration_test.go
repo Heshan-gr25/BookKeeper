@@ -46,6 +46,36 @@ func safeCollectionDate() time.Time {
 	return date
 }
 
+func TestInvoiceEntryUsesEffectiveCounterPermissions(t *testing.T) {
+	actorID, tenantID := uuid.New(), uuid.New()
+	for _, tc := range []struct {
+		name, role  string
+		permissions []string
+		denied      bool
+	}{
+		{"cashier defaults", models.RoleCashier, nil, false},
+		{"cash permission", models.RoleCashier, []string{models.PermCashBookWrite}, false},
+		{"payment permission", models.RoleCashier, []string{models.PermInvoicesPayment}, false},
+		{"revoked admin permissions", models.RoleBranchAdmin, []string{}, true},
+		{"reader", models.RoleViewer, []string{models.PermReportsView}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := middleware.WithAuthContext(context.Background(), &middleware.AuthContext{UserID: actorID, TenantID: tenantID, Role: tc.role, Permissions: tc.permissions})
+			svc := service.NewInvoiceService(&invoiceWorkflowStore{}, nil)
+			invoice := &models.Invoice{CustomerID: uuid.New(), Date: safeCollectionDate(), DueDate: safeCollectionDate(), InvoiceType: models.InvoiceTypeCash, Lines: []models.InvoiceLineItem{{ItemDescription: "Counter sale", Quantity: decimal.NewFromInt(1), UnitPrice: decimal.NewFromInt(100)}}}
+			_, createErr := svc.CreateDraft(ctx, actorID, tenantID, "cashier@example.test", tc.role, invoice)
+			_, sendErr := svc.SendInvoice(ctx, actorID, tenantID, "cashier@example.test", tc.role, uuid.New())
+			if tc.denied {
+				if !errors.Is(createErr, service.ErrAccountingForbidden) || !errors.Is(sendErr, service.ErrAccountingForbidden) {
+					t.Fatalf("denied permissions create=%v send=%v", createErr, sendErr)
+				}
+			} else if createErr != nil || sendErr != nil {
+				t.Fatalf("counter invoice entry create=%v send=%v", createErr, sendErr)
+			}
+		})
+	}
+}
+
 func TestNumericCustomerCreditNeedsEffectivePermission(t *testing.T) {
 	actorID, tenantID := uuid.New(), uuid.New()
 	ctx := middleware.WithAuthContext(context.Background(), &middleware.AuthContext{UserID: actorID, TenantID: tenantID, Role: models.RoleBranchAdmin, Permissions: []string{models.PermSalesWrite}})

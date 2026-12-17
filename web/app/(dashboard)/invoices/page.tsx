@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { canEnterInvoices } from "@/features/workspace/invoice-access";
 import { Download, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
@@ -30,11 +31,7 @@ const PAGE_SIZE = 25;
 export default function InvoicesPage() {
   const { accessToken, user } = useWorkspaceSession();
   const perms = user?.permissions ?? [];
-  const canWrite =
-    perms.includes("sales:write") ||
-    perms.includes("journal:write") ||
-    perms.includes("invoices:payment") ||
-    perms.includes("cashbook:write");
+  const canWrite = canEnterInvoices(perms);
   const canPay = canWrite;
 
   const filters = useLedgerFilters();

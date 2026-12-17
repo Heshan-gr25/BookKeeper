@@ -302,7 +302,7 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 							Get("/accounts", deps.WorkspaceHandler.ListAccounts)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite, models.PermJournalApprove)).
 							Get("/journals", deps.WorkspaceHandler.ListJournals)
-						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermCustomersManage, models.PermJournalWrite)).
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermCustomersManage, models.PermJournalWrite, models.PermCashBookWrite, models.PermInvoicesPayment)).
 							Get("/customers", deps.WorkspaceHandler.ListCustomers)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSuppliersManage, models.PermJournalWrite)).
 							Get("/suppliers", deps.WorkspaceHandler.ListSuppliers)
