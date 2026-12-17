@@ -195,6 +195,10 @@ func (r *ApprovalRepository) TransitionJournalByEntry(
 			FOR UPDATE
 		`, tenantID, entryID).Scan(&approvalID)
 		if errors.Is(err, pgx.ErrNoRows) {
+			if newState == models.ApprovalStateCancelled {
+				req, err = cancelUnsubmittedReceiptTx(ctx, tx, tenantID, entryID, actorID, audit)
+				return err
+			}
 			return ErrNotFound
 		}
 		if err != nil {

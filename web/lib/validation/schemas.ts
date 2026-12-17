@@ -1,4 +1,21 @@
 import { z } from "zod";
+import { colomboBusinessDate } from "../cash-opening";
+
+export const optionalCreditLimitSchema = z.string().trim().refine(
+  (value) => value === "" || /^\d{1,13}(\.\d{1,2})?$/.test(value),
+  "Leave blank for no limit, or enter a nonnegative amount with up to two decimal places",
+);
+
+export const invoiceCollectionSchema = z.object({
+  amount: z.string().trim().regex(/^\d{1,13}(\.\d{1,2})?$/, "Enter an amount with up to two decimal places").refine((value) => /[1-9]/.test(value), "Amount must be greater than zero"),
+  payment_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((date) => {
+    const parsed = new Date(`${date}T00:00:00Z`);
+    return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date && date <= colomboBusinessDate();
+  }, "Choose a valid payment date no later than today"),
+  payment_method: z.enum(["cash", "bank_transfer", "card", "cheque"]),
+  reference: z.string().trim().max(100),
+  notes: z.string().trim().max(500),
+});
 
 export const dailyCashOpeningSchema = z.object({
   counted_cash: z.string().trim().regex(/^\d{1,13}(\.\d{1,2})?$/, "Enter a nonnegative amount with up to two decimal places"),

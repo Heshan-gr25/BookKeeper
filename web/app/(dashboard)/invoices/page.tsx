@@ -13,7 +13,7 @@ import {
 import { downloadWorkspaceInvoicePDF } from "@/lib/api/workspace";
 import type { WorkspaceInvoiceItem } from "@/lib/api/types";
 import { Register } from "@/components/branch/register";
-import { PaymentDialog } from "@/components/branch/payment-dialog";
+import { InvoiceCollectionDialog } from "@/components/branch/invoice-collection-dialog";
 import { useLedgerFilters } from "@/components/branch/ledger-records";
 import type { DataTableColumn } from "@/components/ui/data-table";
 import {
@@ -89,6 +89,8 @@ export default function InvoicesPage() {
         ),
       },
       { accessorKey: "customer_name", header: "Customer" },
+      { accessorKey: "invoice_type", header: "Terms", cell: ({ row }) => row.original.invoice_type === "cash" ? "Due now" : "Credit" },
+      { accessorKey: "pending_amount", header: "Pending receipts", align: "right", cell: ({ row }) => financialValue(row.original.pending_amount ?? "0") },
       { accessorKey: "invoice_date", header: "Invoice date" },
       {
         accessorKey: "due_date",
@@ -159,15 +161,14 @@ export default function InvoicesPage() {
                   Send
                 </button>
               )}
-              {(inv.status === "sent" || inv.status === "partial") &&
-                canPay && (
+              {inv.status !== "draft" && (
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => setPaymentInvoice(inv)}
                     className="rounded-lg bg-[#16261e] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#243b30] disabled:opacity-50"
                   >
-                    Record payment
+                    {canPay && (inv.status === "sent" || inv.status === "partial") ? "Record payment" : "View payments"}
                   </button>
                 )}
               {(inv.status === "draft" || inv.status === "sent") &&
@@ -264,26 +265,20 @@ export default function InvoicesPage() {
         />
       </Card>
       {paymentInvoice && (
-        <PaymentDialog
-          open
-          title={`Record payment · ${paymentInvoice.invoice_number}`}
-          reference={paymentInvoice.invoice_number}
-          outstanding={paymentInvoice.outstanding}
+        <InvoiceCollectionDialog
+          key={paymentInvoice.id}
+          invoice={query.data?.invoices.find((item) => item.id === paymentInvoice.id) ?? paymentInvoice}
           pending={payMutation.isPending}
-          showPaymentDate
+          canCollect={canPay}
           onClose={() => setPaymentInvoice(null)}
-          onSubmit={async (amount, paymentDate) => {
+          onSubmit={async (payload) => {
             try {
-              await payMutation.mutateAsync({
-                invoiceId: paymentInvoice.id,
-                amount,
-                payment_date: paymentDate,
-              });
+              const result = await payMutation.mutateAsync({ invoiceId: paymentInvoice.id, ...payload });
               setFeedback({
                 kind: "ok",
-                text: `Payment recorded for ${paymentInvoice.invoice_number}.`,
+                text: `Receipt submitted for ${paymentInvoice.invoice_number}; payment is confirmed after posting.`,
               });
-              setPaymentInvoice(null);
+              return result;
             } catch (err) {
               throw err instanceof Error
                 ? err

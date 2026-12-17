@@ -296,10 +296,14 @@ export function useCancelWorkspaceInvoiceMutation(accessToken: string | null) {
 export function useRecordWorkspaceInvoicePaymentMutation(accessToken: string | null) {
   return useWorkspaceWorkflowMutation(
     accessToken,
-    (token, input: { invoiceId: string; amount: string; payment_date: string }) =>
+    (token, input: { invoiceId: string; amount: string; payment_date: string; payment_method?: string; reference?: string; notes?: string; request_id?: string }) =>
       recordWorkspaceInvoicePayment(token, input.invoiceId, {
         amount: input.amount,
         payment_date: input.payment_date,
+        payment_method: input.payment_method,
+        reference: input.reference,
+        notes: input.notes,
+        request_id: input.request_id,
       })
   );
 }

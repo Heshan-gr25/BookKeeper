@@ -375,6 +375,7 @@ export function updateWorkspaceCustomer(
 }
 
 export type CreateInvoicePayload = {
+  invoice_type?: "cash" | "credit";
   customer_id: string;
   invoice_number: string;
   invoice_date: string;
@@ -402,12 +403,45 @@ export function cancelWorkspaceInvoice(accessToken: string, invoiceId: string) {
   return postWorkspaceMutation(accessToken, `/api/v1/invoices/${encodeURIComponent(invoiceId)}/cancel`);
 }
 
+export type InvoiceCollectionPayload = {
+  request_id?: string;
+  amount: string;
+  payment_date: string;
+  payment_method: "cash" | "bank_transfer" | "card" | "cheque";
+  reference: string;
+  notes: string;
+};
+
+export interface InvoiceCollectionResult {
+  invoice_id: string;
+  payment_request_id: string;
+  journal_entry_id: string;
+  journal_state: string;
+  amount: string;
+}
+
+export interface InvoiceCollectionItem {
+  id: string;
+  journal_entry_id: string;
+  payment_date: string;
+  amount: string;
+  payment_method: string;
+  reference: string;
+  notes: string;
+  status: string;
+  journal_state: string;
+}
+
+export function listInvoiceCollections(token: string, invoiceId: string, params?: PageQuery) {
+  return apiFetch<{ payments: InvoiceCollectionItem[]; meta: PageMeta }>(`/api/v1/invoices/${encodeURIComponent(invoiceId)}/payments${buildPageQuery(params)}`, { accessToken: token, authScope: "workspace" });
+}
+
 export function recordWorkspaceInvoicePayment(
   accessToken: string,
   invoiceId: string,
-  payload: { amount: string; payment_date: string; payment_method?: string; reference?: string }
+  payload: { amount: string; payment_date: string; payment_method?: string; reference?: string; notes?: string; request_id?: string }
 ) {
-  return postWorkspaceMutation(
+  return postWorkspaceMutation<InvoiceCollectionResult>(
     accessToken,
     `/api/v1/invoices/${encodeURIComponent(invoiceId)}/payments`,
     payload

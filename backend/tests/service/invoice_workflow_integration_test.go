@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/middleware"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/service"
 )
@@ -17,6 +18,45 @@ type invoiceWorkflowStore struct {
 	payment    *models.InvoicePaymentRequest
 	autoSubmit bool
 	audit      *models.AuditLog
+}
+
+func TestCollectionHonorsEffectivePermissionOverrides(t *testing.T) {
+	actorID, tenantID := uuid.New(), uuid.New()
+	for _, tc := range []struct {
+		permissions []string
+		denied      bool
+	}{{[]string{}, true}, {[]string{models.PermInvoicesPayment}, false}} {
+		store := &invoiceWorkflowStore{}
+		svc := service.NewInvoiceService(store, nil)
+		ctx := middleware.WithAuthContext(context.Background(), &middleware.AuthContext{UserID: actorID, TenantID: tenantID, Role: models.RoleBranchAdmin, Permissions: tc.permissions})
+		payment := &models.InvoicePaymentRequest{InvoiceID: uuid.New(), PaymentDate: safeCollectionDate(), Amount: decimal.NewFromInt(10), PaymentMethod: "bank_transfer"}
+		err := svc.RecordPayment(ctx, actorID, tenantID, "actor@example.test", models.RoleBranchAdmin, payment)
+		if tc.denied {
+			if !errors.Is(err, service.ErrAccountingForbidden) {
+				t.Fatalf("revoked permissions allowed receipt: %v", err)
+			}
+		} else if err != nil || !store.autoSubmit {
+			t.Fatalf("explicit payment permission failed: %v", err)
+		}
+	}
+}
+
+func safeCollectionDate() time.Time {
+	date, _ := time.Parse("2006-01-02", models.ColomboBusinessDate(time.Now()))
+	return date
+}
+
+func TestNumericCustomerCreditNeedsEffectivePermission(t *testing.T) {
+	actorID, tenantID := uuid.New(), uuid.New()
+	ctx := middleware.WithAuthContext(context.Background(), &middleware.AuthContext{UserID: actorID, TenantID: tenantID, Role: models.RoleBranchAdmin, Permissions: []string{models.PermSalesWrite}})
+	svc := service.NewWorkspaceService(nil)
+	if _, err := svc.CreateCustomer(ctx, tenantID, actorID, models.CreateCustomerInput{Name: "Customer", CreditLimit: "100"}); !errors.Is(err, service.ErrAccountingForbidden) {
+		t.Fatalf("unprivileged credit creation: %v", err)
+	}
+	blank := ""
+	if _, err := svc.UpdateCustomer(ctx, tenantID, uuid.New(), models.UpdateCustomerInput{CreditLimit: &blank}); !errors.Is(err, service.ErrAccountingForbidden) {
+		t.Fatalf("unprivileged clear: %v", err)
+	}
 }
 
 func (s *invoiceWorkflowStore) CreateDraft(_ context.Context, invoice *models.Invoice) error {
@@ -38,7 +78,7 @@ func TestReceiptWorkflowServiceKeepsRoleAndAuditContract(t *testing.T) {
 		autoSubmit, denied bool
 	}{
 		{"cashier auto submits cash", models.RoleCashier, "cash", true, false},
-		{"cashier cannot receive bank transfers", models.RoleCashier, "bank_transfer", false, true},
+		{"cashier auto submits bank transfers", models.RoleCashier, "bank_transfer", true, false},
 		{"salesperson auto submits", models.RoleSalesperson, "bank_transfer", true, false},
 		{"accountant creates draft", models.RoleAccountant, "cash", false, false},
 		{"viewer cannot record payment", models.RoleViewer, "cash", false, true},

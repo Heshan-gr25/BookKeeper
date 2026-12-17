@@ -2,6 +2,8 @@
 
 import { BranchDialog } from "@/components/branch/branch-dialog";
 import { Lock, Plus } from "lucide-react";
+import { useForm } from "react-hook-form";
+import { optionalCreditLimitSchema } from "@/lib/validation/schemas";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
@@ -43,7 +45,7 @@ export default function CustomersPage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
-  const [creditLimit, setCreditLimit] = useState("0.00");
+  const creditForm = useForm({ defaultValues: { credit_limit: "" } });
 
   const openCreateModal = () => {
     setEditingCustomer(null);
@@ -51,7 +53,7 @@ export default function CustomersPage() {
     setName("");
     setEmail("");
     setPhone("");
-    setCreditLimit("0.00");
+    creditForm.reset({ credit_limit: "" });
     setDrawerOpen(true);
   };
 
@@ -61,7 +63,7 @@ export default function CustomersPage() {
     setName(item.name);
     setEmail(item.email ?? "");
     setPhone(item.phone ?? "");
-    setCreditLimit(item.credit_limit || "0.00");
+    creditForm.reset({ credit_limit: item.credit_limit ?? "" });
     setDrawerOpen(true);
   };
   const [feedback, setFeedback] = useState<{
@@ -83,11 +85,14 @@ export default function CustomersPage() {
     enabled: Boolean(accessToken && drawerOpen),
   });
 
-  const canEditCredit = user?.permissions?.includes("customers:credit") ?? false;
+  const canEditCredit = user?.permissions?.includes("customers:credit_limit") ?? false;
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
+    const parsedCredit = optionalCreditLimitSchema.safeParse(creditForm.getValues().credit_limit);
+    if (!parsedCredit.success) { creditForm.setError("credit_limit", { message: parsedCredit.error.issues[0].message }); return; }
+    const creditLimit = parsedCredit.data;
     try {
       if (editingCustomer) {
         await updateMutation.mutateAsync({
@@ -95,7 +100,7 @@ export default function CustomersPage() {
           name: name.trim(),
           email: email.trim(),
           phone: phone.trim(),
-          ...(canEditCredit ? { credit_limit: creditLimit.trim() || "0.00" } : {}),
+          ...(canEditCredit ? { credit_limit: creditLimit } : {}),
         });
         setFeedback({ kind: "ok", text: `Updated ${name.trim()}.` });
       } else {
@@ -104,7 +109,7 @@ export default function CustomersPage() {
           name: name.trim(),
           email: email.trim() || undefined,
           phone: phone.trim() || undefined,
-          credit_limit: creditLimit.trim() || "0.00",
+          ...(canEditCredit ? { credit_limit: creditLimit } : {}),
         });
         setFeedback({ kind: "ok", text: "Customer created." });
       }
@@ -113,7 +118,7 @@ export default function CustomersPage() {
       setName("");
       setEmail("");
       setPhone("");
-      setCreditLimit("0.00");
+      creditForm.reset({ credit_limit: "" });
       setDrawerOpen(false);
     } catch (err) {
       setFeedback({
@@ -162,7 +167,7 @@ export default function CustomersPage() {
         header: "Credit limit",
         cell: ({ row }) => (
           <span className="font-mono text-xs">
-            {financialValue(row.original.credit_limit)}
+            {row.original.credit_limit === null ? "No limit" : financialValue(row.original.credit_limit)}
           </span>
         ),
       },
@@ -322,16 +327,17 @@ export default function CustomersPage() {
                 className="mb-1 block text-xs font-semibold text-[#4a5c53]"
                 htmlFor="creditLimit"
               >
-                Credit limit (LKR)
+                Credit limit (LKR, optional)
               </label>
               <Input
                 id="creditLimit"
-                type="number"
-                step="0.01"
-                min="0"
-                value={creditLimit}
-                onChange={(e) => setCreditLimit(e.target.value)}
+                inputMode="decimal"
+                placeholder="No limit"
+                disabled={!canEditCredit}
+                {...creditForm.register("credit_limit")}
               />
+              <p className="mt-1 text-xs text-[#6b7d73]">Blank means no limit. Zero prevents credit sales when limits are enforced.</p>
+              {creditForm.formState.errors.credit_limit && <p role="alert" className="text-xs text-red-700">{creditForm.formState.errors.credit_limit.message}</p>}
             </div>
           </div>
           <div>
