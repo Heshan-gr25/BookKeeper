@@ -83,6 +83,8 @@ export default function CustomersPage() {
     enabled: Boolean(accessToken && drawerOpen),
   });
 
+  const canEditCredit = user?.permissions?.includes("customers:credit") ?? false;
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
@@ -93,7 +95,7 @@ export default function CustomersPage() {
           name: name.trim(),
           email: email.trim(),
           phone: phone.trim(),
-          credit_limit: creditLimit.trim() || "0.00",
+          ...(canEditCredit ? { credit_limit: creditLimit.trim() || "0.00" } : {}),
         });
         setFeedback({ kind: "ok", text: `Updated ${name.trim()}.` });
       } else {
