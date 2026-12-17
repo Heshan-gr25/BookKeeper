@@ -6,6 +6,7 @@ import {
   ArrowDownLeft,
   ArrowDownRight,
   ArrowRight,
+  ArrowRightLeft,
   ArrowUpRight,
   Banknote,
   Bell,
@@ -629,7 +630,7 @@ export default function AppDashboard() {
       return;
     }
     if (role === "Cashier" && kind === "sale") {
-      router.push("/transactions/new?book=sales");
+      router.push("/transactions/new?book=cash&mode=receipt");
       return;
     }
     setDialog(kind);
@@ -650,10 +651,10 @@ export default function AppDashboard() {
     }
     if (role === "Cashier") {
       const destinations: Partial<Record<WorkflowAction | ActionKind, string>> = {
-        sale: "/transactions/new?book=sales",
-        "cash-sale": "/transactions/new?book=cash",
+        sale: "/transactions/new?book=cash&mode=receipt",
+        "cash-sale": "/transactions/new?book=cash&mode=receipt",
         "cash-receipt": "/transactions/new?book=cash&mode=receipt",
-        "cash-payment": "/transactions/new?book=cash&direction=out",
+        "cash-payment": "/transactions/new?book=cash&mode=payment&direction=out",
         "petty-expense": "/transactions/new?book=petty_cash&direction=out",
       };
       const destination = destinations[action];
@@ -1512,7 +1513,7 @@ export default function AppDashboard() {
                 {isCashier ? (
                   <>
                     <MetricCard
-                      label="Cash on hand"
+                      label="Cash Book"
                       amount={cashierSummaryQuery.isPending ? "Loading…" : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data.expected_cash)}
                       change="Expected cash · today"
                       icon={Wallet}
@@ -1562,11 +1563,11 @@ export default function AppDashboard() {
                   <span className="quick-label">Quick actions</span>
                   {role === "Branch Admin" && (
                     <>
-                      <button type="button" className="quick-action" onClick={() => router.push("/transactions/new?book=cash")}>
+                      <button type="button" className="quick-action" onClick={() => router.push("/transactions/new?book=cash&mode=receipt")}>
                         <span className="quick-icon green"><ArrowDownLeft size={17} /></span>
                         <span>Record a sale</span>
                       </button>
-                      <button type="button" className="quick-action" onClick={() => router.push("/transactions/new?book=cash")}>
+                      <button type="button" className="quick-action" onClick={() => router.push("/transactions/new?book=cash&mode=receipt")}>
                         <span className="quick-icon orange"><ArrowUpRight size={17} /></span>
                         <span>Add an expense</span>
                       </button>
@@ -1602,9 +1603,13 @@ export default function AppDashboard() {
                         <span className="quick-icon green"><ArrowDownLeft size={17} /></span>
                         <span>Record cash receipt</span>
                       </button>
-                      <button type="button" className="quick-action" onClick={() => router.push("/transactions/new?book=cash&direction=out")}>
+                      <button type="button" className="quick-action" onClick={() => router.push("/transactions/new?book=cash&mode=payment&direction=out")}>
                         <span className="quick-icon orange"><ArrowUpRight size={17} /></span>
                         <span>Record cash payment</span>
+                      </button>
+                      <button type="button" className="quick-action" onClick={() => router.push("/transactions/new?book=petty_cash&direction=in")}>
+                        <span className="quick-icon violet"><ArrowRightLeft size={17} /></span>
+                        <span>Transfer to petty cash</span>
                       </button>
                     </>
                   )}

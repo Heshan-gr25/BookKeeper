@@ -151,7 +151,9 @@ func (h *WorkspaceHandler) ListTransactions(w http.ResponseWriter, r *http.Reque
 				return
 			}
 		case "bank":
-			if ac.Role == models.RoleCashier {
+			if ac.Role == models.RoleCashier &&
+				!middleware.ContextHasPermission(r.Context(), ac.Role, models.PermBankReconcile) &&
+				!middleware.ContextHasPermission(r.Context(), ac.Role, models.PermCashBookWrite) {
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 				return
 			}

@@ -31,7 +31,10 @@ export default function NewTransactionPage() {
   const { accessToken, user, tenant } = useWorkspaceSession();
   const params = useSearchParams();
   const isReceiptMode = params.get("mode") === "receipt";
+  const isPaymentMode = params.get("mode") === "payment";
   const requested = selectedBook(user?.role, params.get("book"));
+  const isCashierCashMode = user?.role === "cashier" && requested === "cash";
+  const hasPaymentMethodMode = isReceiptMode || isPaymentMode || isCashierCashMode;
   const permitted = writableBooks(user);
   const subscription = useWorkspaceSubscription(accessToken);
   const access = getWorkspaceAccessState(subscription.data, subscription.error, subscription.isPending);
@@ -98,16 +101,22 @@ export default function NewTransactionPage() {
 
   const activeAccounts = (accountsQuery.data?.accounts ?? []).filter((a) => a.is_active);
   const [flowDirection, setFlowDirection] = useState<"in" | "out">(
-    params.get("direction") === "out" || requested === "petty_cash" ? "out" : "in",
+    params.get("direction") === "in"
+      ? "in"
+      : params.get("direction") === "out" || isPaymentMode || requested === "petty_cash"
+        ? "out"
+        : "in",
   );
 
   // Sync default flow direction when switching books.
   useEffect(() => {
-    if (bookType === "petty_cash") setFlowDirection("out");
+    if (bookType === "petty_cash") setFlowDirection(params.get("direction") === "in" ? "in" : "out");
     else if (bookType === "cash" || bookType === "sales" || bookType === "bank") {
-      setFlowDirection(bookType === requested && params.get("direction") === "out" ? "out" : "in");
+      setFlowDirection(
+        isPaymentMode || (bookType === requested && params.get("direction") === "out") ? "out" : "in",
+      );
     }
-  }, [bookType, params, requested]);
+  }, [bookType, isPaymentMode, params, requested]);
 
   // Smart auto-fill Debit / Credit accounts according to the active book and Money In / Out direction.
   useEffect(() => {
@@ -347,49 +356,40 @@ export default function NewTransactionPage() {
                 Transaction details
               </div>
 
-              {isReceiptMode && (
+              {hasPaymentMethodMode && (
                 <div>
                   <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
                     Payment method
                   </span>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {(
-                      [
-                        { id: "cash", label: "Cash", book: "cash", method: "transfer" as const },
-                        { id: "card", label: "Card / POS", book: "bank", method: "card" as const },
-                        { id: "transfer", label: "Bank Transfer", book: "bank", method: "transfer" as const },
-                        { id: "cheque", label: "Cheque", book: "bank", method: "cheque" as const },
-                      ] as const
-                    ).map((opt) => {
-                      const active =
-                        opt.id === "cash"
-                          ? bookType === "cash"
-                          : bookType === "bank" && bankMethod === opt.method;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => {
-                            setBookType(opt.book);
-                            setFlowDirection("in");
-                            if (opt.book === "bank") setBankMethod(opt.method);
-                          }}
-                          className={`flex h-10 items-center justify-center rounded-xl border text-xs font-semibold transition-all ${
-                            active
-                              ? "border-[#07865e] bg-[#edf8f3] text-[#07865e] shadow-xs"
-                              : "border-[#dce6e0] bg-white text-[#4a5c53] hover:border-[#b9cec3] hover:text-[#16261e]"
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <CustomSelect
+                    variant="form"
+                    ariaLabel="Payment method"
+                    value={bookType === "cash" ? "cash" : bankMethod}
+                    onChange={(method) => {
+                      if (method === "cash") {
+                        setBookType("cash");
+                      } else if (allowed.some((item) => item.value === "bank")) {
+                        setBankMethod(method as "transfer" | "card" | "cheque");
+                        setBookType("bank");
+                      }
+                      setFlowDirection(isPaymentMode ? "out" : "in");
+                    }}
+                    options={[
+                      { value: "cash", label: "Cash · Cash Book" },
+                      ...(allowed.some((item) => item.value === "bank")
+                        ? [
+                            { value: "transfer", label: "Bank transfer · Bank Book" },
+                            { value: "card", label: "Card · Bank Book" },
+                            { value: "cheque", label: "Cheque · Bank Book" },
+                          ]
+                        : []),
+                    ]}
+                  />
                 </div>
               )}
 
               <div className="grid gap-4 grid-cols-1 @xl/draft:grid-cols-2">
-                {params.get("book") && selected ? (
+                {params.get("book") && selected && !hasPaymentMethodMode ? (
                   <div>
                     <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Accounting book</span>
                     <div className="flex h-10 items-center rounded-xl border border-[#dce6e0] bg-[#f6f9f7] px-3.5 text-sm font-semibold text-[#16261e]">
@@ -448,7 +448,7 @@ export default function NewTransactionPage() {
                 </div>
               </div>
 
-              {(bookType === "cash" || bookType === "sales" || isReceiptMode) && (
+              {(bookType === "cash" || bookType === "sales" || isReceiptMode || (bookType === "bank" && hasPaymentMethodMode)) && (
                 <div>
                   <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
                     Customer <span className="font-normal text-[#7c8982]">(optional)</span>
@@ -506,13 +506,19 @@ export default function NewTransactionPage() {
                 />
               </div>
 
+              {bookType === "petty_cash" && flowDirection === "in" && (
+                <p role="note" className="rounded-xl border border-[#dcebe2] bg-[#f1f8f4] px-3 py-2.5 text-xs leading-relaxed text-[#4a5c53]">
+                  This creates a balanced transfer draft. When posted, it debits Petty Cash and credits Cash on Hand.
+                </p>
+              )}
+
               {bookType === "bank" && (
                 <div className="space-y-4 rounded-xl border border-[#e4ebe7] bg-[#fafcfb] p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#5c6f64]">
                       Bank Payment Instrument
                     </span>
-                    <div className="inline-flex rounded-xl bg-[#edf3ef] p-1">
+                    {!hasPaymentMethodMode && <div className="inline-flex rounded-xl bg-[#edf3ef] p-1">
                       {(
                         [
                           { id: "transfer", label: "Bank Transfer", icon: Building2 },
@@ -538,7 +544,7 @@ export default function NewTransactionPage() {
                           </button>
                         );
                       })}
-                    </div>
+                    </div>}
                   </div>
 
                   {bankMethod === "transfer" && (

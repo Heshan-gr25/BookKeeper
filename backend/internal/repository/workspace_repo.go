@@ -2385,13 +2385,19 @@ func queryDailyCashMetrics(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, c
 		ORDER BY c.depth ASC LIMIT 1`, tenantID).Scan(&tolerance)
 
 	_ = tx.QueryRow(ctx, `
-		SELECT COALESCE(SUM(CASE WHEN jli.debit_credit = 'debit' THEN jli.amount ELSE -jli.amount END), 0)::float8
+		SELECT COALESCE((
+			SELECT SUM(a.opening_balance)
+			FROM accounts a
+			JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
+			WHERE a.tenant_id = $1 AND c.type = 'asset'
+			  AND LOWER(a.name) LIKE '%cash%' AND LOWER(a.name) NOT LIKE '%petty%'
+		), 0)::float8 + COALESCE(SUM(CASE WHEN jli.debit_credit = 'debit' THEN jli.amount ELSE -jli.amount END), 0)::float8
 		FROM journal_entries je
 		JOIN accounting_books b ON b.id = je.book_id
 		JOIN journal_line_items jli ON jli.journal_entry_id = je.id
 		JOIN accounts a ON a.id = jli.account_id AND a.tenant_id = je.tenant_id
 		JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = je.tenant_id
-		WHERE je.tenant_id = $1 AND b.book_type = 'cash' AND je.state = 'posted' AND je.entry_date < $2::date
+		WHERE je.tenant_id = $1 AND je.state = 'posted' AND je.entry_date < $2::date
 		  AND c.type = 'asset' AND LOWER(a.name) LIKE '%cash%' AND LOWER(a.name) NOT LIKE '%petty%'`,
 		tenantID, closeDate,
 	).Scan(&opening)
@@ -2405,7 +2411,7 @@ func queryDailyCashMetrics(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, c
 		JOIN journal_line_items jli ON jli.journal_entry_id = je.id
 		JOIN accounts a ON a.id = jli.account_id AND a.tenant_id = je.tenant_id
 		JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = je.tenant_id
-		WHERE je.tenant_id = $1 AND b.book_type = 'cash' AND je.state = 'posted' AND je.entry_date = $2::date
+		WHERE je.tenant_id = $1 AND je.state = 'posted' AND je.entry_date = $2::date
 		  AND c.type = 'asset' AND LOWER(a.name) LIKE '%cash%' AND LOWER(a.name) NOT LIKE '%petty%'`,
 		tenantID, closeDate,
 	).Scan(&inflows, &outflows)
@@ -2449,7 +2455,7 @@ func (r *WorkspaceRepository) GetDailyCloseSummary(ctx context.Context, tenantID
 				JOIN journal_line_items l ON l.journal_entry_id = j.id AND l.tenant_id = j.tenant_id
 				JOIN accounts a ON a.id = l.account_id AND a.tenant_id = j.tenant_id
 				JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = j.tenant_id
-				WHERE j.tenant_id = $1 AND b.book_type = 'cash' AND j.state = 'posted'
+				WHERE j.tenant_id = $1 AND j.state = 'posted'
 				  AND j.entry_date = $2::date AND c.type = 'asset'
 				  AND LOWER(a.name) LIKE '%cash%' AND LOWER(a.name) NOT LIKE '%petty%'
 				GROUP BY j.id

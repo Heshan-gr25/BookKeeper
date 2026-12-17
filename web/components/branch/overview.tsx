@@ -479,10 +479,11 @@ export function BranchOverview({
           {preview("invoice", "New invoice", "sales:write")}
           {role === "Cashier" && (
             <>
-              <Button onClick={() => router.push("/transactions/new?book=cash")}>Record cash sale</Button>
+              <Button onClick={() => router.push("/transactions/new?book=cash&mode=receipt")}>Record cash sale</Button>
               <Button onClick={() => router.push("/transactions/new?book=cash&mode=receipt")}>Record cash receipt</Button>
-              <Button onClick={() => router.push("/transactions/new?book=cash&direction=out")}>Record cash payment</Button>
+              <Button onClick={() => router.push("/transactions/new?book=cash&mode=payment&direction=out")}>Record cash payment</Button>
               <Button onClick={() => router.push("/transactions/new?book=petty_cash&direction=out")}>Record petty cash expense</Button>
+              <Button onClick={() => router.push("/transactions/new?book=petty_cash&direction=in")}>Transfer to petty cash</Button>
             </>
           )}
           {role !== "Cashier" && preview("cash-sale", "Record sale", "cashbook:write")}
