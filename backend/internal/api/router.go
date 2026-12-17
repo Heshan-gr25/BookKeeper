@@ -308,9 +308,9 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 							Get("/suppliers", deps.WorkspaceHandler.ListSuppliers)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermBillsWrite, models.PermBillsPay, models.PermJournalWrite)).
 							Get("/bills", deps.WorkspaceHandler.ListBills)
-						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite)).
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite, models.PermInvoicesPayment, models.PermCashBookWrite)).
 							Get("/invoices", deps.WorkspaceHandler.ListInvoices)
-						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite)).
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite, models.PermInvoicesPayment, models.PermCashBookWrite)).
 							Get("/invoices/{id}/pdf", deps.WorkspaceHandler.DownloadInvoicePDF)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermCashBookWrite, models.PermJournalWrite, models.PermSalesWrite)).
 							Get("/transactions", deps.WorkspaceHandler.ListTransactions)
@@ -374,9 +374,9 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 								Post("/customers", deps.WorkspaceHandler.CreateCustomer)
 							r.With(middleware.RequireAnyPermission(models.PermSalesWrite, models.PermCustomersManage, models.PermCustomersCredit, models.PermJournalWrite)).
 								Patch("/customers/{id}", deps.WorkspaceHandler.UpdateCustomer)
-							r.With(middleware.RequireAnyPermission(models.PermSalesWrite, models.PermJournalWrite)).
+							r.With(middleware.RequireAnyPermission(models.PermSalesWrite, models.PermJournalWrite, models.PermInvoicesPayment, models.PermCashBookWrite)).
 								Post("/invoices", deps.WorkspaceHandler.CreateInvoice)
-							r.With(middleware.RequireAnyPermission(models.PermSalesWrite, models.PermJournalWrite)).
+							r.With(middleware.RequireAnyPermission(models.PermSalesWrite, models.PermJournalWrite, models.PermInvoicesPayment, models.PermCashBookWrite)).
 								Post("/invoices/{id}/send", deps.WorkspaceHandler.SendInvoice)
 							r.With(middleware.RequireAnyPermission(models.PermInvoicesCancel, models.PermSalesWrite, models.PermJournalWrite)).
 								Post("/invoices/{id}/cancel", deps.WorkspaceHandler.CancelInvoice)

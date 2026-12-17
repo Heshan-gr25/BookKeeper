@@ -31,8 +31,11 @@ export default function InvoicesPage() {
   const { accessToken, user } = useWorkspaceSession();
   const perms = user?.permissions ?? [];
   const canWrite =
-    perms.includes("sales:write") || perms.includes("journal:write");
-  const canPay = canWrite || perms.includes("cashbook:write");
+    perms.includes("sales:write") ||
+    perms.includes("journal:write") ||
+    perms.includes("invoices:payment") ||
+    perms.includes("cashbook:write");
+  const canPay = canWrite;
 
   const filters = useLedgerFilters();
   const { offset, search, status: statusFilter } = filters;
