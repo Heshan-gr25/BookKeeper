@@ -294,7 +294,7 @@ func (r *AuthRepository) RotateActiveSession(ctx context.Context, tenantID, user
 		}
 		_, err := tx.Exec(ctx, `
 			UPDATE users
-			SET active_session_id = $2, updated_at = NOW()
+			SET active_session_id = $2
 			WHERE id = $1
 		`, userID, sessionID)
 		return err
