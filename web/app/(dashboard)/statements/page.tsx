@@ -91,7 +91,9 @@ function StatementsContent() {
 
   const totalBilled = useMemo(() => {
     if (tab === "customers") {
-      return filteredCustomerInvoices.reduce((s, i) => s + Number(i.total_amount || 0), 0);
+      return filteredCustomerInvoices
+        .filter((i) => i.status !== "cancelled" && i.status !== "draft")
+        .reduce((s, i) => s + Number(i.total_amount || 0), 0);
     }
     return filteredSupplierBills.reduce((s, b) => s + Number(b.total_amount || 0), 0);
   }, [tab, filteredCustomerInvoices, filteredSupplierBills]);
@@ -273,7 +275,10 @@ function StatementsContent() {
                   </tr>
                 ) : (
                   filteredCustomerInvoices.map((inv) => {
-                    const bal = Math.max(Number(inv.total_amount) - Number(inv.paid_amount), 0);
+                    const bal =
+                      inv.status === "cancelled" || inv.status === "draft"
+                        ? 0
+                        : Math.max(Number(inv.total_amount) - Number(inv.paid_amount), 0);
                     return (
                       <tr key={inv.id} className="hover:bg-[#fafcfb]">
                         <td className="px-4 py-3 font-mono text-xs font-semibold text-[#16261e]">

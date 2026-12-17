@@ -243,9 +243,12 @@ export default function AppDashboard() {
           }));
         setAccounts(cardAccounts);
 
-        setInvoiceCount(liveInvoices.length);
-        setSalesTotal(liveInvoices.reduce((sum, inv) => sum + (Number(inv.total_amount) || 0), 0));
-        setOutstandingTotal(liveInvoices.reduce((sum, inv) => sum + (Number(inv.outstanding) || 0), 0));
+        const activeInvoices = liveInvoices.filter(
+          (inv) => inv.status !== "cancelled" && inv.status !== "draft",
+        );
+        setInvoiceCount(activeInvoices.length);
+        setSalesTotal(activeInvoices.reduce((sum, inv) => sum + (Number(inv.total_amount) || 0), 0));
+        setOutstandingTotal(activeInvoices.reduce((sum, inv) => sum + (Number(inv.outstanding) || 0), 0));
 
         setActivity(
           liveTx.map((tx) => {
