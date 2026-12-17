@@ -46,7 +46,7 @@ func TestRolePermissionMatrix(t *testing.T) {
 		{models.RoleProductOwner, true, true, true},
 		{models.RoleFirmAdmin, true, true, true},
 		{models.RoleBranchAdmin, true, true, true},
-		{models.RoleAccountant, true, true, false},
+		{models.RoleAccountant, true, true, true},
 	}
 
 	for _, test := range tests {

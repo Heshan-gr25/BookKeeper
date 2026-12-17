@@ -194,6 +194,7 @@ func uniqueAccountIDs(lines []models.JournalLineItem) []uuid.UUID {
 func (r *JournalRepository) DirectPostDraftIfAllowed(
 	ctx context.Context,
 	tenantID, entryID, actorID uuid.UUID,
+	audit *models.AuditLog,
 ) (bool, error) {
 	var posted bool
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -278,6 +279,11 @@ func (r *JournalRepository) DirectPostDraftIfAllowed(
 			return err
 		}
 		posted = tag.RowsAffected() > 0
+		if posted && audit != nil {
+			if err := appendAuditTx(ctx, tx, audit); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	return posted, err

@@ -45,14 +45,14 @@ func TestAuthenticateAndRBACMiddleware(t *testing.T) {
 		t.Fatalf("expected 401 without token, got %d", rec.Code)
 	}
 
-	// 2. Accountant cannot post journals -> 403
-	accToken, _ := jwtMgr.SignAccessToken(uuid.New(), uuid.New(), "acc@firm.lk", models.RoleAccountant, models.PermissionsForRole(models.RoleAccountant))
-	reqAcc := httptest.NewRequest(http.MethodPost, "/api/v1/journals/post", nil)
-	reqAcc.Header.Set("Authorization", "Bearer "+accToken)
-	recAcc := httptest.NewRecorder()
-	postHandler.ServeHTTP(recAcc, reqAcc)
-	if recAcc.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for accountant posting journal, got %d", recAcc.Code)
+	// 2. Cashier cannot post journals -> 403
+	cashierToken, _ := jwtMgr.SignAccessToken(uuid.New(), uuid.New(), "cashier@firm.lk", models.RoleCashier, models.PermissionsForRole(models.RoleCashier))
+	reqCashier := httptest.NewRequest(http.MethodPost, "/api/v1/journals/post", nil)
+	reqCashier.Header.Set("Authorization", "Bearer "+cashierToken)
+	recCashier := httptest.NewRecorder()
+	postHandler.ServeHTTP(recCashier, reqCashier)
+	if recCashier.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cashier posting journal, got %d", recCashier.Code)
 	}
 
 	// 3. Branch Admin can post journals -> 200

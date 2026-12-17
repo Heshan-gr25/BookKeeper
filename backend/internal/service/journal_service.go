@@ -116,20 +116,18 @@ func (s *JournalService) PostJournalEntry(
 	}
 	// Support direct-post from draft when the branch has disabled require_journal_approval.
 	if directPoster, ok := s.journals.(interface {
-		DirectPostDraftIfAllowed(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (bool, error)
+		DirectPostDraftIfAllowed(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, *models.AuditLog) (bool, error)
 	}); ok {
 		if entry, err := s.journals.FindByID(ctx, tenantID, entryID); err == nil && entry.State == models.JournalStateDraft {
-			posted, dErr := directPoster.DirectPostDraftIfAllowed(ctx, tenantID, entryID, actorID)
+			audit := journalCreatedAudit(tenantID, actorID, actorEmail, actorRole, entry)
+			audit.EventType = "ACC.JOURNAL_POSTED"
+			audit.Action = "UPDATE"
+			posted, dErr := directPoster.DirectPostDraftIfAllowed(ctx, tenantID, entryID, actorID, audit)
 			if dErr != nil {
 				return nil, dErr
 			}
 			if posted {
-				updated, fErr := s.journals.FindByID(ctx, tenantID, entryID)
-				if fErr != nil {
-					return nil, fErr
-				}
-				_ = s.logAccountingAudit(ctx, tenantID, actorID, actorEmail, actorRole, "ACC.JOURNAL_POSTED", updated, "UPDATE")
-				return updated, nil
+				return s.journals.FindByID(ctx, tenantID, entryID)
 			}
 		}
 	}

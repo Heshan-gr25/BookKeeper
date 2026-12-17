@@ -292,20 +292,22 @@ export default function ReportsPage() {
           title="Financial reports"
           subtitle="Review posted branch statements, AR aging, and export reports to CSV or print."
           actions={
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="secondary"
-                onClick={exportCSV}
-                disabled={current.isLoading || !current.data}
-              >
-                <Download className="mr-1.5 h-4 w-4" />
-                Export CSV
-              </Button>
-              <Button variant="secondary" onClick={() => window.print()}>
-                <Printer className="mr-1.5 h-4 w-4" />
-                Print
-              </Button>
-            </div>
+            user?.permissions?.includes("reports:export") ? (
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="secondary"
+                  onClick={exportCSV}
+                  disabled={current.isLoading || !current.data}
+                >
+                  <Download className="mr-1.5 h-4 w-4" />
+                  Export CSV
+                </Button>
+                <Button variant="secondary" onClick={() => window.print()}>
+                  <Printer className="mr-1.5 h-4 w-4" />
+                  Print
+                </Button>
+              </div>
+            ) : undefined
           }
         />
       </div>

@@ -264,6 +264,21 @@ func transitionJournalApprovalTx(
 		approvedBy = &actorID
 	}
 	if newState == models.ApprovalStatePosted {
+		var lockDate, entryDate string
+		_ = tx.QueryRow(ctx, `
+			WITH RECURSIVE chain AS (
+				SELECT id, parent_id, 0 AS depth FROM tenants WHERE id = $1
+				UNION ALL
+				SELECT t.id, t.parent_id, c.depth + 1 FROM tenants t INNER JOIN chain c ON t.id = c.parent_id
+			)
+			SELECT COALESCE(to_char(gp.period_lock_date, 'YYYY-MM-DD'), '')
+			FROM chain c JOIN governance_policies gp ON gp.tenant_id = c.id
+			WHERE gp.period_lock_date IS NOT NULL
+			ORDER BY c.depth ASC LIMIT 1`, tenantID).Scan(&lockDate)
+		_ = tx.QueryRow(ctx, `SELECT to_char(entry_date, 'YYYY-MM-DD') FROM journal_entries WHERE id = $1 AND tenant_id = $2`, req.EntityID, tenantID).Scan(&entryDate)
+		if lockDate != "" && entryDate != "" && entryDate <= lockDate {
+			return nil, errors.New("accounting period is locked on or before " + lockDate)
+		}
 		postedBy = &actorID
 	}
 	tag, err := tx.Exec(ctx, `
