@@ -492,7 +492,15 @@ export default function NewTransactionPage() {
                   required
                   id="description"
                   {...register("description")}
-                  placeholder="e.g. Cash receipt from customer"
+                  placeholder={
+                    bookType === "petty_cash"
+                      ? flowDirection === "out"
+                        ? "e.g. Office stationery, tea, courier, or transport"
+                        : "e.g. Petty cash imprest replenishment from main cash"
+                      : bookType === "sales"
+                        ? "e.g. Counter sale or customer invoice settlement"
+                        : "e.g. Cash receipt from customer"
+                  }
                 />
               </div>
 
@@ -674,7 +682,7 @@ export default function NewTransactionPage() {
                             : "text-[#5c6f64] hover:text-[#16261e]"
                         }`}
                       >
-                        Money in
+                        {bookType === "petty_cash" ? "Replenish fund" : "Money in"}
                       </button>
                       <button
                         type="button"
@@ -685,7 +693,7 @@ export default function NewTransactionPage() {
                             : "text-[#5c6f64] hover:text-[#16261e]"
                         }`}
                       >
-                        Money out
+                        {bookType === "petty_cash" ? "Expense voucher" : "Money out"}
                       </button>
                     </div>
                   )}
@@ -703,7 +711,13 @@ export default function NewTransactionPage() {
 
               <div className="grid gap-4 grid-cols-1 @xl/draft:grid-cols-2">
                 <div>
-                  <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Debit account</span>
+                  <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
+                    {bookType === "petty_cash"
+                      ? flowDirection === "out"
+                        ? "Expense reason / category (Dr)"
+                        : "Petty cash box (Dr)"
+                      : "Debit account"}
+                  </span>
                   <CustomSelect
                     variant="form"
                     ariaLabel="Debit account"
@@ -714,7 +728,13 @@ export default function NewTransactionPage() {
                   />
                 </div>
                 <div>
-                  <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Credit account</span>
+                  <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
+                    {bookType === "petty_cash"
+                      ? flowDirection === "out"
+                        ? "Paid from (Cr)"
+                        : "Funded from (Cr)"
+                      : "Credit account"}
+                  </span>
                   <CustomSelect
                     variant="form"
                     ariaLabel="Credit account"

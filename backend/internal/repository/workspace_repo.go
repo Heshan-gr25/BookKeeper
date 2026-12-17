@@ -480,7 +480,15 @@ func (r *WorkspaceRepository) CreateTransaction(
 		var amt float64
 		_, _ = fmt.Sscanf(in.Amount, "%f", &amt)
 		if in.BookType == "petty_cash" && pettyCashCap > 0 {
-			if amt > pettyCashCap {
+			// Only enforce the per-voucher expense cap when spending FROM petty cash (crediting petty cash),
+			// not when replenishing/topping up the petty cash imprest fund (debiting petty cash).
+			var isReplenishment bool
+			_ = tx.QueryRow(ctx, `
+				SELECT EXISTS(
+					SELECT 1 FROM accounts
+					WHERE id = $1 AND tenant_id = $2 AND LOWER(name) LIKE '%petty%'
+				)`, in.DebitAccountID, tenantID).Scan(&isReplenishment)
+			if !isReplenishment && amt > pettyCashCap {
 				return fmt.Errorf("petty cash voucher exceeds branch cap of LKR %.2f", pettyCashCap)
 			}
 		}
