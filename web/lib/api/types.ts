@@ -158,6 +158,9 @@ export interface TenantInspectResponse {
     domain: string;
     status: string;
     parent_id?: string | null;
+    max_businesses?: number | null;
+    max_branches?: number | null;
+    max_users?: number | null;
     created_at: string;
   };
   breadcrumbs: Array<{ id: string; name: string; type: string }>;

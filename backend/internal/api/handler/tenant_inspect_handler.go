@@ -30,13 +30,16 @@ func NewTenantInspectHandler(db *database.DB, audit *service.AuditService) *Tena
 }
 
 type inspectNode struct {
-	ID        uuid.UUID  `json:"id"`
-	Type      string     `json:"type"`
-	Name      string     `json:"name"`
-	Domain    string     `json:"domain"`
-	Status    string     `json:"status"`
-	ParentID  *uuid.UUID `json:"parent_id,omitempty"`
-	CreatedAt time.Time  `json:"created_at"`
+	ID            uuid.UUID  `json:"id"`
+	Type          string     `json:"type"`
+	Name          string     `json:"name"`
+	Domain        string     `json:"domain"`
+	Status        string     `json:"status"`
+	ParentID      *uuid.UUID `json:"parent_id,omitempty"`
+	MaxBusinesses *int       `json:"max_businesses,omitempty"`
+	MaxBranches   *int       `json:"max_branches,omitempty"`
+	MaxUsers      *int       `json:"max_users,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
 }
 
 type inspectBreadcrumb struct {
@@ -143,10 +146,10 @@ func (h *TenantInspectHandler) InspectTenant(w http.ResponseWriter, r *http.Requ
 	// 1. Target node (disallow inspecting the root 'owner' tenant)
 	var node inspectNode
 	err = tx.QueryRow(ctx, `
-		SELECT id, type, name, COALESCE(domain, ''), status, parent_id, created_at
+		SELECT id, type, name, COALESCE(domain, ''), status, parent_id, max_businesses, max_branches, max_users, created_at
 		FROM tenants
 		WHERE id = $1 AND type <> 'owner'
-	`, tenantID).Scan(&node.ID, &node.Type, &node.Name, &node.Domain, &node.Status, &node.ParentID, &node.CreatedAt)
+	`, tenantID).Scan(&node.ID, &node.Type, &node.Name, &node.Domain, &node.Status, &node.ParentID, &node.MaxBusinesses, &node.MaxBranches, &node.MaxUsers, &node.CreatedAt)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
 		return

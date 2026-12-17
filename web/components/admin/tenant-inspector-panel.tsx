@@ -608,12 +608,52 @@ function TenantInspector({
                 No direct subscription assigned to this node.
               </p>
             )}
+            {node.type === "firm" && (() => {
+              const usedBiz = children.length;
+              const usedBr = children.reduce((sum, c) => sum + (c.child_count || 0), 0);
+              const usedUsr = kpis.total_users;
+              const quotas = [
+                { label: "Businesses", used: usedBiz, max: node.max_businesses ?? null },
+                { label: "Branches", used: usedBr, max: node.max_branches ?? null },
+                { label: "Users", used: usedUsr, max: node.max_users ?? null },
+              ];
+              return (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-[#53645b]">Plan Quota Usage</div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    {quotas.map((q) => {
+                      const pct = q.max ? Math.min(100, Math.round((q.used / q.max) * 100)) : 0;
+                      const over = q.max != null && q.used >= q.max;
+                      return (
+                        <div
+                          key={q.label}
+                          className="rounded-xl border border-[#e8efeb] bg-[#f8fbf9] px-4 py-3"
+                        >
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-medium text-[#6b7d73]">{q.label}</span>
+                            <span className={`font-bold tabular-nums ${over ? "text-[#b45309]" : "text-[#16261e]"}`}>
+                              {q.used} / {q.max != null ? q.max : "Unlimited"}
+                            </span>
+                          </div>
+                          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#e4ece7]">
+                            <div
+                              className={`h-full rounded-full ${over ? "bg-[#d97706]" : "bg-[#07865e]"}`}
+                              style={{ width: q.max ? `${pct}%` : "0%" }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
             <Link
               href={`/admin/subscriptions/manage?tenant=${node.id}`}
               className="inline-flex h-9 items-center gap-1.5 rounded-[10px] bg-[#07865e] px-4 text-xs font-semibold text-white hover:bg-[#056b4b]"
             >
               <CreditCard className="h-3.5 w-3.5" />
-              Open Full Billing Controls
+              Manage Plan &amp; Quotas
             </Link>
           </div>
         )}

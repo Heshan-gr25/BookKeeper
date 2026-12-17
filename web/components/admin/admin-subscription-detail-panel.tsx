@@ -15,11 +15,13 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Upload,
   X,
 } from "lucide-react";
 import {
   adminGetSubscription,
+  adminInspectTenant,
   adminListSubscriptionPayments,
   adminListSubscriptions,
   adminRecordSubscriptionPayment,
@@ -33,7 +35,9 @@ import {
   type SubscriptionItem,
   type SubscriptionPaymentItem,
   type SubscriptionPlanItem,
+  type TenantInspectResponse,
 } from "@/lib/api/client";
+import { adminUpdateFirmQuotas } from "@/lib/api/admin";
 import { appConfig } from "@/lib/config";
 import { CustomSelect } from "../ui/custom-select";
 import { Button, Card, Input, StatusBadge } from "../ui/primitives";
@@ -68,6 +72,13 @@ export function AdminSubscriptionDetailPanel({
   const [periodDays, setPeriodDays] = useState("30");
   const [savingPlan, setSavingPlan] = useState(false);
 
+  // Quota overrides state
+  const [inspectData, setInspectData] = useState<TenantInspectResponse | null>(null);
+  const [maxBusinesses, setMaxBusinesses] = useState("");
+  const [maxBranches, setMaxBranches] = useState("");
+  const [maxUsers, setMaxUsers] = useState("");
+  const [savingQuotas, setSavingQuotas] = useState(false);
+
   // Record payment state
   const [amountLkr, setAmountLkr] = useState("3000");
   const [paymentMethod, setPaymentMethod] = useState("bank_transfer");
@@ -87,12 +98,26 @@ export function AdminSubscriptionDetailPanel({
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [listRes, planRes, subRes, payRes] = await Promise.all([
+      const [listRes, planRes, subRes, payRes, inspectRes] = await Promise.all([
         adminListSubscriptions(accessToken),
         listSubscriptionPlans(accessToken),
         adminGetSubscription(accessToken, tenantId).catch(() => null),
         adminListSubscriptionPayments(accessToken, tenantId).catch(() => ({ payments: [] })),
+        adminInspectTenant(accessToken, tenantId).catch(() => null),
       ]);
+
+      setInspectData(inspectRes);
+      if (inspectRes?.node) {
+        setMaxBusinesses(
+          inspectRes.node.max_businesses != null ? String(inspectRes.node.max_businesses) : ""
+        );
+        setMaxBranches(
+          inspectRes.node.max_branches != null ? String(inspectRes.node.max_branches) : ""
+        );
+        setMaxUsers(
+          inspectRes.node.max_users != null ? String(inspectRes.node.max_users) : ""
+        );
+      }
 
       const found = (listRes.subscriptions ?? []).find((s) => s.tenant_id === tenantId) ?? null;
       setFirmSummary(found);
@@ -153,6 +178,30 @@ export function AdminSubscriptionDetailPanel({
       onNotify(err instanceof Error ? err.message : "Failed to save plan.", true);
     } finally {
       setSavingPlan(false);
+    }
+  }
+
+  async function handleSaveQuotas(e: FormEvent) {
+    e.preventDefault();
+    setSavingQuotas(true);
+    try {
+      const parseLimit = (val: string) => {
+        const trimmed = val.trim();
+        if (!trimmed) return null;
+        const num = Number(trimmed);
+        return Number.isFinite(num) && num >= 1 ? Math.floor(num) : null;
+      };
+      await adminUpdateFirmQuotas(accessToken, tenantId, {
+        maxBusinesses: parseLimit(maxBusinesses),
+        maxBranches: parseLimit(maxBranches),
+        maxUsers: parseLimit(maxUsers),
+      });
+      onNotify(`Updated quota limits for ${firmSummary?.firm_name ?? "firm"}.`);
+      await loadAll();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to update quota limits.", true);
+    } finally {
+      setSavingQuotas(false);
     }
   }
 
@@ -589,6 +638,134 @@ export function AdminSubscriptionDetailPanel({
           </form>
         </Card>
       </div>
+
+      {/* Contract & Plan Quota Overrides */}
+      <Card className="p-5">
+        <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <SlidersHorizontal className="h-4 w-4 text-[#07865e]" />
+              <h2 className="m-0 text-[15px] font-bold text-[#16261e]">
+                Contract &amp; Plan Quota Limits
+              </h2>
+              {(inspectData?.node.max_businesses != null ||
+                inspectData?.node.max_branches != null ||
+                inspectData?.node.max_users != null) && (
+                <span className="rounded-full border border-[#cde8db] bg-[#effaf4] px-2.5 py-0.5 text-[11px] font-semibold text-[#056b4b]">
+                  Custom limits active
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-xs text-[#6b7d73]">
+              Enforce negotiated maximum businesses, branches, and staff users for this firm. Leave any field blank for unlimited.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              { label: "Starter (1 / 1 / 5)", biz: "1", br: "1", usr: "5" },
+              { label: "Growth (3 / 10 / 25)", biz: "3", br: "10", usr: "25" },
+              { label: "Enterprise (Unlimited)", biz: "", br: "", usr: "" },
+            ].map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => {
+                  setMaxBusinesses(preset.biz);
+                  setMaxBranches(preset.br);
+                  setMaxUsers(preset.usr);
+                }}
+                className="cursor-pointer rounded-lg border border-[#dce6e0] bg-[#f8fbf9] px-2.5 py-1 text-[11px] font-semibold text-[#2b3d33] transition-colors hover:border-[#07865e] hover:bg-[#effaf4] hover:text-[#056b4b]"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Live Usage Summary */}
+        {inspectData && (() => {
+          const usedBiz = inspectData.children.length;
+          const usedBr = inspectData.children.reduce((sum, c) => sum + (c.child_count || 0), 0);
+          const usedUsr = inspectData.kpis.total_users;
+          const rows = [
+            { label: "Businesses", used: usedBiz, max: inspectData.node.max_businesses ?? null },
+            { label: "Branches", used: usedBr, max: inspectData.node.max_branches ?? null },
+            { label: "Users", used: usedUsr, max: inspectData.node.max_users ?? null },
+          ];
+          return (
+            <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              {rows.map((r) => {
+                const pct = r.max ? Math.min(100, Math.round((r.used / r.max) * 100)) : 0;
+                const over = r.max != null && r.used >= r.max;
+                return (
+                  <div
+                    key={r.label}
+                    className="rounded-xl border border-[#e4ece7] bg-[#f8fbf9] px-3.5 py-3"
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-[#53645b]">{r.label}</span>
+                      <span className={`font-bold tabular-nums ${over ? "text-[#b45309]" : "text-[#16261e]"}`}>
+                        {r.used} / {r.max != null ? r.max : "Unlimited"}
+                      </span>
+                    </div>
+                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#e4ece7]">
+                      <div
+                        className={`h-full rounded-full transition-all ${over ? "bg-[#d97706]" : "bg-[#07865e]"}`}
+                        style={{ width: r.max ? `${pct}%` : "0%" }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })()}
+
+        <form onSubmit={(e) => void handleSaveQuotas(e)} className="grid grid-cols-1 items-end gap-3 sm:grid-cols-4">
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[#2b3d33]">
+              Max businesses
+            </label>
+            <Input
+              type="number"
+              min={1}
+              placeholder="Unlimited"
+              value={maxBusinesses}
+              onChange={(e) => setMaxBusinesses(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[#2b3d33]">
+              Max branches
+            </label>
+            <Input
+              type="number"
+              min={1}
+              placeholder="Unlimited"
+              value={maxBranches}
+              onChange={(e) => setMaxBranches(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[#2b3d33]">
+              Max users
+            </label>
+            <Input
+              type="number"
+              min={1}
+              placeholder="Unlimited"
+              value={maxUsers}
+              onChange={(e) => setMaxUsers(e.target.value)}
+            />
+          </div>
+          <div>
+            <Button type="submit" variant="primary" disabled={savingQuotas} className="w-full">
+              {savingQuotas ? "Saving..." : "Save Quotas"}
+            </Button>
+          </div>
+        </form>
+      </Card>
 
       {/* Full-Width Payment History */}
       <Card className="p-5">
