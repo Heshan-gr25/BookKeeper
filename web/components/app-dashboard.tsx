@@ -1595,6 +1595,10 @@ export default function AppDashboard() {
                   )}
                   {isCashier && (
                     <>
+                      <button type="button" className="quick-action" onClick={() => router.push("/daily-close#day-opening")}>
+                        <span className="quick-icon green"><ArrowDownLeft size={17} /></span>
+                        <span>Start day</span>
+                      </button>
                       <button type="button" className="quick-action" onClick={() => router.push("/transactions/new?book=cash&mode=receipt")}>
                         <span className="quick-icon blue"><ShoppingBag size={17} /></span>
                         <span>Record cash sale</span>

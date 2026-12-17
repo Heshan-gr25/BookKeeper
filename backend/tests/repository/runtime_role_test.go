@@ -116,7 +116,9 @@ func TestRuntimeRolePrivileges(t *testing.T) {
 				has_table_privilege(current_user, relation.oid, 'SELECT')
 				AND has_table_privilege(current_user, relation.oid, 'INSERT')
 				AND has_table_privilege(current_user, relation.oid, 'UPDATE')
-				AND has_table_privilege(current_user, relation.oid, 'DELETE')
+				AND (CASE WHEN relation.relname = 'daily_cash_openings'
+					THEN NOT has_table_privilege(current_user, relation.oid, 'DELETE')
+					ELSE has_table_privilege(current_user, relation.oid, 'DELETE') END)
 			))
 		FROM pg_class AS relation
 		JOIN pg_namespace AS schema ON schema.oid = relation.relnamespace

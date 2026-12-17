@@ -1138,6 +1138,53 @@ export function rejectDailyClose(
   );
 }
 
+export interface DailyCashOpening {
+  id: string;
+  tenant_id: string;
+  open_date: string;
+  expected_cash: string;
+  counted_cash: string;
+  variance: string;
+  status: "confirmed" | "pending_approval" | "rejected";
+  notes: string;
+  opened_by: string;
+  reviewed_by?: string;
+  created_at: string;
+  reviewed_at?: string;
+}
+
+export interface DailyCashOpeningSummary {
+  open_date: string;
+  expected_cash: string;
+  current?: DailyCashOpening;
+  day_closed: boolean;
+  has_posted_movements: boolean;
+}
+
+export interface SubmitDailyCashOpeningPayload {
+  open_date: string;
+  counted_cash: string;
+  notes: string;
+}
+
+export function getDailyCashOpening(accessToken: string, date: string) {
+  return apiFetch<DailyCashOpeningSummary>(`/api/v1/daily-opening?date=${encodeURIComponent(date)}`, {
+    accessToken, authScope: "workspace",
+  });
+}
+
+export function submitDailyCashOpening(accessToken: string, payload: SubmitDailyCashOpeningPayload) {
+  return apiFetch<DailyCashOpening>("/api/v1/daily-opening", {
+    method: "POST", accessToken, authScope: "workspace", body: JSON.stringify(payload),
+  });
+}
+
+export function reviewDailyCashOpening(accessToken: string, id: string, decision: "approve" | "reject") {
+  return apiFetch<DailyCashOpening>(`/api/v1/daily-opening/${encodeURIComponent(id)}/${decision}`, {
+    method: "POST", accessToken, authScope: "workspace",
+  });
+}
+
 export type WorkspaceSettingsPayload = {
   tenant_name: string;
   short_code: string;

@@ -328,6 +328,8 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 							Get("/bank/reconciliation", deps.WorkspaceHandler.GetBankReconciliation)
 						r.With(middleware.RequireAnyPermission(models.PermCashBookWrite, models.PermReportsView, models.PermJournalWrite)).
 							Get("/daily-close", deps.WorkspaceHandler.GetDailyCloseSummary)
+						r.With(middleware.RequireAnyPermission(models.PermCashBookWrite, models.PermReportsView, models.PermJournalWrite, models.PermPeriodClose, models.PermJournalApprove)).
+							Get("/daily-opening", deps.WorkspaceHandler.GetDailyCashOpening)
 						r.With(middleware.RequireAnyPermission(models.PermSalesWrite, models.PermJournalWrite, models.PermReportsView, models.PermInvoicesPayment, models.PermCashBookWrite)).
 							Get("/sequences/next", deps.WorkspaceHandler.PeekNextDocumentNumber)
 						r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).
@@ -398,6 +400,12 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 								Post("/bank/reconciliation/lines/{id}/unmatch", deps.WorkspaceHandler.MatchBankStatementLine(false))
 							r.With(middleware.RequireAnyPermission(models.PermCashBookWrite, models.PermJournalWrite, models.PermPeriodClose)).
 								Post("/daily-close", deps.WorkspaceHandler.SubmitDailyClose)
+							r.With(middleware.RequireAnyPermission(models.PermCashBookWrite, models.PermJournalWrite, models.PermPeriodClose)).
+								Post("/daily-opening", deps.WorkspaceHandler.SubmitDailyCashOpening)
+							r.With(middleware.RequireAnyPermission(models.PermJournalApprove, models.PermPeriodClose)).
+								Post("/daily-opening/{id}/approve", deps.WorkspaceHandler.ReviewDailyCashOpening(true))
+							r.With(middleware.RequireAnyPermission(models.PermJournalApprove, models.PermPeriodClose)).
+								Post("/daily-opening/{id}/reject", deps.WorkspaceHandler.ReviewDailyCashOpening(false))
 							r.With(middleware.RequireAnyPermission(models.PermJournalApprove, models.PermPeriodClose)).
 								Post("/daily-close/{id}/approve", deps.WorkspaceHandler.ApproveDailyClose)
 							r.With(middleware.RequireAnyPermission(models.PermJournalApprove, models.PermPeriodClose)).
