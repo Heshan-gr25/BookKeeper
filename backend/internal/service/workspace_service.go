@@ -501,13 +501,23 @@ var branchConfigurablePermissions = []string{
 	models.PermJournalReverse,
 	models.PermCashBookWrite,
 	models.PermSalesWrite,
+	models.PermCustomersManage,
+	models.PermCustomersCredit,
+	models.PermSuppliersManage,
+	models.PermBillsWrite,
+	models.PermBillsPay,
 	models.PermInvoicesCancel,
 	models.PermInvoicesPayment,
 	models.PermPettyCashManage,
 	models.PermBankReconcile,
+	models.PermBankChequeIssue,
+	models.PermBankStmtImport,
 	models.PermReportsView,
+	models.PermReportsExport,
+	models.PermPeriodClose,
 	models.PermAuditView,
 	models.PermUsersManage,
+	models.PermSettingsManage,
 }
 
 func isBranchConfigurableRole(role string) bool {
@@ -546,6 +556,9 @@ func (s *WorkspaceService) GetBranchCapabilities(
 					granted = val
 				}
 			}
+			if perm == models.PermAuditView && !models.HasPermission(role, perm) {
+				granted = false
+			}
 			perms[perm] = granted
 		}
 		rows = append(rows, models.BranchRoleCapabilityRow{
@@ -577,6 +590,9 @@ func (s *WorkspaceService) SaveBranchCapabilities(
 		}
 		cleanPerms := make(map[string]bool)
 		for perm, granted := range row.Permissions {
+			if perm == models.PermAuditView && granted && !models.HasPermission(row.Role, perm) {
+				return nil, ErrAccountingForbidden
+			}
 			if !isBranchConfigurablePermission(perm) {
 				return nil, ErrAccountingForbidden
 			}
