@@ -294,19 +294,57 @@ func (r *BroadcastRepository) RecordEmailDelivery(
 	defer tx.Rollback(ctx)
 
 	status := "sent"
-	col := "email_sent_count"
 	if !success {
 		status = "failed"
-		col = "email_failed_count"
 	}
 	_, _ = tx.Exec(ctx, `
 		UPDATE announcement_receipts SET email_status = $3
 		WHERE announcement_id = $1 AND user_id = $2
 	`, announcementID, userID, status)
 	_, _ = tx.Exec(ctx, `
-		UPDATE announcements SET `+col+` = `+col+` + 1 WHERE id = $1
+		UPDATE announcements
+		SET email_sent_count = (SELECT COUNT(*) FROM announcement_receipts WHERE announcement_id = $1 AND email_status = 'sent'),
+		    email_failed_count = (SELECT COUNT(*) FROM announcement_receipts WHERE announcement_id = $1 AND email_status = 'failed')
+		WHERE id = $1
 	`, announcementID)
 	_ = tx.Commit(ctx)
+}
+
+func (r *BroadcastRepository) GetUnsentEmailRecipients(
+	ctx context.Context,
+	announcementID uuid.UUID,
+) (string, string, []BroadcastRecipient, error) {
+	tx, err := r.db.BeginIdentityTx(ctx)
+	if err != nil {
+		return "", "", nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	var title, body string
+	if err := tx.QueryRow(ctx, `SELECT title, body FROM announcements WHERE id = $1`, announcementID).Scan(&title, &body); err != nil {
+		return "", "", nil, err
+	}
+
+	rows, err := tx.Query(ctx, `
+		SELECT r.user_id, r.tenant_id, u.email, u.role, t.name
+		FROM announcement_receipts r
+		INNER JOIN users u ON u.id = r.user_id
+		INNER JOIN tenants t ON t.id = r.tenant_id
+		WHERE r.announcement_id = $1 AND r.email_status <> 'sent'
+	`, announcementID)
+	if err != nil {
+		return "", "", nil, err
+	}
+	defer rows.Close()
+
+	recs := []BroadcastRecipient{}
+	for rows.Next() {
+		var rec BroadcastRecipient
+		if rows.Scan(&rec.UserID, &rec.TenantID, &rec.Email, &rec.Role, &rec.TenantName) == nil {
+			recs = append(recs, rec)
+		}
+	}
+	return title, body, recs, nil
 }
 
 func (r *BroadcastRepository) ListBroadcasts(

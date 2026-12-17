@@ -132,6 +132,7 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 						r.Get("/communications/broadcasts", deps.BroadcastHandler.ListBroadcasts)
 						r.Get("/communications/broadcasts/{id}/receipts", deps.BroadcastHandler.ListReceipts)
 						r.Patch("/communications/broadcasts/{id}/unpin", deps.BroadcastHandler.Unpin)
+						r.Post("/communications/broadcasts/{id}/retry-emails", deps.BroadcastHandler.RetryEmails)
 					})
 				}
 				r.Group(func(r chi.Router) {

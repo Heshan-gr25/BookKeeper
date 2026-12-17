@@ -210,6 +210,35 @@ func (s *BroadcastService) Unpin(ctx context.Context, announcementID uuid.UUID) 
 	return s.repo.UnpinBroadcast(ctx, announcementID)
 }
 
+func (s *BroadcastService) RetryFailedEmails(ctx context.Context, announcementID uuid.UUID) (int, error) {
+	title, body, recs, err := s.repo.GetUnsentEmailRecipients(ctx, announcementID)
+	if err != nil {
+		return 0, err
+	}
+	if len(recs) == 0 {
+		return 0, nil
+	}
+	if s.mailer != nil {
+		go func(bID uuid.UUID, t, b string, list []repository.BroadcastRecipient) {
+			bgCtx := context.Background()
+			for i, rec := range list {
+				if strings.TrimSpace(rec.Email) == "" {
+					continue
+				}
+				if i > 0 {
+					time.Sleep(550 * time.Millisecond)
+				}
+				mailErr := s.mailer.SendBrandedEmail(rec.Email, t, t, b, "Open BookKeeper", "")
+				if mailErr != nil && s.logger != nil {
+					s.logger.Warn("broadcast: retry email failed", slog.String("to", rec.Email), slog.Any("error", mailErr))
+				}
+				s.repo.RecordEmailDelivery(bgCtx, bID, rec.UserID, mailErr == nil)
+			}
+		}(announcementID, title, body, recs)
+	}
+	return len(recs), nil
+}
+
 func (s *BroadcastService) ListPinnedForUser(ctx context.Context, userID uuid.UUID) ([]repository.PinnedAnnouncementItem, error) {
 	return s.repo.ListPinnedForUser(ctx, userID)
 }

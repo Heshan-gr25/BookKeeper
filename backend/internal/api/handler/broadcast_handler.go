@@ -118,6 +118,20 @@ func (h *BroadcastHandler) Unpin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "unpinned"})
 }
 
+func (h *BroadcastHandler) RetryEmails(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid broadcast id"})
+		return
+	}
+	queued, err := h.svc.RetryFailedEmails(r.Context(), id)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"queued": queued})
+}
+
 func (h *BroadcastHandler) ListPinned(w http.ResponseWriter, r *http.Request) {
 	ac, ok := middleware.FromContext(r.Context())
 	if !ok {

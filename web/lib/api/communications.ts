@@ -153,6 +153,18 @@ export function unpinBroadcast(
   });
 }
 
+export function retryBroadcastEmails(
+  accessToken: string,
+  id: string,
+  authScope: "workspace" | "admin" = "workspace",
+): Promise<{ queued: number }> {
+  return apiFetch(`/api/v1/communications/broadcasts/${encodeURIComponent(id)}/retry-emails`, {
+    method: "POST",
+    accessToken,
+    authScope,
+  });
+}
+
 export function listPinnedAnnouncements(
   accessToken: string,
   authScope: "workspace" | "admin" = "workspace",

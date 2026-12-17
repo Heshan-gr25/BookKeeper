@@ -19,6 +19,7 @@ import {
   listBroadcasts,
   listBroadcastTargets,
   previewBroadcast,
+  retryBroadcastEmails,
   sendBroadcast,
   unpinBroadcast,
   type BroadcastItem,
@@ -219,6 +220,17 @@ export function CommunicationsConsole({
       void queryClient.invalidateQueries({ queryKey: ["comm-broadcasts", authScope] });
     },
     onError: (err) => notify(err instanceof Error ? err.message : "Failed to unpin.", true),
+  });
+
+  const retryEmailMutation = useMutation({
+    mutationFn: (id: string) => retryBroadcastEmails(accessToken, id, authScope),
+    onSuccess: (res) => {
+      notify(`Queued ${res.queued} email(s) for retry.`);
+      window.setTimeout(() => {
+        void queryClient.invalidateQueries({ queryKey: ["comm-broadcasts", authScope] });
+      }, 1500);
+    },
+    onError: (err) => notify(err instanceof Error ? err.message : "Failed to retry emails.", true),
   });
 
   function toggleItem(list: string[], id: string, setter: (next: string[]) => void) {
@@ -576,6 +588,17 @@ export function CommunicationsConsole({
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
+                    {b.send_email && b.email_sent_count < b.recipient_count && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={retryEmailMutation.isPending}
+                        onClick={() => retryEmailMutation.mutate(b.id)}
+                      >
+                        <Mail className="h-3.5 w-3.5" />
+                        Retry Emails
+                      </Button>
+                    )}
                     {b.pin_banner && (
                       <Button
                         size="sm"
