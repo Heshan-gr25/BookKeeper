@@ -303,6 +303,7 @@ export interface WorkspaceTransactionItem {
   book_type: string;
   state: string;
   amount: string;
+  created_at?: string;
 }
 
 export interface ApprovalRequestItem {

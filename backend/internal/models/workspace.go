@@ -59,6 +59,7 @@ type WorkspaceTransaction struct {
 	BookType        string    `json:"book_type"`
 	State           string    `json:"state"`
 	Amount          string    `json:"amount"`
+	CreatedAt       string    `json:"created_at,omitempty"`
 }
 
 // WorkspaceBook is a branch accounting book (cash, sales, petty_cash, bank).

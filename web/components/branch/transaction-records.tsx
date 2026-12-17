@@ -9,13 +9,34 @@ import type { ReactNode } from "react";
 const reference = (entry: Entry) => entry.reference || entry.id.slice(0, 8);
 const amount = (entry: Entry) => <strong className="tabular-nums">{financialValue(entry.amount)}</strong>;
 
+function formatRecordedTime(iso?: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
 const columns: DataTableColumn<Entry & { amountRank: number }>[] = [
   {
     accessorKey: "reference",
     header: "Reference",
     cell: ({ row }) => <strong>{reference(row.original)}</strong>,
   },
-  { accessorKey: "transaction_date", header: "Date" },
+  {
+    accessorKey: "transaction_date",
+    header: "Date & Time",
+    cell: ({ row }) => {
+      const recordedTime = formatRecordedTime(row.original.created_at);
+      return (
+        <div className="leading-tight">
+          <div className="font-medium text-[#16261e]">{row.original.transaction_date}</div>
+          {recordedTime && (
+            <div className="font-mono text-[11px] text-[#7c8982]">{recordedTime}</div>
+          )}
+        </div>
+      );
+    },
+  },
   { accessorKey: "description", header: "Description" },
   { accessorKey: "book_type", header: "Book", cell: ({ row }) => bookLabel(row.original.book_type) },
   {

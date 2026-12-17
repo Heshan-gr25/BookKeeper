@@ -234,7 +234,8 @@ func (r *WorkspaceRepository) ListTransactions(
 
 		query := `SELECT t.id, t.journal_entry_id, t.reference, t.description, to_char(t.transaction_date, 'YYYY-MM-DD'),
 				b.book_type, j.state,
-				COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit = 'debit'), 0)::text
+				COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit = 'debit'), 0)::text,
+				to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
 			FROM transactions t
 			JOIN journal_entries j ON j.id = t.journal_entry_id AND j.tenant_id = t.tenant_id
 			JOIN accounting_books b ON b.id = j.book_id AND b.tenant_id = j.tenant_id
@@ -252,7 +253,7 @@ func (r *WorkspaceRepository) ListTransactions(
 			var item models.WorkspaceTransaction
 			if err := rows.Scan(
 				&item.ID, &item.JournalEntryID, &item.Reference, &item.Description, &item.TransactionDate,
-				&item.BookType, &item.State, &item.Amount,
+				&item.BookType, &item.State, &item.Amount, &item.CreatedAt,
 			); err != nil {
 				return err
 			}
