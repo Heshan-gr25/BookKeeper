@@ -8,6 +8,8 @@ import (
 	"net/smtp"
 	"os"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 var brandedEmailTmpl = template.Must(template.New("branded").Parse(`<!doctype html>
@@ -67,7 +69,7 @@ func (m *Mailer) SendBrandedEmail(to, subject, title, body, ctaLabel, ctaURL str
 	}
 
 	if host == "smtp.resend.com" && user == "resend" {
-		if ok := sendResend(pass, from, to, subject, plain, htmlBuf.String(), ""); !ok {
+		if ok := sendResend(pass, from, to, subject, plain, htmlBuf.String(), "broadcast-"+uuid.NewString()); !ok {
 			return fmt.Errorf("resend api delivery failed")
 		}
 		return nil
