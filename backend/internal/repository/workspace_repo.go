@@ -766,6 +766,15 @@ func (r *WorkspaceRepository) TransitionInvoiceStatus(
 ) (*models.WorkspaceInvoice, error) {
 	var updated models.WorkspaceInvoice
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var isClosed bool
+		_ = tx.QueryRow(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM daily_cash_closes
+				WHERE tenant_id = $1 AND close_date = CURRENT_DATE AND status = 'closed'
+			)`, tenantID).Scan(&isClosed)
+		if isClosed {
+			return errors.New("cash book for today is already closed; cannot record new cash receipts")
+		}
 		var actorID uuid.UUID
 		var prevStatus string
 		_ = tx.QueryRow(ctx, `SELECT status FROM invoices WHERE id = $1 AND tenant_id = $2`, invoiceID, tenantID).Scan(&prevStatus)
@@ -900,6 +909,15 @@ func (r *WorkspaceRepository) RecordInvoicePayment(
 ) (*models.WorkspaceInvoice, error) {
 	var updated models.WorkspaceInvoice
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var isClosed bool
+		_ = tx.QueryRow(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM daily_cash_closes
+				WHERE tenant_id = $1 AND close_date = CURRENT_DATE AND status = 'closed'
+			)`, tenantID).Scan(&isClosed)
+		if isClosed {
+			return errors.New("cash book for today is already closed; cannot record new cash receipts")
+		}
 		var actorID uuid.UUID
 		err := tx.QueryRow(ctx, `
 			UPDATE invoices i
@@ -1430,6 +1448,95 @@ func (r *WorkspaceRepository) CreateBill(
 			return err
 		}
 		created.SupplierName = supplierName
+
+		// Auto-post Supplier Bill accrual (Dr Operating Expense / Cr Accounts Payable).
+		var bookID, expAccountID, apAccountID uuid.UUID
+		_ = tx.QueryRow(ctx, `
+			SELECT id FROM accounting_books
+			WHERE tenant_id = $1 AND is_active = TRUE
+			ORDER BY CASE WHEN book_type = 'cash' THEN 0 ELSE 1 END, created_at ASC
+			LIMIT 1`, tenantID).Scan(&bookID)
+
+		_ = tx.QueryRow(ctx, `
+			SELECT a.id FROM accounts a
+			JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
+			WHERE a.tenant_id = $1 AND a.is_active = TRUE AND c.type IN ('expense', 'cogs')
+			ORDER BY CASE WHEN c.type = 'expense' THEN 0 ELSE 1 END, a.created_at ASC
+			LIMIT 1`, tenantID).Scan(&expAccountID)
+
+		_ = tx.QueryRow(ctx, `
+			SELECT a.id FROM accounts a
+			JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
+			WHERE a.tenant_id = $1 AND a.is_active = TRUE AND c.type = 'liability'
+			ORDER BY CASE WHEN LOWER(a.name) LIKE '%payable%' THEN 0 WHEN c.code LIKE '20%' THEN 1 ELSE 2 END, a.created_at ASC
+			LIMIT 1`, tenantID).Scan(&apAccountID)
+
+		var billAmt float64
+		_, _ = fmt.Sscanf(created.TotalAmount, "%f", &billAmt)
+
+		if bookID != uuid.Nil && expAccountID != uuid.Nil && apAccountID != uuid.Nil && expAccountID != apAccountID && billAmt > 0 {
+			desc := fmt.Sprintf("Supplier bill %s — %s", created.BillNumber, supplierName)
+			var journalID uuid.UUID
+			if err := tx.QueryRow(ctx, `
+				INSERT INTO journal_entries (tenant_id, book_id, entry_date, reference, description, state, created_by)
+				VALUES ($1, $2, $3::date, $4, $5, 'draft', $6)
+				RETURNING id`,
+				tenantID, bookID, created.BillDate, created.BillNumber, desc, actorID,
+			).Scan(&journalID); err != nil {
+				return err
+			}
+
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO journal_line_items (tenant_id, journal_entry_id, account_id, amount, debit_credit, description, sort_order)
+				VALUES ($1, $2, $3, $4::numeric(15,2), 'debit', $5, 0),
+				       ($1, $2, $6, $4::numeric(15,2), 'credit', $5, 1)`,
+				tenantID, journalID, expAccountID, created.TotalAmount, desc, apAccountID,
+			); err != nil {
+				return err
+			}
+
+			batch := "BILL-" + created.BillNumber
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO transactions (tenant_id, journal_entry_id, transaction_date, batch_number, reference, description)
+				VALUES ($1, $2, $3::date, $4, $5, $6)`,
+				tenantID, journalID, created.BillDate, batch, created.BillNumber, desc,
+			); err != nil {
+				return err
+			}
+
+			var requireApproval bool = false
+			_ = tx.QueryRow(ctx, `
+				SELECT require_journal_approval FROM branch_workflow_settings WHERE tenant_id = $1`,
+				tenantID,
+			).Scan(&requireApproval)
+
+			var approvalThreshold float64 = 1000000.00
+			_ = tx.QueryRow(ctx, `
+				WITH RECURSIVE chain AS (
+					SELECT id, parent_id, 0 AS depth FROM tenants WHERE id = $1
+					UNION ALL
+					SELECT t.id, t.parent_id, c.depth + 1 FROM tenants t INNER JOIN chain c ON t.id = c.parent_id
+				)
+				SELECT gp.approval_threshold_lkr::float8
+				FROM chain c JOIN governance_policies gp ON gp.tenant_id = c.id
+				ORDER BY c.depth ASC LIMIT 1`, tenantID).Scan(&approvalThreshold)
+
+			if !requireApproval && billAmt < approvalThreshold {
+				if _, err := tx.Exec(ctx, `
+					UPDATE journal_entries
+					SET state = 'posted', posted_by = $3, posted_at = NOW(), updated_at = NOW()
+					WHERE id = $1 AND tenant_id = $2 AND state = 'draft'`,
+					journalID, tenantID, actorID,
+				); err != nil {
+					return err
+				}
+			} else {
+				req := &models.ApprovalRequest{}
+				if err := submitJournalApprovalTx(ctx, tx, tenantID, journalID, actorID, req, nil); err != nil {
+					return err
+				}
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -1445,6 +1552,16 @@ func (r *WorkspaceRepository) RecordBillPayment(
 ) (*models.WorkspaceBill, error) {
 	var updated models.WorkspaceBill
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var isClosed bool
+		_ = tx.QueryRow(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM daily_cash_closes
+				WHERE tenant_id = $1 AND close_date = CURRENT_DATE AND status = 'closed'
+			)`, tenantID).Scan(&isClosed)
+		if isClosed {
+			return errors.New("cash book for today is already closed; cannot record new bill payments")
+		}
+		var actorID uuid.UUID
 		err := tx.QueryRow(ctx, `
 			UPDATE bills b
 			SET paid_amount = b.paid_amount + $3::numeric(15,2),
@@ -1455,14 +1572,105 @@ func (r *WorkspaceRepository) RecordBillPayment(
 			  AND b.status IN ('open', 'partial')
 			  AND b.paid_amount + $3::numeric(15,2) <= b.total_amount
 			RETURNING b.id, b.bill_number, s.name, to_char(b.bill_date,'YYYY-MM-DD'), to_char(b.due_date,'YYYY-MM-DD'),
-			          b.description, b.status, b.total_amount::text, b.paid_amount::text, (b.total_amount - b.paid_amount)::text`,
+			          b.description, b.status, b.total_amount::text, b.paid_amount::text, (b.total_amount - b.paid_amount)::text, b.created_by`,
 			billID, tenantID, amount,
 		).Scan(&updated.ID, &updated.BillNumber, &updated.SupplierName, &updated.BillDate, &updated.DueDate,
-			&updated.Description, &updated.Status, &updated.TotalAmount, &updated.PaidAmount, &updated.Outstanding)
+			&updated.Description, &updated.Status, &updated.TotalAmount, &updated.PaidAmount, &updated.Outstanding, &actorID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errors.New("bill is not payable or payment exceeds outstanding balance")
 		}
-		return err
+		if err != nil {
+			return err
+		}
+
+		// Auto-post Cash Book outflow (Dr Accounts Payable / Cr Cash on Hand).
+		var cashBookID, apAccountID, cashAccountID uuid.UUID
+		_ = tx.QueryRow(ctx, `
+			SELECT id FROM accounting_books
+			WHERE tenant_id = $1 AND book_type = 'cash' AND is_active = TRUE
+			LIMIT 1`, tenantID).Scan(&cashBookID)
+
+		_ = tx.QueryRow(ctx, `
+			SELECT a.id FROM accounts a
+			JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
+			WHERE a.tenant_id = $1 AND a.is_active = TRUE AND c.type = 'liability'
+			ORDER BY CASE WHEN LOWER(a.name) LIKE '%payable%' THEN 0 WHEN c.code LIKE '20%' THEN 1 ELSE 2 END, a.created_at ASC
+			LIMIT 1`, tenantID).Scan(&apAccountID)
+
+		_ = tx.QueryRow(ctx, `
+			SELECT a.id FROM accounts a
+			JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
+			WHERE a.tenant_id = $1 AND a.is_active = TRUE AND c.type = 'asset'
+			ORDER BY CASE WHEN LOWER(a.name) LIKE '%cash on hand%' THEN 0 WHEN LOWER(a.name) LIKE '%cash%' THEN 1 ELSE 2 END, a.created_at ASC
+			LIMIT 1`, tenantID).Scan(&cashAccountID)
+
+		var payAmt float64
+		_, _ = fmt.Sscanf(amount, "%f", &payAmt)
+
+		if cashBookID != uuid.Nil && apAccountID != uuid.Nil && cashAccountID != uuid.Nil && apAccountID != cashAccountID && payAmt > 0 {
+			desc := fmt.Sprintf("Bill payment %s — %s", updated.BillNumber, updated.SupplierName)
+			var journalID uuid.UUID
+			if err := tx.QueryRow(ctx, `
+				INSERT INTO journal_entries (tenant_id, book_id, entry_date, reference, description, state, created_by)
+				VALUES ($1, $2, CURRENT_DATE, $3, $4, 'draft', $5)
+				RETURNING id`,
+				tenantID, cashBookID, updated.BillNumber, desc, actorID,
+			).Scan(&journalID); err != nil {
+				return err
+			}
+
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO journal_line_items (tenant_id, journal_entry_id, account_id, amount, debit_credit, description, sort_order)
+				VALUES ($1, $2, $3, $4::numeric(15,2), 'debit', $5, 0),
+				       ($1, $2, $6, $4::numeric(15,2), 'credit', $5, 1)`,
+				tenantID, journalID, apAccountID, amount, desc, cashAccountID,
+			); err != nil {
+				return err
+			}
+
+			batch := "BPAY-" + updated.BillNumber + "-" + uuid.New().String()[:4]
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO transactions (tenant_id, journal_entry_id, transaction_date, batch_number, reference, description)
+				VALUES ($1, $2, CURRENT_DATE, $3, $4, $5)`,
+				tenantID, journalID, batch, updated.BillNumber, desc,
+			); err != nil {
+				return err
+			}
+
+			var requireApproval bool = false
+			_ = tx.QueryRow(ctx, `
+				SELECT require_journal_approval FROM branch_workflow_settings WHERE tenant_id = $1`,
+				tenantID,
+			).Scan(&requireApproval)
+
+			var approvalThreshold float64 = 1000000.00
+			_ = tx.QueryRow(ctx, `
+				WITH RECURSIVE chain AS (
+					SELECT id, parent_id, 0 AS depth FROM tenants WHERE id = $1
+					UNION ALL
+					SELECT t.id, t.parent_id, c.depth + 1 FROM tenants t INNER JOIN chain c ON t.id = c.parent_id
+				)
+				SELECT gp.approval_threshold_lkr::float8
+				FROM chain c JOIN governance_policies gp ON gp.tenant_id = c.id
+				ORDER BY c.depth ASC LIMIT 1`, tenantID).Scan(&approvalThreshold)
+
+			if !requireApproval && payAmt < approvalThreshold {
+				if _, err := tx.Exec(ctx, `
+					UPDATE journal_entries
+					SET state = 'posted', posted_by = $3, posted_at = NOW(), updated_at = NOW()
+					WHERE id = $1 AND tenant_id = $2 AND state = 'draft'`,
+					journalID, tenantID, actorID,
+				); err != nil {
+					return err
+				}
+			} else {
+				req := &models.ApprovalRequest{}
+				if err := submitJournalApprovalTx(ctx, tx, tenantID, journalID, actorID, req, nil); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err

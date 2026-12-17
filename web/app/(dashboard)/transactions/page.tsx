@@ -134,7 +134,16 @@ function Register({
   const allowed = writableBooks(user);
   const permitted = access.canWrite && allowed.some((item) => !book || item.value === book);
   const canRecord =
-    permitted && user?.permissions?.some((p) => p === "reports:view" || p === "journal:write");
+    permitted &&
+    user?.permissions?.some(
+      (p) =>
+        p === "reports:view" ||
+        p === "journal:write" ||
+        p === "cashbook:write" ||
+        p === "sales:write" ||
+        p === "petty_cash:manage" ||
+        p === "bank:reconcile",
+    );
   const submit = useSubmitWorkspaceJournalMutation(accessToken);
   const canSubmit = access.canUseApprovalWorkflow && user?.permissions?.includes("journal:write");
   const [feedback, setFeedback] = useState("");
