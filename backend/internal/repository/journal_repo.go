@@ -197,7 +197,7 @@ func (r *JournalRepository) DirectPostDraftIfAllowed(
 ) (bool, error) {
 	var posted bool
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		var requireApproval bool = true
+		var requireApproval bool = false
 		err := tx.QueryRow(ctx, `
 			SELECT require_journal_approval FROM branch_workflow_settings WHERE tenant_id = $1`,
 			tenantID,

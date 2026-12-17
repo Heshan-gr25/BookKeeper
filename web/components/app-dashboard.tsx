@@ -1437,7 +1437,7 @@ export default function AppDashboard() {
                 <div className="heading-actions">
                   <span className="branch-context"><Building2 size={16} /> {profile.scope}</span>
                   {(role === "Branch Admin" || isSalesperson) && (
-                    <button className="button button-primary" type="button" onClick={() => openAction("invoice")}>
+                    <button className="button button-primary" type="button" onClick={() => router.push("/invoices/new")}>
                       <Plus size={17} /> New invoice
                     </button>
                   )}
@@ -1447,7 +1447,7 @@ export default function AppDashboard() {
                     </button>
                   )}
                   {isCashier && (
-                    <button className="button button-primary" type="button" onClick={() => startWorkflow("cash-receipt")}>
+                    <button className="button button-primary" type="button" onClick={() => router.push("/transactions/new?book=cash")}>
                       <Plus size={17} /> Record receipt
                     </button>
                   )}
@@ -1484,11 +1484,11 @@ export default function AppDashboard() {
                   <span className="quick-label">Quick actions</span>
                   {role === "Branch Admin" && (
                     <>
-                      <button type="button" className="quick-action" onClick={() => startWorkflow("cash-sale")}>
+                      <button type="button" className="quick-action" onClick={() => router.push("/transactions/new?book=sales")}>
                         <span className="quick-icon green"><ArrowDownLeft size={17} /></span>
                         <span>Record a sale</span>
                       </button>
-                      <button type="button" className="quick-action" onClick={() => openAction("expense")}>
+                      <button type="button" className="quick-action" onClick={() => router.push("/transactions/new?book=cash")}>
                         <span className="quick-icon orange"><ArrowUpRight size={17} /></span>
                         <span>Add an expense</span>
                       </button>
@@ -1500,7 +1500,7 @@ export default function AppDashboard() {
                   )}
                   {role === "Accountant" && (
                     <>
-                      <button type="button" className="quick-action" onClick={() => startWorkflow("journal-entry")}>
+                      <button type="button" className="quick-action" onClick={() => router.push("/transactions/new")}>
                         <span className="quick-icon green"><BookOpen size={17} /></span>
                         <span>Create journal entry</span>
                       </button>
@@ -1516,15 +1516,15 @@ export default function AppDashboard() {
                   )}
                   {isCashier && (
                     <>
-                      <button type="button" className="quick-action" onClick={() => startWorkflow("cash-sale")}>
+                      <button type="button" className="quick-action" onClick={() => router.push("/transactions/new?book=cash")}>
                         <span className="quick-icon blue"><ShoppingBag size={17} /></span>
                         <span>Record cash sale</span>
                       </button>
-                      <button type="button" className="quick-action" onClick={() => startWorkflow("cash-receipt")}>
+                      <button type="button" className="quick-action" onClick={() => router.push("/transactions/new?book=cash")}>
                         <span className="quick-icon green"><ArrowDownLeft size={17} /></span>
                         <span>Record cash receipt</span>
                       </button>
-                      <button type="button" className="quick-action" onClick={() => startWorkflow("cash-payment")}>
+                      <button type="button" className="quick-action" onClick={() => router.push("/transactions/new?book=cash")}>
                         <span className="quick-icon orange"><ArrowUpRight size={17} /></span>
                         <span>Record cash payment</span>
                       </button>
@@ -1532,11 +1532,11 @@ export default function AppDashboard() {
                   )}
                   {isSalesperson && (
                     <>
-                      <button type="button" className="quick-action" onClick={() => openAction("invoice")}>
+                      <button type="button" className="quick-action" onClick={() => router.push("/invoices/new")}>
                         <span className="quick-icon blue"><FileText size={17} /></span>
                         <span>Create invoice</span>
                       </button>
-                      <button type="button" className="quick-action" onClick={() => startWorkflow("credit-sale")}>
+                      <button type="button" className="quick-action" onClick={() => router.push("/transactions/new?book=sales")}>
                         <span className="quick-icon green"><ArrowDownLeft size={17} /></span>
                         <span>Record a sale</span>
                       </button>
@@ -1558,7 +1558,7 @@ export default function AppDashboard() {
                     onOpen={() => showPage(isCashier ? "Cash book" : "Sales journal")}
                     onPrimary={() => {
                       if (isCashier) router.push("/daily-close");
-                      else openAction("invoice");
+                      else router.push("/invoices/new");
                     }}
                     cashReceiptsNum={receiptsNum}
                     cashPaymentsNum={paymentsNum}

@@ -31,7 +31,7 @@ func (r *ApprovalRepository) GetBranchWorkflowSettings(
 	tenantID uuid.UUID,
 ) (models.BranchWorkflowSettings, error) {
 	settings := models.BranchWorkflowSettings{
-		RequireJournalApproval:       true,
+		RequireJournalApproval:       false,
 		AllowBranchAdminSelfApproval: false,
 	}
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {

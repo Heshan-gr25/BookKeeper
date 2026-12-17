@@ -440,18 +440,29 @@ func (r *WorkspaceRepository) CreateTransaction(
 			return errors.New("accounting book is missing or inactive")
 		}
 
-		// Enforce hierarchical period lock date & petty cash voucher cap on creation.
+		// Enforce hierarchical period lock date, petty cash cap, and governance approval threshold.
 		var lockDate string
 		var pettyCashCap float64 = 10000
+		var approvalThreshold float64 = 1000000.00
+		var outgoingThreshold float64 = 100000.00
+		var requireCheque bool = true
+		var requireOutgoing bool = true
 		_ = tx.QueryRow(ctx, `
 			WITH RECURSIVE chain AS (
 				SELECT id, parent_id, 0 AS depth FROM tenants WHERE id = $1
 				UNION ALL
 				SELECT t.id, t.parent_id, c.depth + 1 FROM tenants t INNER JOIN chain c ON t.id = c.parent_id
 			)
-			SELECT COALESCE(to_char(gp.period_lock_date, 'YYYY-MM-DD'), ''), gp.petty_cash_voucher_cap_lkr::float8
+			SELECT COALESCE(to_char(gp.period_lock_date, 'YYYY-MM-DD'), ''),
+			       gp.petty_cash_voucher_cap_lkr::float8,
+			       gp.approval_threshold_lkr::float8,
+			       gp.outgoing_threshold_lkr::float8,
+			       gp.require_cheque_approval,
+			       gp.require_outgoing_approval
 			FROM chain c JOIN governance_policies gp ON gp.tenant_id = c.id
-			ORDER BY c.depth ASC LIMIT 1`, tenantID).Scan(&lockDate, &pettyCashCap)
+			ORDER BY c.depth ASC LIMIT 1`, tenantID).Scan(
+			&lockDate, &pettyCashCap, &approvalThreshold, &outgoingThreshold, &requireCheque, &requireOutgoing,
+		)
 		if lockDate != "" && in.TransactionDate <= lockDate {
 			return fmt.Errorf("period is locked through %s; backdated transactions are not allowed", lockDate)
 		}
@@ -466,9 +477,9 @@ func (r *WorkspaceRepository) CreateTransaction(
 				return fmt.Errorf("cash book for %s is already closed; cannot record new cash transactions", in.TransactionDate)
 			}
 		}
+		var amt float64
+		_, _ = fmt.Sscanf(in.Amount, "%f", &amt)
 		if in.BookType == "petty_cash" && pettyCashCap > 0 {
-			var amt float64
-			_, _ = fmt.Sscanf(in.Amount, "%f", &amt)
 			if amt > pettyCashCap {
 				return fmt.Errorf("petty cash voucher exceeds branch cap of LKR %.2f", pettyCashCap)
 			}
@@ -495,18 +506,59 @@ func (r *WorkspaceRepository) CreateTransaction(
 
 		batch := "TXN-" + uuid.New().String()[:8]
 		created.JournalEntryID = journalID
-		return tx.QueryRow(ctx, `
+		if err := tx.QueryRow(ctx, `
 			INSERT INTO transactions (tenant_id, journal_entry_id, transaction_date, batch_number, reference, description)
 			VALUES ($1, $2, $3::date, $4, $5, $6)
 			RETURNING id, reference, description, to_char(transaction_date, 'YYYY-MM-DD')`,
 			tenantID, journalID, in.TransactionDate, batch, in.Reference, in.Description,
-		).Scan(&created.ID, &created.Reference, &created.Description, &created.TransactionDate)
+		).Scan(&created.ID, &created.Reference, &created.Description, &created.TransactionDate); err != nil {
+			return err
+		}
+
+		// Determine whether this entry requires approval or auto-posts under governance thresholds.
+		var requireApproval bool = false
+		_ = tx.QueryRow(ctx, `
+			SELECT require_journal_approval FROM branch_workflow_settings WHERE tenant_id = $1`,
+			tenantID,
+		).Scan(&requireApproval)
+
+		var hasOutgoing bool
+		_ = tx.QueryRow(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM accounts a
+				JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
+				WHERE a.id = $1 AND a.tenant_id = $2 AND c.type IN ('expense', 'cogs')
+			)`, in.DebitAccountID, tenantID).Scan(&hasOutgoing)
+
+		refDesc := strings.ToLower(in.Reference + " " + in.Description)
+		needsApproval := requireApproval ||
+			amt >= approvalThreshold ||
+			(requireCheque && containsAny(refDesc, "cheque", "chq", "check")) ||
+			(requireOutgoing && hasOutgoing && amt >= outgoingThreshold)
+
+		if !needsApproval {
+			if _, err := tx.Exec(ctx, `
+				UPDATE journal_entries
+				SET state = 'posted', posted_by = $3, posted_at = NOW(), updated_at = NOW()
+				WHERE id = $1 AND tenant_id = $2 AND state = 'draft'`,
+				journalID, tenantID, actorID,
+			); err != nil {
+				return err
+			}
+			created.State = string(models.JournalStatePosted)
+		} else {
+			req := &models.ApprovalRequest{}
+			if err := submitJournalApprovalTx(ctx, tx, tenantID, journalID, actorID, req, nil); err != nil {
+				return err
+			}
+			created.State = string(models.JournalStatePendingApproval)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	created.BookType = in.BookType
-	created.State = string(models.JournalStateDraft)
 	created.Amount = in.Amount
 	return &created, nil
 }
