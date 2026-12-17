@@ -5,7 +5,7 @@ it("limits business owners to business operations", () => {
   const role = mapApiRoleToUserRole("business_owner");
   expect(role).toBe("Business Owner");
   const pages = roleNavigation[role].flatMap(section => section.items.map(item => item.label));
-  expect(pages).toEqual(["Dashboard", "Branches", "Users", "Approval queue", "Reports", "Audit log"]);
+  expect(pages).toEqual(["Dashboard", "Branches", "Users", "Approval queue", "Reports", "Audit log", "Announcements", "Business settings"]);
   expect(canUseAction(role, "branch-create")).toBe(true);
   expect(canUseAction(role, "business-create")).toBe(false);
   expect(canUseAction(role, "subscription-payment")).toBe(false);

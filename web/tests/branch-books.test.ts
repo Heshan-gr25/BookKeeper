@@ -20,9 +20,11 @@ import { transactionDraftSchema } from "../lib/validation/schemas";
 import type { AuthUser } from "../lib/api/types";
 
 describe("branch books", () => {
-  it("keeps the scope of assigned roles even with conflicting links", () => {
-    expect(selectedBook("cashier", "bank")).toBe("cash");
-    expect(selectedBook("salesperson", "cash")).toBe("sales");
+  it("honors explicit counter book links and uses role defaults only without a book", () => {
+    expect(selectedBook("cashier", "bank")).toBe("bank");
+    expect(selectedBook("salesperson", "cash")).toBe("cash");
+    expect(selectedBook("cashier")).toBe("cash");
+    expect(selectedBook("salesperson")).toBe("sales");
     expect(selectedBook("viewer", "other")).toBe("");
     expect(writableBooks({ role: "viewer", permissions: ["reports:view"] } as AuthUser)).toEqual([]);
     expect(
@@ -96,10 +98,16 @@ describe("branch books", () => {
     }));
     const user = { role: "accountant", permissions: ["journal:write"] } as AuthUser;
     expect(writableBooks(user, available).map((b) => b.value)).toEqual(["cash", "sales", "petty_cash"]);
-    expect(writableBooks({ ...user, role: "cashier" }, available).map((b) => b.value)).toEqual(["cash"]);
-    expect(writableBooks({ ...user, role: "salesperson" }, available).map((b) => b.value)).toEqual(["sales"]);
+    expect(writableBooks({ ...user, role: "cashier" }, available).map((b) => b.value)).toEqual(["cash", "sales", "petty_cash"]);
+    expect(writableBooks({ ...user, role: "salesperson" }, available).map((b) => b.value)).toEqual(["cash", "sales", "petty_cash"]);
     expect(writableBooks({ ...user, permissions: ["bank:reconcile"] }, available)).toEqual([]);
     expect(writableBooks(user, [])).toEqual([]);
+  });
+
+  it.each(["cashier", "salesperson"])("allows %s counter entry across active Cash, Sales and Bank books", (role) => {
+    const user = { role, permissions: ["cashbook:write", "invoices:payment"] } as AuthUser;
+    expect(writableBooks(user).map((book) => book.value)).toEqual(["cash", "sales", "bank"]);
+    expect(writableBooks({ ...user, permissions: [] })).toEqual([]);
   });
 
   it("calculates invoice and journal totals as exact cent strings", () => {
