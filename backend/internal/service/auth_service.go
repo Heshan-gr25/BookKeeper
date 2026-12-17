@@ -399,7 +399,9 @@ func (s *AuthService) ListTenants(ctx context.Context, actorRole string, rootTen
 }
 
 // CreateChildTenant creates a business or branch under actorTenantID or a verified descendant parentID.
-func (s *AuthService) CreateChildTenant(ctx context.Context, actorID uuid.UUID, actorEmail, actorRole string, actorTenantID uuid.UUID, parentID *uuid.UUID, tenantType, name string) (*models.Tenant, error) {
+// When creating a business, a default operating branch ("Main Branch" or optional defaultBranchName)
+// is automatically provisioned in the same transaction so the business can transact immediately.
+func (s *AuthService) CreateChildTenant(ctx context.Context, actorID uuid.UUID, actorEmail, actorRole string, actorTenantID uuid.UUID, parentID *uuid.UUID, tenantType, name string, defaultBranchName ...string) (*models.Tenant, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || (tenantType != models.TenantTypeBusiness && tenantType != models.TenantTypeBranch) {
 		return nil, ErrInvalidInput
@@ -444,6 +446,19 @@ func (s *AuthService) CreateChildTenant(ctx context.Context, actorID uuid.UUID, 
 		}
 		if err := s.logAudit(ctx, created.ID, &actorID, actorEmail, actorRole, "DATA.TENANT_CREATE", "tenants", created.ID.String(), "CREATE", "success", map[string]any{"parent_id": effectiveParent, "type": tenantType, "name": name}); err != nil {
 			return nil, err
+		}
+		if tenantType == models.TenantTypeBusiness {
+			branchName := "Main Branch"
+			if len(defaultBranchName) > 0 && strings.TrimSpace(defaultBranchName[0]) != "" {
+				branchName = strings.TrimSpace(defaultBranchName[0])
+			}
+			defaultBranch, bErr := s.repo.CreateChildTenant(ctx, created.ID, models.TenantTypeBranch, branchName)
+			if bErr != nil {
+				return nil, bErr
+			}
+			if err := s.logAudit(ctx, defaultBranch.ID, &actorID, actorEmail, actorRole, "DATA.TENANT_CREATE", "tenants", defaultBranch.ID.String(), "CREATE", "success", map[string]any{"parent_id": created.ID, "type": models.TenantTypeBranch, "name": branchName, "auto_provisioned": true}); err != nil {
+				return nil, err
+			}
 		}
 		return created, nil
 	})

@@ -226,16 +226,17 @@ func (h *AuthHandler) CreateTenant(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body struct {
-		Type     string     `json:"type"`
-		Name     string     `json:"name"`
-		ParentID *uuid.UUID `json:"parent_id,omitempty"`
+		Type              string     `json:"type"`
+		Name              string     `json:"name"`
+		ParentID          *uuid.UUID `json:"parent_id,omitempty"`
+		DefaultBranchName string     `json:"default_branch_name,omitempty"`
 	}
 	if err := DecodeJSON(w, r, &body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
 		return
 	}
 
-	tenant, err := h.authService.CreateChildTenant(r.Context(), ac.UserID, ac.Email, ac.Role, ac.TenantID, body.ParentID, body.Type, body.Name)
+	tenant, err := h.authService.CreateChildTenant(r.Context(), ac.UserID, ac.Email, ac.Role, ac.TenantID, body.ParentID, body.Type, body.Name, body.DefaultBranchName)
 	if err != nil {
 		HandleServiceError(w, err)
 		return
