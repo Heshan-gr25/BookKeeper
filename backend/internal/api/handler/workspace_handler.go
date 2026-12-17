@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -118,16 +119,50 @@ func (h *WorkspaceHandler) ListTransactions(w http.ResponseWriter, r *http.Reque
 	}
 
 	params := models.ParsePageParams(r.URL.Query())
-	switch ac.Role {
-	case models.RoleCashier:
-		params.BookScope = "cash"
-	case models.RoleSalesperson:
-		params.BookScope = "sales"
-	default:
-		if book := r.URL.Query().Get("book"); book != "" {
-			params.BookScope = book
+	book := strings.TrimSpace(r.URL.Query().Get("book"))
+	if book == "" {
+		if ac.Role == models.RoleCashier {
+			book = "cash"
+		} else if ac.Role == models.RoleSalesperson {
+			book = "sales"
 		}
 	}
+	if ac.Role == models.RoleSalesperson && book != "sales" {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		return
+	}
+	if book != "" {
+		switch book {
+		case "cash":
+			if ac.Role == models.RoleCashier && !middleware.ContextHasPermission(r.Context(), ac.Role, models.PermCashBookWrite) {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+				return
+			}
+		case "sales":
+			if ac.Role == models.RoleCashier &&
+				!middleware.ContextHasPermission(r.Context(), ac.Role, models.PermSalesWrite) &&
+				!middleware.ContextHasPermission(r.Context(), ac.Role, models.PermCashBookWrite) {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+				return
+			}
+		case "petty_cash":
+			if ac.Role == models.RoleCashier && !middleware.ContextHasPermission(r.Context(), ac.Role, models.PermPettyCashManage) {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+				return
+			}
+		case "bank":
+			if ac.Role == models.RoleCashier &&
+				!middleware.ContextHasPermission(r.Context(), ac.Role, models.PermBankReconcile) &&
+				!middleware.ContextHasPermission(r.Context(), ac.Role, models.PermCashBookWrite) {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+				return
+			}
+		default:
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid book"})
+			return
+		}
+	}
+	params.BookScope = book
 	transactions, meta, err := h.workspaceService.ListTransactions(r.Context(), ac.TenantID, params)
 	if err != nil {
 		HandleServiceError(w, err)

@@ -396,15 +396,19 @@ type DailyCashClose struct {
 
 // DailyCloseSummary is the payload for GET /api/v1/daily-close?date=YYYY-MM-DD.
 type DailyCloseSummary struct {
-	CloseDate     string           `json:"close_date"`
-	OpeningCash   string           `json:"opening_cash"`
-	CashInflows   string           `json:"cash_inflows"`
-	CashOutflows  string           `json:"cash_outflows"`
-	ExpectedCash  string           `json:"expected_cash"`
-	ToleranceLKR  string           `json:"tolerance_lkr"`
-	UnpostedCount int              `json:"unposted_count"`
-	CurrentClose  *DailyCashClose  `json:"current_close,omitempty"`
-	History       []DailyCashClose `json:"history"`
+	CloseDate        string           `json:"close_date"`
+	OpeningCash      string           `json:"opening_cash"`
+	CashInflows      string           `json:"cash_inflows"`
+	CashOutflows     string           `json:"cash_outflows"`
+	ExpectedCash     string           `json:"expected_cash"`
+	NetCashMovement  string           `json:"net_cash_movement"`
+	CashReceiptCount int              `json:"cash_receipt_count"`
+	CashPaymentCount int              `json:"cash_payment_count"`
+	PettyCashBalance string           `json:"petty_cash_balance"`
+	ToleranceLKR     string           `json:"tolerance_lkr"`
+	UnpostedCount    int              `json:"unposted_count"`
+	CurrentClose     *DailyCashClose  `json:"current_close,omitempty"`
+	History          []DailyCashClose `json:"history"`
 }
 
 // SubmitDailyCloseInput is the payload for POST /api/v1/daily-close.
