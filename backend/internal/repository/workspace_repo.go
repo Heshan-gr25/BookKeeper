@@ -2107,6 +2107,36 @@ func (r *WorkspaceRepository) SetBankStatementLineMatch(
 		status := "unmatched"
 		var recBy *uuid.UUID
 		if matched {
+			if txnID == nil || *txnID == uuid.Nil {
+				return errors.New("a posted bank transaction must be selected to match a statement line")
+			}
+			var isValidBankTxn bool
+			if err := tx.QueryRow(ctx, `
+				SELECT EXISTS(
+					SELECT 1
+					FROM transactions t
+					JOIN journal_entries je ON je.id = t.journal_entry_id AND je.tenant_id = t.tenant_id
+					JOIN accounting_books b ON b.id = je.book_id AND b.tenant_id = je.tenant_id
+					WHERE t.id = $1 AND t.tenant_id = $2
+					  AND je.state = 'posted'
+					  AND b.book_type = 'bank'
+				)`, *txnID, tenantID).Scan(&isValidBankTxn); err != nil {
+				return err
+			}
+			if !isValidBankTxn {
+				return errors.New("selected transaction must be a posted bank book entry")
+			}
+			var alreadyMatched bool
+			if err := tx.QueryRow(ctx, `
+				SELECT EXISTS(
+					SELECT 1 FROM bank_statement_lines
+					WHERE tenant_id = $1 AND matched_transaction_id = $2 AND id <> $3 AND status = 'matched'
+				)`, tenantID, *txnID, lineID).Scan(&alreadyMatched); err != nil {
+				return err
+			}
+			if alreadyMatched {
+				return errors.New("selected transaction is already matched to another statement line")
+			}
 			status = "matched"
 			recBy = &actorID
 		} else {
