@@ -309,12 +309,12 @@ export const roleNavigation: Record<UserRole, NavigationSection[]> = {
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
     { title: "Accounting", items: [{ label: "Transactions", icon: Wallet }, { label: "Journal entries", icon: BookOpen }, { label: "Approval queue", icon: ShieldCheck }, { label: "Chart of accounts", icon: Activity }, { label: "Bank reconciliation", icon: Building2 }] },
     { title: "Business", items: [{ label: "Invoices", icon: FileText }, { label: "Customers", icon: UsersRound }, { label: "Suppliers", icon: UsersRound }, { label: "Customer statements", icon: FileText }, { label: "Supplier statements", icon: FileText }, { label: "Bills & expenses", icon: ShoppingBag }] },
-    { title: "Insights", items: [{ label: "Reports", icon: FileBarChart }, { label: "Daily summary", icon: CalendarDays }, { label: "Audit log", icon: ShieldCheck }, { label: "Month-end close", icon: CalendarDays }] },
+    { title: "Insights", items: [{ label: "Reports", icon: FileBarChart }, { label: "Daily summary", icon: CalendarDays }, { label: "Month-end close", icon: CalendarDays }] },
   ],
   Cashier: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
-    { title: "Cash operations", items: [{ label: "Cash book", icon: Wallet }, { label: "Petty cash", icon: Banknote }, { label: "Daily summary", icon: CalendarDays }] },
-    { title: "Counter sales", items: [{ label: "Customers", icon: UsersRound }, { label: "Invoices", icon: FileText }] },
+    { title: "Cash operations", items: [{ label: "Cash book", icon: Wallet }, { label: "Petty cash", icon: Banknote }, { label: "Bank book", icon: Building2 }, { label: "Daily summary", icon: CalendarDays }] },
+    { title: "Counter sales", items: [{ label: "Sales journal", icon: BookOpen }, { label: "Customers", icon: UsersRound }, { label: "Invoices", icon: FileText }] },
   ],
   Salesperson: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
@@ -323,7 +323,7 @@ export const roleNavigation: Record<UserRole, NavigationSection[]> = {
   Viewer: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
     { title: "Books & records", items: [{ label: "Transactions", icon: Wallet }, { label: "Chart of accounts", icon: Activity }, { label: "Invoices", icon: FileText }, { label: "Customers", icon: UsersRound }, { label: "Suppliers", icon: UsersRound }, { label: "Customer statements", icon: FileText }, { label: "Supplier statements", icon: FileText }, { label: "Bills & expenses", icon: ShoppingBag }] },
-    { title: "Insights", items: [{ label: "Reports", icon: FileBarChart }, { label: "Daily summary", icon: CalendarDays }, { label: "Audit log", icon: ShieldCheck }] },
+    { title: "Insights", items: [{ label: "Reports", icon: FileBarChart }, { label: "Daily summary", icon: CalendarDays }] },
   ],
 };
 
@@ -495,7 +495,7 @@ export const pageDescriptions: Record<string, string> = {
   Users: "Review branch team members and assigned roles.",
   Subscriptions: "Track branch plans, renewals and payment status.",
   "Subscription plans": "Review the monthly and annual plans available to branches.",
-  "Audit log": "Review a sample history of important workspace events.",
+  "Audit log": "Review audit events within your authorized organization scope.",
   "Cash book": "Review permitted cash receipts, payments and closing balance.",
   "Daily summary": "Check today’s cash totals and closing status.",
   "Sales journal": "Review sales activity, invoices and customer payments.",

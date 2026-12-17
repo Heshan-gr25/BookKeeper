@@ -30,6 +30,7 @@ import {
 export default function NewTransactionPage() {
   const { accessToken, user, tenant } = useWorkspaceSession();
   const params = useSearchParams();
+  const isReceiptMode = params.get("mode") === "receipt";
   const requested = selectedBook(user?.role, params.get("book"));
   const permitted = writableBooks(user);
   const subscription = useWorkspaceSubscription(accessToken);
@@ -344,6 +345,47 @@ export default function NewTransactionPage() {
                 Transaction details
               </div>
 
+              {isReceiptMode && (
+                <div>
+                  <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
+                    Payment method
+                  </span>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {(
+                      [
+                        { id: "cash", label: "Cash", book: "cash", method: "transfer" as const },
+                        { id: "card", label: "Card / POS", book: "bank", method: "card" as const },
+                        { id: "transfer", label: "Bank Transfer", book: "bank", method: "transfer" as const },
+                        { id: "cheque", label: "Cheque", book: "bank", method: "cheque" as const },
+                      ] as const
+                    ).map((opt) => {
+                      const active =
+                        opt.id === "cash"
+                          ? bookType === "cash"
+                          : bookType === "bank" && bankMethod === opt.method;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setBookType(opt.book);
+                            setFlowDirection("in");
+                            if (opt.book === "bank") setBankMethod(opt.method);
+                          }}
+                          className={`flex h-10 items-center justify-center rounded-xl border text-xs font-semibold transition-all ${
+                            active
+                              ? "border-[#07865e] bg-[#edf8f3] text-[#07865e] shadow-xs"
+                              : "border-[#dce6e0] bg-white text-[#4a5c53] hover:border-[#b9cec3] hover:text-[#16261e]"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div className="grid gap-4 grid-cols-1 @xl/draft:grid-cols-2">
                 {params.get("book") && selected ? (
                   <div>
@@ -404,7 +446,7 @@ export default function NewTransactionPage() {
                 </div>
               </div>
 
-              {(bookType === "cash" || bookType === "sales") && (
+              {(bookType === "cash" || bookType === "sales" || isReceiptMode) && (
                 <div>
                   <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
                     Customer <span className="font-normal text-[#7c8982]">(optional)</span>

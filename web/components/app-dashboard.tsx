@@ -152,7 +152,8 @@ export default function AppDashboard() {
         const usersRequest = authUser?.permissions?.includes("users:manage")
           ? listWorkspaceUsers(requestToken)
           : Promise.resolve({ users: [] as AuthUser[] });
-        const auditRequest = authUser?.permissions?.includes("audit:view")
+        const auditRequest = authUser?.permissions?.includes("audit:view") &&
+          ["product_owner", "firm_admin", "business_owner", "branch_admin"].includes(authUser.role)
           ? listWorkspaceAuditLogs(requestToken, { limit: 50 })
           : Promise.resolve({ audit_logs: [] });
         const can = (permission: string) => authUser?.permissions?.includes(permission);
@@ -563,7 +564,7 @@ export default function AppDashboard() {
         return;
       }
       setActivePage(requestedPage);
-    } else if (!requestedPage) {
+    } else {
       setActivePage("Dashboard");
     }
   }, [signedIn, rolePages, router]);
@@ -1447,7 +1448,7 @@ export default function AppDashboard() {
                     </button>
                   )}
                   {isCashier && (
-                    <button className="button button-primary" type="button" onClick={() => router.push("/transactions/new?book=cash")}>
+                    <button className="button button-primary" type="button" onClick={() => router.push("/transactions/new?mode=receipt")}>
                       <Plus size={17} /> Record receipt
                     </button>
                   )}

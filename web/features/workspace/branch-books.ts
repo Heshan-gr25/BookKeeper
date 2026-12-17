@@ -12,19 +12,25 @@ export const books = [
 ] as const;
 
 export function selectedBook(role?: string, value?: string | null): Book | "" {
+  const explicit = books.find((book) => book.value === value)?.value;
+  if (explicit) return explicit;
   if (role === "cashier") return "cash";
   if (role === "salesperson") return "sales";
-  return books.find((book) => book.value === value)?.value ?? "";
+  return "";
 }
 
 export function writableBooks(user: AuthUser | null, branchBooks?: WorkspaceBookItem[]) {
   const permissions = user?.permissions ?? [];
-  const locked = selectedBook(user?.role);
+  const hasCounterAccess =
+    permissions.includes("cashbook:write") || permissions.includes("invoices:payment");
   return books.filter(
     (book) =>
-      (!locked || locked === book.value) &&
       (!branchBooks || branchBooks.some((b) => b.is_active && b.book_type === book.value)) &&
-      (permissions.includes("journal:write") || permissions.includes(book.permission)),
+      (permissions.includes("journal:write") ||
+        permissions.includes(book.permission) ||
+        (book.value === "petty_cash" && permissions.includes("petty_cash:manage")) ||
+        ((book.value === "cash" || book.value === "bank" || book.value === "sales") &&
+          hasCounterAccess)),
   );
 }
 

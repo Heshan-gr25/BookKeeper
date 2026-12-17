@@ -146,11 +146,17 @@ func (s *WorkspaceService) CreateTransaction(
 	case "cash":
 		allowed = middleware.ContextHasPermission(ctx, actorRole, models.PermCashBookWrite) || middleware.ContextHasPermission(ctx, actorRole, models.PermJournalWrite)
 	case "sales":
-		allowed = middleware.ContextHasPermission(ctx, actorRole, models.PermSalesWrite) || middleware.ContextHasPermission(ctx, actorRole, models.PermJournalWrite)
+		allowed = middleware.ContextHasPermission(ctx, actorRole, models.PermSalesWrite) ||
+			middleware.ContextHasPermission(ctx, actorRole, models.PermCashBookWrite) ||
+			middleware.ContextHasPermission(ctx, actorRole, models.PermInvoicesPayment) ||
+			middleware.ContextHasPermission(ctx, actorRole, models.PermJournalWrite)
 	case "petty_cash":
 		allowed = middleware.ContextHasPermission(ctx, actorRole, models.PermPettyCashManage) || middleware.ContextHasPermission(ctx, actorRole, models.PermJournalWrite)
 	case "bank":
-		allowed = middleware.ContextHasPermission(ctx, actorRole, models.PermBankReconcile) || middleware.ContextHasPermission(ctx, actorRole, models.PermJournalWrite)
+		allowed = middleware.ContextHasPermission(ctx, actorRole, models.PermBankReconcile) ||
+			middleware.ContextHasPermission(ctx, actorRole, models.PermCashBookWrite) ||
+			middleware.ContextHasPermission(ctx, actorRole, models.PermInvoicesPayment) ||
+			middleware.ContextHasPermission(ctx, actorRole, models.PermJournalWrite)
 	default:
 		return nil, ErrInvalidInput
 	}
