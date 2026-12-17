@@ -10,6 +10,7 @@
   FileBarChart,
   FileText,
   LayoutDashboard,
+  Megaphone,
   Settings2,
   ShieldCheck,
   ShoppingBag,
@@ -274,6 +275,7 @@ export const branchAdminNavigation: NavigationSection[] = [
       { label: "Role capabilities", icon: ShieldCheck },
       { label: "Audit log", icon: ShieldCheck },
       { label: "Month-end close", icon: CalendarDays },
+      { label: "Announcements", icon: Megaphone },
       { label: "Branch settings", icon: Settings2 },
     ],
   },
@@ -286,7 +288,7 @@ export const roleNavigation: Record<UserRole, NavigationSection[]> = {
   ],
   "Firm Administrator": [
     { title: "Firm", items: [{ label: "Dashboard", icon: LayoutDashboard }, { label: "Businesses", icon: Building2 }, { label: "Branches", icon: Wallet }, { label: "Users", icon: UsersRound }] },
-    { title: "Operations", items: [{ label: "Subscriptions", icon: CreditCard }, { label: "Reports", icon: FileBarChart }, { label: "Audit log", icon: ShieldCheck }, { label: "Firm settings", icon: Settings2 }] },
+    { title: "Operations", items: [{ label: "Subscriptions", icon: CreditCard }, { label: "Reports", icon: FileBarChart }, { label: "Audit log", icon: ShieldCheck }, { label: "Announcements", icon: Megaphone }, { label: "Firm settings", icon: Settings2 }] },
   ],
   "Business Owner": [
     { title: "Business", items: [
@@ -298,6 +300,7 @@ export const roleNavigation: Record<UserRole, NavigationSection[]> = {
       { label: "Approval queue", icon: ShieldCheck },
       { label: "Reports", icon: FileBarChart },
       { label: "Audit log", icon: ShieldCheck },
+      { label: "Announcements", icon: Megaphone },
       { label: "Business settings", icon: Settings2 },
     ] },
   ],
@@ -1122,6 +1125,7 @@ export const DASHBOARD_ROUTE_MAP: Record<string, string> = {
   "Month-end close": "/month-end-close",
   Subscriptions: "/subscriptions",
   "Role capabilities": "/permissions",
+  Announcements: "/communications",
   "Branch settings": "/settings",
   "Business settings": "/settings",
   "Firm settings": "/settings",
@@ -1144,6 +1148,7 @@ const ROUTE_TO_LABEL_MAP: Record<string, string> = {
   "/month-end-close": "Month-end close",
   "/subscriptions": "Subscriptions",
   "/permissions": "Role capabilities",
+  "/communications": "Announcements",
   "/settings": "Settings",
 };
 

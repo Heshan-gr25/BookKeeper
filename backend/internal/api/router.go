@@ -42,6 +42,7 @@ type Dependencies struct {
 	SystemAdminHandler         *handler.SystemAdminHandler
 	TenantInspectHandler       *handler.TenantInspectHandler
 	NotificationHandler        *handler.NotificationHandler
+	BroadcastHandler           *handler.BroadcastHandler
 }
 
 // NewRouter builds the Chi HTTP router with logging, recovery, CORS, health, and /api/v1 routes.
@@ -119,6 +120,19 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 					r.Get("/notifications", deps.NotificationHandler.List)
 					r.Patch("/notifications/{id}/read", deps.NotificationHandler.MarkRead)
 					r.Post("/notifications/read-all", deps.NotificationHandler.MarkAllRead)
+				}
+				if deps.BroadcastHandler != nil {
+					r.Get("/communications/pinned", deps.BroadcastHandler.ListPinned)
+					r.Post("/communications/broadcasts/{id}/ack", deps.BroadcastHandler.Acknowledge)
+					r.Group(func(r chi.Router) {
+						r.Use(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin))
+						r.Get("/communications/targets", deps.BroadcastHandler.ListTargets)
+						r.Post("/communications/preview", deps.BroadcastHandler.Preview)
+						r.Post("/communications/broadcasts", deps.BroadcastHandler.Send)
+						r.Get("/communications/broadcasts", deps.BroadcastHandler.ListBroadcasts)
+						r.Get("/communications/broadcasts/{id}/receipts", deps.BroadcastHandler.ListReceipts)
+						r.Patch("/communications/broadcasts/{id}/unpin", deps.BroadcastHandler.Unpin)
+					})
 				}
 				r.Group(func(r chi.Router) {
 					if deps.SubscriptionChecker != nil {

@@ -118,6 +118,9 @@ func main() {
 	notificationSvc := service.NewNotificationService(notificationRepo, mailer, logger)
 	subSvc.SetNotificationService(notificationSvc)
 	notificationHandler := handler.NewNotificationHandler(notificationSvc)
+	broadcastRepo := repository.NewBroadcastRepository(db)
+	broadcastSvc := service.NewBroadcastService(broadcastRepo, mailer, logger)
+	broadcastHandler := handler.NewBroadcastHandler(broadcastSvc)
 
 	router := api.NewRouter(cfg, &api.Dependencies{
 		JWTManager:                 jwtMgr,
@@ -135,6 +138,7 @@ func main() {
 		SystemAdminHandler:         systemAdminHandler,
 		TenantInspectHandler:       tenantInspectHandler,
 		NotificationHandler:        notificationHandler,
+		BroadcastHandler:           broadcastHandler,
 	})
 
 	srv := &http.Server{
