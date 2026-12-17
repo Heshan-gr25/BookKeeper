@@ -194,7 +194,7 @@ const MODULE_TABS: {
         key: "audit:view",
         label: "Allow Branch Audit Log View",
         description:
-          "Inspect branch activity and financial transition audit trails.",
+          "Inspect branch audit trails. Restricted to branch administrators; unavailable to operational and viewer roles.",
       },
       {
         key: "users:manage",
@@ -395,7 +395,8 @@ export default function BranchPermissionsPage() {
   };
 
   const isLocked = (roleKey: string, permKey: string): boolean =>
-    roleKey === "branch_admin" && permKey === "journal:post";
+    (roleKey === "branch_admin" && permKey === "journal:post") ||
+    (permKey === "audit:view" && roleKey !== "branch_admin");
 
   const toggleCapability = (roleKey: string, permKey: string) => {
     if (isLocked(roleKey, permKey)) return;

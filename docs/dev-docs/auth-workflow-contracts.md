@@ -20,10 +20,10 @@ selects the workspace or admin refresh cookie.
 | `firm_admin` | 80 | Firm and descendants | `businesses:manage`, `branches:manage`, `users:manage`, `journal:write`, `journal:approve`, `journal:post`, `reports:view`, `audit:view`, `subscription:manage` |
 | `business_owner` | 70 | Business and descendants | `branches:manage`, `users:manage`, `journal:approve`, `reports:view`, `audit:view` |
 | `branch_admin` | 60 | Branch | `users:manage`, `journal:write`, `journal:approve`, `journal:post`, `cashbook:write`, `sales:write`, `bank:reconcile`, `pettycash:manage`, `reports:view`, `audit:view`, `settings:manage` |
-| `accountant` | 40 | Assigned tenant | `journal:write`, `journal:approve`, `cashbook:write`, `sales:write`, `bank:reconcile`, `pettycash:manage`, `reports:view`, `audit:view` |
+| `accountant` | 40 | Assigned tenant | `journal:write`, `journal:approve`, `cashbook:write`, `sales:write`, `bank:reconcile`, `pettycash:manage`, `reports:view` |
 | `cashier` | 20 | Assigned tenant | `cashbook:write` |
 | `salesperson` | 20 | Assigned tenant | `sales:write` |
-| `viewer` | 10 | Assigned tenant | `reports:view`, `audit:view` |
+| `viewer` | 10 | Assigned tenant | `reports:view` |
 
 User-management operations may target only the actor's tenant or a verified
 descendant, and role assignment requires a strictly lower rank than the actor.
@@ -68,6 +68,8 @@ immutable; correct it with a reversing entry. A failed or unsupported workflow
 transition returns an API error and must not be shown as successful.
 
 ## Audit logs
+
+General audit access is restricted to Product Owner, Firm Administrator, Business Owner, and Branch Admin. Accountant, Cashier, Salesperson, and Viewer are excluded, including through branch permission overrides. See [Audit access policy](./audit-access-policy.md).
 
 - `GET /api/v1/audit-logs` requires `audit:view`, includes events for the
   authenticated tenant and its descendants, and supports the same

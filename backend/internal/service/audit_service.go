@@ -63,6 +63,9 @@ func (s *AuditService) ListForRole(
 	role string,
 	filter models.AuditFilter,
 ) ([]*models.AuditLog, error) {
+	if !models.HasPermission(role, models.PermAuditView) {
+		return nil, ErrAccountingForbidden
+	}
 	if role == models.RoleProductOwner {
 		if allLister, ok := s.hierarchy.(interface {
 			ListAllTenants(context.Context) ([]*models.Tenant, error)

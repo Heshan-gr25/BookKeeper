@@ -41,12 +41,17 @@ func FromContext(ctx context.Context) (*AuthContext, bool) {
 }
 
 // HasPermission checks the effective permissions attached to AuthContext, falling back
-// to static role defaults when Permissions is empty (e.g. in unit tests).
+// to static role defaults only when Permissions is nil (e.g. in unit tests).
+// An explicit empty non-nil slice means all permissions were revoked.
 func (ac *AuthContext) HasPermission(permission string) bool {
 	if ac == nil {
 		return false
 	}
-	if len(ac.Permissions) == 0 {
+	// Audit access cannot be escalated through branch overrides or stale claims.
+	if permission == models.PermAuditView && !models.HasPermission(ac.Role, permission) {
+		return false
+	}
+	if ac.Permissions == nil {
 		return models.HasPermission(ac.Role, permission)
 	}
 	for _, p := range ac.Permissions {
@@ -58,9 +63,9 @@ func (ac *AuthContext) HasPermission(permission string) bool {
 }
 
 // ContextHasPermission checks effective branch permissions from ctx if present,
-// falling back to static role defaults when called outside an HTTP request (e.g. unit tests).
+// falling back to static role defaults when called outside an HTTP request or when nil.
 func ContextHasPermission(ctx context.Context, role, permission string) bool {
-	if ac, ok := FromContext(ctx); ok && len(ac.Permissions) > 0 {
+	if ac, ok := FromContext(ctx); ok && ac != nil && ac.Permissions != nil {
 		return ac.HasPermission(permission)
 	}
 	return models.HasPermission(role, permission)

@@ -18,6 +18,32 @@ type scopedAuditRepository struct {
 	tenantIDs []uuid.UUID
 }
 
+func TestAuditListForRoleRejectsUnauthorizedRolesBeforeQuery(t *testing.T) {
+	for _, role := range []string{models.RoleAccountant, models.RoleCashier, models.RoleSalesperson, models.RoleViewer, "unknown"} {
+		t.Run(role, func(t *testing.T) {
+			audit := service.NewAuditService(nil)
+			_, err := audit.ListForRole(context.Background(), uuid.New(), role, models.AuditFilter{})
+			if !errors.Is(err, service.ErrAccountingForbidden) {
+				t.Fatalf("got %v, want forbidden", err)
+			}
+		})
+	}
+}
+
+func TestBranchCapabilitiesCannotGrantAuditAccessToOperationalRoles(t *testing.T) {
+	for _, role := range []string{models.RoleAccountant, models.RoleCashier, models.RoleSalesperson, models.RoleViewer} {
+		t.Run(role, func(t *testing.T) {
+			workspace := service.NewWorkspaceService(nil)
+			_, err := workspace.SaveBranchCapabilities(context.Background(), uuid.New(), uuid.New(), models.BranchCapabilitiesMatrix{
+				Roles: []models.BranchRoleCapabilityRow{{Role: role, Permissions: map[string]bool{models.PermAuditView: true}}},
+			})
+			if !errors.Is(err, service.ErrAccountingForbidden) {
+				t.Fatalf("got %v, want forbidden", err)
+			}
+		})
+	}
+}
+
 func (r *scopedAuditRepository) Append(context.Context, *models.AuditLog) error { return nil }
 
 func (r *scopedAuditRepository) List(
