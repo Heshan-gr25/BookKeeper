@@ -1549,24 +1549,29 @@ export default function AppDashboard() {
                 </section>
               )}
 
-              {(isCashier || isSalesperson) && (
-                <RoleFocusPanel
-                  role={role}
-                  onOpen={() => showPage(isCashier ? "Cash book" : "Sales journal")}
-                  cashReceiptsTotal={money(
-                    activity.filter((a) => a.amount > 0).reduce((s, a) => s + a.amount, 0)
-                  )}
-                  cashReceiptsCount={activity.filter((a) => a.amount > 0).length}
-                  cashPaymentsTotal={money(
-                    activity.filter((a) => a.amount < 0).reduce((s, a) => s + Math.abs(a.amount), 0)
-                  )}
-                  cashPaymentsCount={activity.filter((a) => a.amount < 0).length}
-                  openInvoicesCount={0}
-                  partPaidCount={0}
-                  salesTotal={money(salesTotal)}
-                  totalInvoicesCount={activity.filter((a) => a.amount > 0).length}
-                />
-              )}
+              {(isCashier || isSalesperson) && (() => {
+                const receiptsNum = activity.filter((a) => a.amount > 0).reduce((s, a) => s + a.amount, 0);
+                const paymentsNum = activity.filter((a) => a.amount < 0).reduce((s, a) => s + Math.abs(a.amount), 0);
+                return (
+                  <RoleFocusPanel
+                    role={role}
+                    onOpen={() => showPage(isCashier ? "Cash book" : "Sales journal")}
+                    onPrimary={() => {
+                      if (isCashier) router.push("/daily-close");
+                      else openAction("invoice");
+                    }}
+                    cashReceiptsNum={receiptsNum}
+                    cashPaymentsNum={paymentsNum}
+                    cashReceiptsTotal={money(receiptsNum)}
+                    cashReceiptsCount={activity.filter((a) => a.amount > 0).length}
+                    cashPaymentsTotal={money(paymentsNum)}
+                    cashPaymentsCount={activity.filter((a) => a.amount < 0).length}
+                    netCashTotal={money(receiptsNum - paymentsNum)}
+                    salesTotal={money(salesTotal)}
+                    totalInvoicesCount={activity.filter((a) => a.amount > 0).length}
+                  />
+                );
+              })()}
 
               {!isCashier && !isSalesperson && <section className="dashboard-grid">
                 <article className="card cashflow-card">
@@ -1937,59 +1942,158 @@ export default function AppDashboard() {
 function RoleFocusPanel({
   role,
   onOpen,
+  onPrimary,
+  cashReceiptsNum,
+  cashPaymentsNum,
   cashReceiptsTotal,
   cashReceiptsCount,
   cashPaymentsTotal,
   cashPaymentsCount,
-  openInvoicesCount,
-  partPaidCount,
+  netCashTotal,
   salesTotal,
   totalInvoicesCount,
 }: {
   role: UserRole;
   onOpen: () => void;
+  onPrimary: () => void;
+  cashReceiptsNum: number;
+  cashPaymentsNum: number;
   cashReceiptsTotal: string;
   cashReceiptsCount: number;
   cashPaymentsTotal: string;
   cashPaymentsCount: number;
-  openInvoicesCount: number;
-  partPaidCount: number;
+  netCashTotal: string;
   salesTotal: string;
   totalInvoicesCount: number;
 }) {
   const isCashier = role === "Cashier";
+  const totalFlow = cashReceiptsNum + cashPaymentsNum;
+  const inflowPct = totalFlow > 0 ? Math.round((cashReceiptsNum / totalFlow) * 100) : 0;
+
   const highlights = isCashier
     ? [
-        { label: "Cash receipts", value: cashReceiptsTotal, status: `${cashReceiptsCount} received` },
-        { label: "Cash payments", value: cashPaymentsTotal, status: `${cashPaymentsCount} recorded` },
-        { label: "End-of-day count", value: "Open", status: "Go to Daily summary" },
+        {
+          label: "Cash inflows",
+          value: cashReceiptsTotal,
+          status: `${cashReceiptsCount} receipt${cashReceiptsCount === 1 ? "" : "s"}`,
+          tone: "emerald" as const,
+        },
+        {
+          label: "Cash outflows",
+          value: cashPaymentsTotal,
+          status: `${cashPaymentsCount} payment${cashPaymentsCount === 1 ? "" : "s"}`,
+          tone: "amber" as const,
+        },
+        {
+          label: "Net cash movement",
+          value: netCashTotal,
+          status: cashReceiptsNum >= cashPaymentsNum ? "Net positive" : "Net outflow",
+          tone: "neutral" as const,
+        },
       ]
     : [
-        { label: "Open invoices", value: String(openInvoicesCount), status: `${totalInvoicesCount} total invoices` },
-        { label: "Part-paid invoices", value: String(partPaidCount), status: partPaidCount > 0 ? "Follow-up due" : "All clear" },
-        { label: "Sales total", value: salesTotal, status: `${totalInvoicesCount} invoices` },
+        {
+          label: "Sales total",
+          value: salesTotal,
+          status: `${totalInvoicesCount} recorded`,
+          tone: "emerald" as const,
+        },
+        {
+          label: "Receipts collected",
+          value: cashReceiptsTotal,
+          status: `${cashReceiptsCount} payment${cashReceiptsCount === 1 ? "" : "s"}`,
+          tone: "neutral" as const,
+        },
+        {
+          label: "Register status",
+          value: "Active",
+          status: "Ready for billing",
+          tone: "amber" as const,
+        },
       ];
 
   return (
-    <section className="card role-focus-panel">
-      <div className="role-focus-heading">
-        <span className="section-kicker">{isCashier ? "CASH BOOK · TODAY" : "SALES JOURNAL · THIS MONTH"}</span>
-        <h2>{isCashier ? "Your cash at a glance" : "Your customer pipeline"}</h2>
-        <p>{isCashier
-          ? "See the cash activity assigned to you and the next step for closing."
-          : "Keep invoices and customer follow-ups moving from one focused view."}</p>
-        <button type="button" className="button button-secondary" onClick={onOpen}>
-          {isCashier ? "Open cash book" : "Open sales journal"} <ArrowRight size={15} />
-        </button>
-      </div>
-      <div className="role-focus-highlights">
-        {highlights.map((item) => (
-          <div className="role-focus-highlight" key={item.label}>
-            <span>{item.label}</span>
-            <strong>{item.value}</strong>
-            <small>{item.status}</small>
+    <section className="rounded-2xl border border-[#e4ece7] bg-white p-5 shadow-xs">
+      <div className="grid grid-cols-1 items-center gap-5 lg:grid-cols-12">
+        <div className="lg:col-span-4">
+          <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#07865e]">
+            {isCashier ? "CASH BOOK · TODAY'S SHIFT" : "SALES JOURNAL · OVERVIEW"}
+          </span>
+          <h2 className="mt-1 text-lg font-bold tracking-[-0.02em] text-[#16261e]">
+            {isCashier ? "Your cash at a glance" : "Your customer pipeline"}
+          </h2>
+          <p className="mt-1 text-xs leading-relaxed text-[#6b7d73]">
+            {isCashier
+              ? "Track today's drawer inflows, outflows, and net movement before closing your shift."
+              : "Keep invoices, sales totals, and customer collections moving from one focused view."}
+          </p>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onPrimary}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] border-0 bg-[#07865e] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#056b4b]"
+            >
+              {isCashier ? "Start Day-End Close" : "New Invoice"}
+              <ArrowRight size={14} />
+            </button>
+            <button
+              type="button"
+              onClick={onOpen}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] border border-[#dce6e0] bg-white px-3.5 text-xs font-semibold text-[#16261e] transition-colors hover:border-[#07865e] hover:text-[#07865e]"
+            >
+              {isCashier ? "Open cash book" : "Open sales journal"}
+            </button>
           </div>
-        ))}
+        </div>
+
+        <div className="space-y-3 lg:col-span-8">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {highlights.map((item) => (
+              <div
+                key={item.label}
+                className="rounded-xl border border-[#e4ece7] bg-[#f8fbf9] p-4 transition-colors hover:border-[#cde0d5]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#6b7d73]">
+                    {item.label}
+                  </span>
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      item.tone === "emerald"
+                        ? "bg-[#07865e]"
+                        : item.tone === "amber"
+                          ? "bg-[#d97706]"
+                          : "bg-[#6b7d73]"
+                    }`}
+                  />
+                </div>
+                <strong className="mt-2 block text-[17px] font-bold tabular-nums tracking-[-0.02em] text-[#16261e]">
+                  {item.value}
+                </strong>
+                <small className="mt-1 block text-[11px] text-[#829089]">{item.status}</small>
+              </div>
+            ))}
+          </div>
+
+          {isCashier && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] text-[#6b7d73]">
+                <span>Inflow vs. Outflow ratio</span>
+                <span className="font-semibold tabular-nums text-[#16261e]">
+                  {totalFlow > 0 ? `${inflowPct}% inflows · ${100 - inflowPct}% outflows` : "No cash movement yet"}
+                </span>
+              </div>
+              <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-[#e8efeb]">
+                {totalFlow > 0 && (
+                  <>
+                    <div className="h-full bg-[#07865e] transition-all" style={{ width: `${inflowPct}%` }} />
+                    <div className="h-full bg-[#d97706] transition-all" style={{ width: `${100 - inflowPct}%` }} />
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </section>
   );
