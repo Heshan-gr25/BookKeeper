@@ -887,6 +887,8 @@ func HandleServiceError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case errors.Is(err, repository.ErrConflict):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "resource already exists"})
+	case errors.Is(err, repository.ErrCashOpeningUnresolved):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case errors.Is(err, service.ErrInvalidTransition),
 		errors.Is(err, service.ErrInvalidJournalState):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})

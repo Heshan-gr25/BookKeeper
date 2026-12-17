@@ -21,6 +21,9 @@ import {
 import { Button, Card, Input, PageHeader } from "@/components/ui/primitives";
 import { WorkspaceStatCard } from "@/components/branch/stat-card";
 import { formatLKR } from "@/components/admin/admin-types";
+import { DailyCashOpeningPanel } from "@/components/branch/daily-cash-opening";
+import { colomboBusinessDate } from "@/lib/cash-opening";
+import { useDailyCashOpening } from "@/hooks/use-daily-opening-queries";
 
 export default function DailyClosePage() {
   const { accessToken, user, tenant } = useWorkspaceSession();
@@ -34,7 +37,7 @@ export default function DailyClosePage() {
     perms.includes("journal:approve") || perms.includes("period:close");
 
   const [closeDate, setCloseDate] = useState(() =>
-    new Date().toISOString().slice(0, 10),
+    colomboBusinessDate(),
   );
   const [modalOpen, setModalOpen] = useState(false);
   const [countedCash, setCountedCash] = useState("");
@@ -96,6 +99,7 @@ export default function DailyClosePage() {
       }),
     onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: ["workspace", "daily-close"] });
+      queryClient.invalidateQueries({ queryKey: ["workspace", "daily-opening"] });
       setModalOpen(false);
       setCountedCash("");
       setNotes("");
@@ -118,6 +122,7 @@ export default function DailyClosePage() {
     mutationFn: (closeId: string) => approveDailyClose(accessToken!, closeId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["workspace", "daily-close"] });
+      queryClient.invalidateQueries({ queryKey: ["workspace", "daily-opening"] });
       setFeedback({ kind: "ok", text: "Day-end variance approved and closed." });
     },
     onError: (err) =>
@@ -131,6 +136,7 @@ export default function DailyClosePage() {
     mutationFn: (closeId: string) => rejectDailyClose(accessToken!, closeId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["workspace", "daily-close"] });
+      queryClient.invalidateQueries({ queryKey: ["workspace", "daily-opening"] });
       setFeedback({ kind: "ok", text: "Day-end count rejected. Cashier can now recount and resubmit." });
     },
     onError: (err) =>
@@ -141,6 +147,8 @@ export default function DailyClosePage() {
   });
 
   const data = summaryQuery.data;
+  const openingQuery = useDailyCashOpening(accessToken, tenant?.id, closeDate);
+  const openingUnresolved = Boolean(openingQuery.data?.current && openingQuery.data.current.status !== "confirmed");
   const current = data?.current_close;
   const expectedNum = Number(data?.expected_cash ?? 0);
   const toleranceNum = Number(data?.tolerance_lkr ?? 500);
@@ -155,7 +163,7 @@ export default function DailyClosePage() {
   return (
     <div className="mx-auto min-w-0 max-w-screen-2xl space-y-5">
       <PageHeader
-        title="Day-end cash close"
+        title="Daily cash opening & close"
         subtitle="Reconcile physical cash drawer counts against posted Cash Book balances and close the day."
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -167,7 +175,7 @@ export default function DailyClosePage() {
                 onChange={(e) => setCloseDate(e.target.value)}
               />
             </div>
-            {canSubmit && (!current || current.status === "rejected") && (
+            {canSubmit && !openingUnresolved && (!current || current.status === "rejected") && (
               <Button
                 variant="primary"
                 onClick={() => {
@@ -182,6 +190,8 @@ export default function DailyClosePage() {
           </div>
         }
       />
+
+      <DailyCashOpeningPanel key={closeDate} date={closeDate} />
 
       {feedback && (
         <Card

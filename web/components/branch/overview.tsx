@@ -479,6 +479,7 @@ export function BranchOverview({
           {preview("invoice", "New invoice", "sales:write")}
           {role === "Cashier" && (
             <>
+              <Button onClick={() => router.push("/daily-close#day-opening")}>Start day</Button>
               <Button onClick={() => router.push("/transactions/new?book=cash&mode=receipt")}>Record cash sale</Button>
               <Button onClick={() => router.push("/transactions/new?book=cash&mode=receipt")}>Record cash receipt</Button>
               <Button onClick={() => router.push("/transactions/new?book=cash&mode=payment&direction=out")}>Record cash payment</Button>

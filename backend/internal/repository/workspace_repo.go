@@ -2538,6 +2538,16 @@ func (r *WorkspaceRepository) SubmitDailyClose(
 	}
 	var created models.DailyCashClose
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := lockCashDay(ctx, tx, tenantID); err != nil {
+			return err
+		}
+		var unresolvedOpening bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM daily_cash_openings WHERE tenant_id=$1 AND open_date=$2::date AND status <> 'confirmed')`, tenantID, in.CloseDate).Scan(&unresolvedOpening); err != nil {
+			return err
+		}
+		if unresolvedOpening {
+			return ErrCashOpeningUnresolved
+		}
 		opening, inflows, outflows, tolerance, _, err := queryDailyCashMetrics(ctx, tx, tenantID, in.CloseDate)
 		if err != nil {
 			return err
