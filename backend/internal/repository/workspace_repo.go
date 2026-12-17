@@ -766,17 +766,8 @@ func (r *WorkspaceRepository) TransitionInvoiceStatus(
 ) (*models.WorkspaceInvoice, error) {
 	var updated models.WorkspaceInvoice
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		var isClosed bool
-		_ = tx.QueryRow(ctx, `
-			SELECT EXISTS(
-				SELECT 1 FROM daily_cash_closes
-				WHERE tenant_id = $1 AND close_date = CURRENT_DATE AND status = 'closed'
-			)`, tenantID).Scan(&isClosed)
-		if isClosed {
-			return errors.New("cash book for today is already closed; cannot record new cash receipts")
-		}
 		var actorID uuid.UUID
-		var prevStatus string
+		var prevStatus, subtotalStr, taxAmountStr string
 		_ = tx.QueryRow(ctx, `SELECT status FROM invoices WHERE id = $1 AND tenant_id = $2`, invoiceID, tenantID).Scan(&prevStatus)
 		err := tx.QueryRow(ctx, `
 			UPDATE invoices i
@@ -784,10 +775,12 @@ func (r *WorkspaceRepository) TransitionInvoiceStatus(
 			FROM customers c
 			WHERE i.id = $1 AND i.tenant_id = $2 AND i.customer_id = c.id AND i.status = ANY($4)
 			RETURNING i.id, i.invoice_number, c.name, to_char(i.invoice_date,'YYYY-MM-DD'), to_char(i.due_date,'YYYY-MM-DD'),
-			          i.status, i.total_amount::text, i.paid_amount::text, (i.total_amount - i.paid_amount)::text, i.created_by`,
+			          i.status, i.total_amount::text, i.paid_amount::text, (i.total_amount - i.paid_amount)::text,
+			          i.subtotal::text, i.tax_amount::text, i.created_by`,
 			invoiceID, tenantID, toStatus, allowedFrom,
 		).Scan(&updated.ID, &updated.InvoiceNumber, &updated.CustomerName, &updated.InvoiceDate, &updated.DueDate,
-			&updated.Status, &updated.TotalAmount, &updated.PaidAmount, &updated.Outstanding, &actorID)
+			&updated.Status, &updated.TotalAmount, &updated.PaidAmount, &updated.Outstanding,
+			&subtotalStr, &taxAmountStr, &actorID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -798,7 +791,23 @@ func (r *WorkspaceRepository) TransitionInvoiceStatus(
 		// Auto-post balanced Sales Journal entry when an invoice is issued/sent,
 		// or auto-reverse when a previously sent invoice is cancelled.
 		if toStatus == "sent" || (toStatus == "cancelled" && prevStatus == "sent") {
-			var salesBookID, arAccountID, revAccountID uuid.UUID
+			// Enforce hierarchical period lock date before posting into the ledger.
+			var lockDate string
+			_ = tx.QueryRow(ctx, `
+				WITH RECURSIVE chain AS (
+					SELECT id, parent_id, 0 AS depth FROM tenants WHERE id = $1
+					UNION ALL
+					SELECT t.id, t.parent_id, c.depth + 1 FROM tenants t INNER JOIN chain c ON t.id = c.parent_id
+				)
+				SELECT COALESCE(to_char(gp.period_lock_date, 'YYYY-MM-DD'), '')
+				FROM chain c JOIN governance_policies gp ON gp.tenant_id = c.id
+				WHERE gp.period_lock_date IS NOT NULL
+				ORDER BY c.depth ASC LIMIT 1`, tenantID).Scan(&lockDate)
+			if lockDate != "" && updated.InvoiceDate <= lockDate {
+				return fmt.Errorf("accounting period is locked through %s; cannot post invoice dated %s", lockDate, updated.InvoiceDate)
+			}
+
+			var salesBookID, arAccountID, revAccountID, taxAccountID uuid.UUID
 			_ = tx.QueryRow(ctx, `
 				SELECT id FROM accounting_books
 				WHERE tenant_id = $1 AND book_type = 'sales' AND is_active = TRUE
@@ -818,17 +827,27 @@ func (r *WorkspaceRepository) TransitionInvoiceStatus(
 				ORDER BY CASE WHEN LOWER(a.name) LIKE '%sales%' THEN 0 ELSE 1 END, a.created_at ASC
 				LIMIT 1`, tenantID).Scan(&revAccountID)
 
-			var amt float64
-			_, _ = fmt.Sscanf(updated.TotalAmount, "%f", &amt)
+			_ = tx.QueryRow(ctx, `
+				SELECT a.id FROM accounts a
+				JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
+				WHERE a.tenant_id = $1 AND a.is_active = TRUE AND c.type = 'liability'
+				ORDER BY CASE WHEN LOWER(a.name) LIKE '%vat%' OR LOWER(a.name) LIKE '%tax%' THEN 0 ELSE 1 END, a.created_at ASC
+				LIMIT 1`, tenantID).Scan(&taxAccountID)
 
-			if salesBookID != uuid.Nil && arAccountID != uuid.Nil && revAccountID != uuid.Nil && arAccountID != revAccountID && amt > 0 {
+			var amt, taxAmt float64
+			_, _ = fmt.Sscanf(updated.TotalAmount, "%f", &amt)
+			_, _ = fmt.Sscanf(taxAmountStr, "%f", &taxAmt)
+
+			if amt > 0 {
+				if salesBookID == uuid.Nil || arAccountID == uuid.Nil || revAccountID == uuid.Nil || arAccountID == revAccountID {
+					return errors.New("cannot post invoice to ledger: branch is missing an active Sales book, Accounts Receivable, or Sales Income account")
+				}
+
 				isReversal := toStatus == "cancelled"
-				debitAcc, creditAcc := arAccountID, revAccountID
 				desc := fmt.Sprintf("Sales invoice %s — %s", updated.InvoiceNumber, updated.CustomerName)
 				batch := "INV-" + updated.InvoiceNumber
 				journalRef := "SALE-" + updated.InvoiceNumber
 				if isReversal {
-					debitAcc, creditAcc = revAccountID, arAccountID
 					desc = fmt.Sprintf("Reversal of cancelled invoice %s — %s", updated.InvoiceNumber, updated.CustomerName)
 					batch = "REV-" + updated.InvoiceNumber
 					journalRef = "REV-" + updated.InvoiceNumber
@@ -843,13 +862,46 @@ func (r *WorkspaceRepository) TransitionInvoiceStatus(
 					return err
 				}
 
-				if _, err := tx.Exec(ctx, `
-					INSERT INTO journal_line_items (tenant_id, journal_entry_id, account_id, amount, debit_credit, description, sort_order)
-					VALUES ($1, $2, $3, $4::numeric(15,2), 'debit', $5, 0),
-					       ($1, $2, $6, $4::numeric(15,2), 'credit', $5, 1)`,
-					tenantID, journalID, debitAcc, updated.TotalAmount, desc, creditAcc,
-				); err != nil {
-					return err
+				useTaxSplit := taxAmt > 0 && taxAccountID != uuid.Nil && taxAccountID != arAccountID && taxAccountID != revAccountID
+				if useTaxSplit {
+					if !isReversal {
+						// Issue: Dr AR (total), Cr Sales Income (subtotal), Cr Tax/VAT Payable (tax)
+						if _, err := tx.Exec(ctx, `
+							INSERT INTO journal_line_items (tenant_id, journal_entry_id, account_id, amount, debit_credit, description, sort_order)
+							VALUES ($1, $2, $3, $4::numeric(15,2), 'debit', $5, 0),
+							       ($1, $2, $6, $7::numeric(15,2), 'credit', $5, 1),
+							       ($1, $2, $8, $9::numeric(15,2), 'credit', $5, 2)`,
+							tenantID, journalID, arAccountID, updated.TotalAmount, desc,
+							revAccountID, subtotalStr, taxAccountID, taxAmountStr,
+						); err != nil {
+							return err
+						}
+					} else {
+						// Reversal: Dr Sales Income (subtotal), Dr Tax/VAT Payable (tax), Cr AR (total)
+						if _, err := tx.Exec(ctx, `
+							INSERT INTO journal_line_items (tenant_id, journal_entry_id, account_id, amount, debit_credit, description, sort_order)
+							VALUES ($1, $2, $3, $4::numeric(15,2), 'debit', $5, 0),
+							       ($1, $2, $6, $7::numeric(15,2), 'debit', $5, 1),
+							       ($1, $2, $8, $9::numeric(15,2), 'credit', $5, 2)`,
+							tenantID, journalID, revAccountID, subtotalStr, desc,
+							taxAccountID, taxAmountStr, arAccountID, updated.TotalAmount,
+						); err != nil {
+							return err
+						}
+					}
+				} else {
+					debitAcc, creditAcc := arAccountID, revAccountID
+					if isReversal {
+						debitAcc, creditAcc = revAccountID, arAccountID
+					}
+					if _, err := tx.Exec(ctx, `
+						INSERT INTO journal_line_items (tenant_id, journal_entry_id, account_id, amount, debit_credit, description, sort_order)
+						VALUES ($1, $2, $3, $4::numeric(15,2), 'debit', $5, 0),
+						       ($1, $2, $6, $4::numeric(15,2), 'credit', $5, 1)`,
+						tenantID, journalID, debitAcc, updated.TotalAmount, desc, creditAcc,
+					); err != nil {
+						return err
+					}
 				}
 
 				if _, err := tx.Exec(ctx, `
