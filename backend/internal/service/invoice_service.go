@@ -127,14 +127,15 @@ func (s *InvoiceService) RecordPayment(ctx context.Context, actorID, tenantID uu
 	if payment.Amount.GreaterThan(decimal.RequireFromString("9999999999999.99")) || payment.PaymentDate.Format("2006-01-02") > models.ColomboBusinessDate(time.Now()) {
 		return ErrInvalidInput
 	}
-	payment.PaymentMethod = strings.ToLower(strings.TrimSpace(payment.PaymentMethod))
-	switch payment.PaymentMethod {
-	case "cash", "bank_transfer", "card", "cheque", "other":
-	default:
-		return ErrInvalidInput
+	tenders, err := NormalizeTenders(payment.Amount, payment.PaymentMethod, payment.Tenders)
+	if err != nil {
+		return err
 	}
-	if payment.PaymentMethod == "cheque" {
-		return ErrChequeRegisterRequired
+	payment.Tenders = tenders
+	if len(tenders) > 1 {
+		payment.PaymentMethod = "mixed"
+	} else {
+		payment.PaymentMethod = tenders[0].Method
 	}
 	payment.Reference = strings.TrimSpace(payment.Reference)
 	payment.Notes = strings.TrimSpace(payment.Notes)

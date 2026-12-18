@@ -169,12 +169,16 @@ func TestInvoiceCollectionsReserveSettleAndCancel(t *testing.T) {
 	check("0.00", "40.00", "60.00")
 	changed := *pay
 	changed.Amount = decimal.NewFromInt(30)
+	// A fresh client retry re-sends only the amount/method; it does not carry the
+	// tenders the service normalized on the previous call.
+	changed.Tenders = nil
 	if err := service.NewInvoiceService(invoices, nil).RecordPayment(ctx, f.creatorID, f.tenantID, "collector@example.test", models.RoleAccountant, &changed); !errors.Is(err, repository.ErrConflict) {
 		t.Fatalf("changed retry accepted: %v", err)
 	}
 	tooMuch := *pay
 	tooMuch.ID = uuid.Nil
 	tooMuch.Amount = decimal.NewFromInt(61)
+	tooMuch.Tenders = nil
 	if err := service.NewInvoiceService(invoices, nil).RecordPayment(ctx, f.creatorID, f.tenantID, "collector@example.test", models.RoleAccountant, &tooMuch); !errors.Is(err, repository.ErrPaymentExceedsBalance) {
 		t.Fatalf("over-reservation: %v", err)
 	}

@@ -175,6 +175,11 @@ type recordInvoicePaymentRequest struct {
 	PaymentDate   string          `json:"payment_date"`
 	Reference     string          `json:"reference"`
 	Notes         string          `json:"notes"`
+	Tenders       []struct {
+		PaymentMethod string          `json:"payment_method"`
+		Amount        decimal.Decimal `json:"amount"`
+		Reference     string          `json:"reference"`
+	} `json:"tenders"`
 }
 
 // RecordPayment starts the journal approval flow for a receipt. The invoice
@@ -195,16 +200,8 @@ func (h *InvoiceHandler) RecordPayment(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
 		return
 	}
-	method := strings.ToLower(strings.TrimSpace(input.PaymentMethod))
-	switch method {
-	case "":
-		method = "cash"
-	case "check":
-		method = "cheque"
-	case "credit_card":
-		method = "card"
-	case "cash", "bank_transfer", "card", "cheque", "other":
-	default:
+	method, ok := normalizeInvoicePaymentMethod(input.PaymentMethod)
+	if !ok {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported payment_method"})
 		return
 	}
@@ -219,6 +216,23 @@ func (h *InvoiceHandler) RecordPayment(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	payment := &models.InvoicePaymentRequest{InvoiceID: invoiceID, Amount: input.Amount, PaymentMethod: method, PaymentDate: date, Reference: input.Reference, Notes: input.Notes}
+	if len(input.Tenders) > 0 {
+		tenders := make([]models.InvoicePaymentTender, len(input.Tenders))
+		for i, tender := range input.Tenders {
+			tenderMethod, ok := normalizeInvoicePaymentMethod(tender.PaymentMethod)
+			if !ok {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported tender payment_method"})
+				return
+			}
+			tenders[i] = models.InvoicePaymentTender{Method: tenderMethod, Amount: tender.Amount, Reference: tender.Reference}
+		}
+		payment.Tenders = tenders
+		if len(tenders) > 1 {
+			payment.PaymentMethod = "mixed"
+		} else {
+			payment.PaymentMethod = tenders[0].Method
+		}
+	}
 	if strings.TrimSpace(input.RequestID) != "" {
 		payment.ID, err = uuid.Parse(strings.TrimSpace(input.RequestID))
 		if err != nil || payment.ID == uuid.Nil {
@@ -231,6 +245,24 @@ func (h *InvoiceHandler) RecordPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"invoice_id": invoiceID, "payment_request_id": payment.ID, "journal_entry_id": payment.JournalEntryID, "journal_state": payment.JournalState, "status": payment.JournalState, "amount": payment.Amount, "payment_method": payment.PaymentMethod, "payment_date": payment.PaymentDate.Format("2006-01-02"), "created_at": payment.CreatedAt})
+}
+
+// normalizeInvoicePaymentMethod canonicalizes the user-supplied method aliases and
+// reports whether the value names a supported method.
+func normalizeInvoicePaymentMethod(value string) (string, bool) {
+	method := strings.ToLower(strings.TrimSpace(value))
+	switch method {
+	case "":
+		return "cash", true
+	case "check":
+		return "cheque", true
+	case "credit_card":
+		return "card", true
+	case "cash", "bank_transfer", "card", "cheque", "other":
+		return method, true
+	default:
+		return "", false
+	}
 }
 
 func parseInvoiceDate(value string) (time.Time, error) {
