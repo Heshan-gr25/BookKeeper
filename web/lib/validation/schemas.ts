@@ -332,3 +332,26 @@ export const receiveChequeSchema=z.object({
  received_date:chequeDateSchema.refine(value=>value<=colomboBusinessDate(),"Receipt cannot be future dated"),cheque_date:chequeDateSchema,notes:z.string().trim().max(500),
 });
 export const chequeActionSchema=z.object({date:chequeDateSchema.refine(value=>value<=colomboBusinessDate(),"Action cannot be future dated"),bank_account_id:z.string().optional(),reason:z.string().trim().max(500).optional()});
+
+export const invoicePaymentFormSchema = z.object({
+  payment_date: invoiceCollectionSchema.innerType().shape.payment_date,
+  notes: z.string().trim().max(500),
+  legs: z.array(z.object({
+    method: z.enum(["cash", "card", "bank_transfer", "cheque"]),
+    amount: receiveChequeSchema.shape.amount,
+    reference: z.string().trim().max(60),
+    card_network: z.string().trim().max(20),
+    card_last4: z.string().trim(),
+    cheque_number: z.string().trim().max(100),
+    bank_name: z.string().trim().max(100),
+    cheque_date: z.string(),
+  }).superRefine((leg, ctx) => {
+    if (leg.method === "card" && !/^([0-9]{4})?$/.test(leg.card_last4)) ctx.addIssue({ code: "custom", message: "Enter the last four digits only.", path: ["card_last4"] });
+    if (leg.method === "cheque") {
+      for (const field of ["cheque_number", "bank_name"] as const) {
+        if (!leg[field]) ctx.addIssue({ code: "custom", message: field === "cheque_number" ? "Enter the cheque number." : "Enter the cheque bank.", path: [field] });
+      }
+      if (!chequeDateSchema.safeParse(leg.cheque_date).success) ctx.addIssue({ code: "custom", message: "Choose a valid cheque date.", path: ["cheque_date"] });
+    }
+  })).min(1).max(5),
+});

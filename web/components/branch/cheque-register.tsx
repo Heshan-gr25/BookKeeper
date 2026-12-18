@@ -185,7 +185,7 @@ export function ChequeRegister({ invoiceID = "" }: { invoiceID?: string }) {
       ),
     },
     { accessorKey: "received_date", header: "Received" },
-    { accessorKey: "cheque_date", header: "Cheque date" },
+    { accessorKey: "cheque_date", header: "Deposit from" },
     {
       id: "bank_dates",
       header: "Deposit / clearance",
@@ -643,7 +643,7 @@ function ReceiveChequeDialog({
             />
           </label>
           <label className="space-y-1 text-sm">
-            Cheque date
+            Cheque date / deposit from
             <Input required type="date" {...register("cheque_date")} />
           </label>
           <label className="space-y-1 text-sm">

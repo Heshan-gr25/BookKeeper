@@ -260,7 +260,63 @@ func (s *WorkspaceService) CreateInvoice(
 	if err != nil {
 		return nil, err
 	}
-	return s.repo.CreateInvoice(ctx, tenantID, actorID, in, totals)
+	created, err := s.repo.CreateInvoice(ctx, tenantID, actorID, in, totals)
+	if err != nil {
+		return nil, err
+	}
+	if !in.PayNow {
+		return created, nil
+	}
+	return s.settleInvoiceNow(ctx, tenantID, actorID, created, totals, in)
+}
+
+// settleInvoiceNow issues a freshly created invoice and records the matching
+// receipt for the chosen method. The receipt follows the normal approval queue,
+// so cash hits the ledger only once its journal is approved and posted.
+func (s *WorkspaceService) settleInvoiceNow(
+	ctx context.Context,
+	tenantID, actorID uuid.UUID,
+	created *models.WorkspaceInvoice,
+	totals models.InvoiceTotals,
+	in models.CreateInvoiceInput,
+) (*models.WorkspaceInvoice, error) {
+	method := strings.ToLower(strings.TrimSpace(in.PaymentMethod))
+	switch method {
+	case "cash", "card", "bank_transfer":
+	default:
+		return nil, ErrInvalidInput
+	}
+	amount, err := decimal.NewFromString(totals.TotalAmount)
+	if err != nil || !amount.IsPositive() {
+		return nil, ErrInvalidInput
+	}
+	paymentDate, err := time.Parse("2006-01-02", created.InvoiceDate)
+	if err != nil {
+		return nil, ErrInvalidInput
+	}
+	sent, err := s.repo.TransitionInvoiceStatus(ctx, tenantID, created.ID, []string{"draft"}, "sent", workspaceInvoiceActor(ctx))
+	if err != nil {
+		return nil, err
+	}
+	ac, _ := middleware.FromContext(ctx)
+	audit := &models.AuditLog{
+		TenantID: tenantID, ActorID: &actorID, EventType: "ACC.INVOICE_PAYMENT_REQUESTED",
+		ResourceType: "invoice", ResourceID: created.ID.String(), Action: "CREATE", Status: "success",
+		Metadata: map[string]any{"amount": amount.StringFixed(2), "payment_method": method},
+	}
+	if ac != nil {
+		audit.ActorEmail, audit.ActorRole = ac.Email, ac.Role
+	}
+	payment := &models.InvoicePaymentRequest{
+		TenantID: tenantID, InvoiceID: created.ID, PaymentDate: paymentDate,
+		Amount: amount, PaymentMethod: method, Reference: strings.TrimSpace(in.PaymentReference),
+		CreatedBy: actorID,
+	}
+	autoSubmit := !middleware.ContextHasPermission(ctx, "", models.PermJournalWrite)
+	if err := s.repo.CreateInvoiceReceipt(ctx, payment, autoSubmit, audit); err != nil {
+		return nil, err
+	}
+	return sent, nil
 }
 
 func (s *WorkspaceService) SendInvoice(ctx context.Context, tenantID, invoiceID uuid.UUID) (*models.WorkspaceInvoice, error) {
