@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -132,6 +133,9 @@ func (s *InvoiceService) RecordPayment(ctx context.Context, actorID, tenantID uu
 	default:
 		return ErrInvalidInput
 	}
+	if payment.PaymentMethod == "cheque" {
+		return ErrChequeRegisterRequired
+	}
 	payment.Reference = strings.TrimSpace(payment.Reference)
 	payment.Notes = strings.TrimSpace(payment.Notes)
 	if len(payment.Reference) > 100 || len(payment.Notes) > 500 {
@@ -187,3 +191,5 @@ func (s *InvoiceService) logInvoiceCreated(
 		},
 	})
 }
+
+var ErrChequeRegisterRequired = errors.New("record incoming cheques in the cheque register; invoices settle only after clearance posts")

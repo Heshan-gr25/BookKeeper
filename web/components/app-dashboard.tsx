@@ -48,6 +48,7 @@ import {
 } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { usePostedBookFlow } from "@/hooks/use-workspace-queries";
 import { useDashboardLedger } from "@/hooks/use-dashboard-ledger";
 import { useDailyCloseSummary } from "@/hooks/use-daily-close-queries";
 import { createWorkspaceTenant, submitBranchPayment, setWorkspaceTenantStatus } from "@/lib/api/workspace";
@@ -491,6 +492,8 @@ export default function AppDashboard() {
   const isCashier = role === "Cashier";
   const isSalesperson = role === "Salesperson";
   const drawerDate = colomboBusinessDate();
+  const canReadBankBalance = authUser?.permissions?.includes("reports:view") ?? false;
+  const bankBookBalanceQuery = usePostedBookFlow(!isPlatformRole && canReadBankBalance ? accessToken : null, authTenant?.id ?? authUser?.tenant_id ?? "", "", drawerDate);
   const canReadDrawer = authUser?.permissions?.some((permission) => ["cashbook:write", "reports:view", "journal:write"].includes(permission)) ?? false;
   const cashierSummaryQuery = useDailyCloseSummary(accessToken, authTenant?.id ?? authUser?.tenant_id, drawerDate, !isPlatformRole && canReadDrawer);
   const workspaceAccessState = getWorkspaceAccessState(
@@ -1467,25 +1470,31 @@ export default function AppDashboard() {
                       icon={ArrowUpRight}
                       iconTone="peach"
                     />
-                    <MetricCard
+                    {canReadBankBalance ? <MetricCard
+                      label="Bank Book"
+                      amount={bankBookBalanceQuery.isPending ? "Loading..." : bankBookBalanceQuery.isError ? "Unavailable" : financialValue(bankBookBalanceQuery.data?.books.find(book => book.book_type === "bank")?.closing_balance)}
+                      change={`Posted bank balance - Cash day ${cashierSummaryQuery.data?.current_close?.status === "closed" ? "closed" : cashierSummaryQuery.data?.current_close?.status === "pending_approval" ? "pending review" : "open"}`}
+                      icon={Building2}
+                      iconTone="rose"
+                    /> : <MetricCard
                       label="Cash closing"
                       amount={cashierSummaryQuery.isPending ? "Loading…" : cashierSummaryQuery.isError ? "Unavailable" : cashierSummaryQuery.data.current_close?.status === "closed" ? "Closed" : cashierSummaryQuery.data.current_close?.status === "pending_approval" ? "Pending review" : "Open"}
                       change="Today’s cash register"
                       icon={Check}
                       iconTone="rose"
-                    />
+                    />}
                   </>
                 ) : isSalesperson ? (
                   <>
                     <MetricCard label="Sales total" amount={financialValue(ledgerDashboard.overview.data?.total_billed)} change={`${ledgerDashboard.overview.data?.invoice_count ?? 0} invoices issued`} icon={ShoppingBag} iconTone="mint" comparison={{ currentValue: salesTotal }} />
-                    <MetricCard label="Outstanding invoices" amount={financialValue(ledgerDashboard.overview.data?.outstanding)} change="Open receivables" icon={FileText} iconTone="lavender" />
+                    <MetricCard label="Outstanding invoices" amount={financialValue(ledgerDashboard.overview.data?.outstanding)} change={`${financialValue(ledgerDashboard.overview.data?.pending_cheques)} in pending cheques`} icon={FileText} iconTone="lavender" />
                     <MetricCard label="Payments received" amount={financialValue(ledgerDashboard.overview.data?.total_paid)} change="Collected from invoices" icon={ArrowDownLeft} iconTone="peach" />
                     <MetricCard label="Invoices" amount={String(ledgerDashboard.overview.data?.invoice_count ?? 0)} change="Issued invoices" icon={Activity} iconTone="rose" />
                   </>
                 ) : (
                   <>
                       <MetricCard label="Cash drawer" amount={!canReadDrawer ? "Unavailable" : cashierSummaryQuery.isPending ? "Loading..." : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data?.expected_cash)} change={cashierSummaryQuery.isPending ? "Loading today's cash balance" : cashierSummaryQuery.isError ? "Open Cash Book to retry" : cashierSummaryQuery.data?.opening_source === "drawer" ? "Today: opening + receipts - payments" : cashierSummaryQuery.data?.opening_source === "closed_snapshot" ? "Saved daily closing balance" : "Accounting opening + posted movements"} icon={Wallet} iconTone="mint" />
-                      <MetricCard label="Outstanding invoices" amount={ledgerDashboard.overview.isPending ? "Loading..." : ledgerDashboard.overview.isError ? "Unavailable" : financialValue(ledgerDashboard.overview.data?.outstanding)} change={`${ledgerDashboard.overview.data?.invoice_count ?? 0} issued invoices`} icon={FileText} iconTone="lavender" />
+                      <MetricCard label="Outstanding invoices" amount={ledgerDashboard.overview.isPending ? "Loading..." : ledgerDashboard.overview.isError ? "Unavailable" : financialValue(ledgerDashboard.overview.data?.outstanding)} change={`${financialValue(ledgerDashboard.overview.data?.pending_cheques)} in pending cheques`} icon={FileText} iconTone="lavender" />
                       <MetricCard label="Posted income" amount={ledgerAmount(ledgerDashboard.income)} change={period} icon={CreditCard} iconTone="peach" />
                       <MetricCard label="Petty cash" amount={cashierSummaryQuery.isPending ? "Loading..." : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data?.petty_cash_balance)} change="Posted balance across all books" icon={Activity} iconTone="rose" />
                   </>

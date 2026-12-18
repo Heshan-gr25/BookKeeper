@@ -57,6 +57,7 @@ export interface MeResponse {
 }
 
 export interface PageQuery {
+ invoice_id?:string;
  customer_id?: string;
  supplier_id?: string;
   limit?: number;
@@ -289,6 +290,7 @@ export interface WorkspaceInvoiceItem {
  customer_id: string;
   invoice_type?: "cash" | "credit";
   pending_amount?: string;
+ pending_cheque_amount?: string;
   available_to_collect?: string;
   id: string;
   invoice_number: string;

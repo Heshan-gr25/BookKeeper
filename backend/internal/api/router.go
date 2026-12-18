@@ -311,6 +311,8 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite, models.PermInvoicesPayment, models.PermCashBookWrite)).
 							Get("/invoices", deps.WorkspaceHandler.ListInvoices)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite, models.PermInvoicesPayment, models.PermCashBookWrite)).Get("/financial-overview", deps.WorkspaceHandler.FinancialOverview)
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite, models.PermCashBookWrite, models.PermSalesWrite, models.PermInvoicesPayment, models.PermBankReconcile)).Get("/cheques", deps.WorkspaceHandler.ListCheques)
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite, models.PermCashBookWrite, models.PermSalesWrite, models.PermInvoicesPayment, models.PermBankReconcile)).Get("/cheques/{id}/events", deps.WorkspaceHandler.ListChequeEvents)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite, models.PermInvoicesPayment, models.PermCashBookWrite)).
 							Get("/invoices/{id}/payments", deps.WorkspaceHandler.ListInvoiceCollections)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite, models.PermInvoicesPayment, models.PermCashBookWrite)).
@@ -381,6 +383,8 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 								Patch("/customers/{id}", deps.WorkspaceHandler.UpdateCustomer)
 							r.With(middleware.RequireAnyPermission(models.PermSalesWrite, models.PermJournalWrite, models.PermInvoicesPayment, models.PermCashBookWrite)).
 								Post("/invoices", deps.WorkspaceHandler.CreateInvoice)
+							r.With(middleware.RequireAnyPermission(models.PermJournalWrite, models.PermCashBookWrite, models.PermSalesWrite, models.PermInvoicesPayment)).Post("/cheques", deps.WorkspaceHandler.ReceiveCheque)
+							r.With(middleware.RequireAnyPermission(models.PermJournalWrite, models.PermCashBookWrite, models.PermSalesWrite, models.PermInvoicesPayment, models.PermBankReconcile)).Post("/cheques/{id}/{action}", deps.WorkspaceHandler.ActOnCheque)
 							r.With(middleware.RequireAnyPermission(models.PermSalesWrite, models.PermJournalWrite, models.PermInvoicesPayment, models.PermCashBookWrite)).
 								Post("/invoices/{id}/send", deps.WorkspaceHandler.SendInvoice)
 							r.With(middleware.RequireAnyPermission(models.PermInvoicesCancel, models.PermSalesWrite, models.PermJournalWrite)).

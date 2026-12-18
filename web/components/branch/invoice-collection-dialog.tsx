@@ -61,9 +61,10 @@ export function InvoiceCollectionDialog({ invoice, pending, canCollect, onClose,
   return (
     <BranchDialog open onClose={pending ? () => undefined : onClose} title={`Payments · ${invoice.invoice_number}`} subtitle="Collect against this invoice. Recording a separate sale would duplicate the sale." maxWidthClassName="md:max-w-3xl">
       <div className="space-y-5">
+        <p className="text-sm text-[#61756a]">Customer cheque? <Link className="font-medium text-emerald-800 underline" href={`/cheques?invoice_id=${encodeURIComponent(invoice.id)}`}>Open cheque register</Link>. Cheques remain receivable until clearance posts.</p>
         <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
           <div><dt>Posted outstanding</dt><dd className="font-semibold">{financialValue(invoice.outstanding)}</dd></div>
-          <div><dt>Pending receipts</dt><dd className="font-semibold">{financialValue(invoice.pending_amount ?? "0")}</dd></div>
+          <div><dt>Pending collections</dt><dd className="font-semibold">{financialValue(invoice.pending_amount ?? "0")}</dd></div>
           <div><dt>Available to collect</dt><dd className="font-semibold">{financialValue(available)}</dd></div>
         </dl>
         {saved ? <div role="status" className="space-y-2 text-sm text-emerald-800"><p>Receipt submitted as {saved.journal_state.replaceAll("_", " ")}. The invoice becomes paid or partially paid when the receipt is posted.</p><Link className="underline" href={`/journals?search=${encodeURIComponent(saved.journal_entry_id)}`}>Open receipt journal</Link></div> : canCollect && access.canWrite && ["sent", "partial"].includes(invoice.status) && compareAmounts(available, "0") > 0 && (
@@ -72,7 +73,7 @@ export function InvoiceCollectionDialog({ invoice, pending, canCollect, onClose,
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="space-y-1 text-sm" htmlFor="collection-amount">Amount (LKR)<Input id="collection-amount" inputMode="decimal" {...register("amount")} /></label>
               <label className="space-y-1 text-sm" htmlFor="collection-date">Payment date<Input id="collection-date" type="date" max={colomboBusinessDate()} {...register("payment_date")} /></label>
-              <div className="space-y-1 text-sm"><span>Payment method</span><CustomSelect ariaLabel="Payment method" variant="form" value={watch("payment_method")} onChange={(value) => setValue("payment_method", value as InvoiceCollectionPayload["payment_method"])} options={[{ value: "cash", label: "Cash" }, { value: "bank_transfer", label: "Bank transfer" }, { value: "card", label: "Card" }, { value: "cheque", label: "Cheque" }]} /></div>
+              <div className="space-y-1 text-sm"><span>Payment method</span><CustomSelect ariaLabel="Payment method" variant="form" value={watch("payment_method")} onChange={(value) => setValue("payment_method", value as InvoiceCollectionPayload["payment_method"])} options={[{ value: "cash", label: "Cash" }, { value: "bank_transfer", label: "Bank transfer" }, { value: "card", label: "Card" }]} /></div>
               <label className="space-y-1 text-sm" htmlFor="collection-reference">Bank / receipt reference<Input id="collection-reference" {...register("reference")} /></label>
             </div>
             <label className="block space-y-1 text-sm" htmlFor="collection-notes">Notes (optional)<Input id="collection-notes" {...register("notes")} /></label>

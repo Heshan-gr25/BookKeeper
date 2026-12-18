@@ -256,7 +256,7 @@ export const branchAdminNavigation: NavigationSection[] = [
   {
     title: "Business",
     items: [
-      { label: "Invoices", icon: FileText },
+      { label: "Invoices", icon: FileText }, {label:"Customer cheques",icon:FileText},
       { label: "Customers", icon: UsersRound },
       { label: "Suppliers", icon: UsersRound },
       { label: "Customer statements", icon: FileText },
@@ -308,21 +308,21 @@ export const roleNavigation: Record<UserRole, NavigationSection[]> = {
   Accountant: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
     { title: "Accounting", items: [{ label: "Transactions", icon: Wallet }, { label: "Journal entries", icon: BookOpen }, { label: "Approval queue", icon: ShieldCheck }, { label: "Chart of accounts", icon: Activity }, { label: "Bank reconciliation", icon: Building2 }] },
-    { title: "Business", items: [{ label: "Invoices", icon: FileText }, { label: "Customers", icon: UsersRound }, { label: "Suppliers", icon: UsersRound }, { label: "Customer statements", icon: FileText }, { label: "Supplier statements", icon: FileText }, { label: "Bills & expenses", icon: ShoppingBag }] },
+    { title: "Business", items: [{ label: "Invoices", icon: FileText }, {label:"Customer cheques",icon:FileText}, { label: "Customers", icon: UsersRound }, { label: "Suppliers", icon: UsersRound }, { label: "Customer statements", icon: FileText }, { label: "Supplier statements", icon: FileText }, { label: "Bills & expenses", icon: ShoppingBag }] },
     { title: "Insights", items: [{ label: "Reports", icon: FileBarChart }, { label: "Daily summary", icon: CalendarDays }, { label: "Month-end close", icon: CalendarDays }] },
   ],
   Cashier: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
     { title: "Cash operations", items: [{ label: "Cash book", icon: Wallet }, { label: "Petty cash", icon: Banknote }, { label: "Bank book", icon: Building2 }, { label: "Daily summary", icon: CalendarDays }] },
-    { title: "Counter sales", items: [{ label: "Sales journal", icon: BookOpen }, { label: "Customers", icon: UsersRound }, { label: "Invoices", icon: FileText }] },
+    { title: "Counter sales", items: [{ label: "Sales journal", icon: BookOpen }, { label: "Customers", icon: UsersRound }, { label: "Invoices", icon: FileText }, {label:"Customer cheques",icon:FileText}] },
   ],
   Salesperson: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
-    { title: "Sales", items: [{ label: "Sales journal", icon: BookOpen }, { label: "Invoices", icon: FileText }, { label: "Customers", icon: UsersRound }, { label: "Cash book", icon: Wallet }, { label: "Customer statements", icon: FileText }] },
+    { title: "Sales", items: [{ label: "Sales journal", icon: BookOpen }, { label: "Invoices", icon: FileText }, {label:"Customer cheques",icon:FileText}, { label: "Customers", icon: UsersRound }, { label: "Cash book", icon: Wallet }, { label: "Customer statements", icon: FileText }] },
   ],
   Viewer: [
     { title: "Workspace", items: [{ label: "Dashboard", icon: LayoutDashboard }] },
-    { title: "Books & records", items: [{ label: "Transactions", icon: Wallet }, { label: "Chart of accounts", icon: Activity }, { label: "Invoices", icon: FileText }, { label: "Customers", icon: UsersRound }, { label: "Suppliers", icon: UsersRound }, { label: "Customer statements", icon: FileText }, { label: "Supplier statements", icon: FileText }, { label: "Bills & expenses", icon: ShoppingBag }] },
+    { title: "Books & records", items: [{ label: "Transactions", icon: Wallet }, { label: "Chart of accounts", icon: Activity }, { label: "Invoices", icon: FileText }, {label:"Customer cheques",icon:FileText}, { label: "Customers", icon: UsersRound }, { label: "Suppliers", icon: UsersRound }, { label: "Customer statements", icon: FileText }, { label: "Supplier statements", icon: FileText }, { label: "Bills & expenses", icon: ShoppingBag }] },
     { title: "Insights", items: [{ label: "Reports", icon: FileBarChart }, { label: "Daily summary", icon: CalendarDays }] },
   ],
 };
@@ -1115,6 +1115,7 @@ export const DASHBOARD_ROUTE_MAP: Record<string, string> = {
   "Bank book": "/transactions?book=bank",
   "Petty cash": "/transactions?book=petty_cash",
   Invoices: "/invoices",
+  "Customer cheques":"/cheques",
   Customers: "/customers",
   Suppliers: "/suppliers",
   "Customer statements": "/statements?tab=customers",
@@ -1138,6 +1139,7 @@ const ROUTE_TO_LABEL_MAP: Record<string, string> = {
   "/accounts": "Chart of accounts",
   "/reconciliation": "Bank reconciliation",
   "/invoices": "Invoices",
+  "/cheques":"Customer cheques",
   "/customers": "Customers",
   "/suppliers": "Suppliers",
   "/statements": "Statements",

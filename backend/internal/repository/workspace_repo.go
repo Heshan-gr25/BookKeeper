@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -42,7 +43,7 @@ func (r *WorkspaceRepository) ListAccounts(
 		query := `SELECT a.id, a.account_code, a.name, COALESCE(c.type, ''), a.opening_balance::text, a.is_active,a.book_purpose
 			FROM accounts a
 			LEFT JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id` +
-			filter + paginateClause(len(args))
+			filter + " ORDER BY a.is_active DESC, a.account_code, a.id" + paginateClause(len(args))
 
 		rows, err := tx.Query(ctx, query, paginateArgs(args, params)...)
 		if err != nil {
@@ -172,6 +173,10 @@ func (r *WorkspaceRepository) ListInvoices(
 		base += " AND i.customer_id::text=$2"
 		values = append(values, params.CustomerID)
 	}
+	if params.InvoiceID != "" {
+		values = append(values, params.InvoiceID)
+		base += fmt.Sprintf(" AND i.id::text=$%d", len(values))
+	}
 	filter, args := buildListFilter(base, values, []string{"i.invoice_number", "c.name"}, "i.status", "", params)
 	items := make([]models.WorkspaceInvoice, 0, params.Limit)
 	var total int
@@ -183,11 +188,12 @@ func (r *WorkspaceRepository) ListInvoices(
 			return err
 		}
 
-		query := `WITH reserved AS (SELECT invoice_id,SUM(amount) AS amount FROM invoice_payment_requests WHERE tenant_id=$1 AND status='pending' GROUP BY invoice_id)
+		query := `WITH reserved AS (SELECT invoice_id,SUM(amount) AS amount FROM (SELECT invoice_id,amount FROM invoice_payment_requests WHERE tenant_id=$1 AND status='pending' UNION ALL SELECT invoice_id,amount FROM cheques WHERE tenant_id=$1 AND status IN ('received','deposited')) x GROUP BY invoice_id), pending_cheques AS(SELECT invoice_id,SUM(amount) amount FROM cheques WHERE tenant_id=$1 AND status IN ('received','deposited','clearing') GROUP BY invoice_id)
             SELECT i.id, i.customer_id, i.invoice_number, COALESCE(c.name, ''), to_char(i.invoice_date, 'YYYY-MM-DD'),
 				to_char(i.due_date, 'YYYY-MM-DD'), i.status, i.total_amount::text, i.paid_amount::text,
-				(i.total_amount - i.paid_amount)::text,i.invoice_type,COALESCE(r.amount,0)::text,GREATEST(i.total_amount-i.paid_amount-COALESCE(r.amount,0),0)::text
-            FROM invoices i LEFT JOIN reserved r ON r.invoice_id=i.id
+				(i.total_amount - i.paid_amount)::text,i.invoice_type,COALESCE(r.amount,0)::text,GREATEST(i.total_amount-i.paid_amount-COALESCE(r.amount,0),0)::text,COALESCE(pc.amount,0)::text
+            FROM invoices i LEFT JOIN pending_cheques pc ON pc.invoice_id=i.id
+ LEFT JOIN reserved r ON r.invoice_id=i.id
 			LEFT JOIN customer_branches cb ON cb.tenant_id = i.tenant_id AND cb.customer_id = i.customer_id
 			LEFT JOIN customers c ON c.id = i.customer_id AND c.firm_tenant_id = cb.firm_tenant_id` +
 			filter + ` ORDER BY i.invoice_date DESC, i.created_at DESC` + paginateClause(len(args))
@@ -202,7 +208,7 @@ func (r *WorkspaceRepository) ListInvoices(
 			var item models.WorkspaceInvoice
 			if err := rows.Scan(
 				&item.ID, &item.CustomerID, &item.InvoiceNumber, &item.CustomerName, &item.InvoiceDate, &item.DueDate,
-				&item.Status, &item.TotalAmount, &item.PaidAmount, &item.Outstanding, &item.InvoiceType, &item.PendingAmount, &item.AvailableToCollect,
+				&item.Status, &item.TotalAmount, &item.PaidAmount, &item.Outstanding, &item.InvoiceType, &item.PendingAmount, &item.AvailableToCollect, &item.PendingChequeAmount,
 			); err != nil {
 				return err
 			}
@@ -468,6 +474,39 @@ func (r *WorkspaceRepository) CreateTransaction(
 ) (*models.WorkspaceTransaction, error) {
 	var created models.WorkspaceTransaction
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		payload, err := json.Marshal(struct {
+			Input   models.CreateTransactionInput
+			ActorID uuid.UUID
+		}{in, actorID})
+		if err != nil {
+			return err
+		}
+		if in.RequestID != uuid.Nil {
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,502))`, tenantID.String()+":"+in.RequestID.String()); err != nil {
+				return err
+			}
+			var same bool
+			err := tx.QueryRow(ctx, `SELECT t.id,t.journal_entry_id,t.reference,t.description,to_char(t.transaction_date,'YYYY-MM-DD'),b.book_type,j.state,(t.request_payload=$3::jsonb) FROM transactions t JOIN journal_entries j ON j.tenant_id=t.tenant_id AND j.id=t.journal_entry_id JOIN accounting_books b ON b.tenant_id=j.tenant_id AND b.id=j.book_id WHERE t.tenant_id=$1 AND t.request_id=$2`, tenantID, in.RequestID, payload).Scan(&created.ID, &created.JournalEntryID, &created.Reference, &created.Description, &created.TransactionDate, &created.BookType, &created.State, &same)
+			if err == nil {
+				if !same {
+					return fmt.Errorf("%w: request ID was already used for a different transaction", ErrFinancialOperation)
+				}
+				return nil
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
+		if in.Reference == "" {
+			in.Reference = "TXN-" + uuid.New().String()
+		}
+		var activeCount int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM accounts a JOIN chart_of_accounts c ON c.tenant_id=a.tenant_id AND c.id=a.chart_account_id WHERE a.tenant_id=$1 AND a.id IN ($2,$3) AND a.is_active AND c.is_active`, tenantID, in.DebitAccountID, in.CreditAccountID).Scan(&activeCount); err != nil {
+			return err
+		}
+		if activeCount != 2 {
+			return fmt.Errorf("%w: select two distinct active accounts", models.ErrInvalidTransaction)
+		}
 		var bookID uuid.UUID
 		if err := tx.QueryRow(ctx, `
 			SELECT id FROM accounting_books
@@ -477,31 +516,43 @@ func (r *WorkspaceRepository) CreateTransaction(
 			return errors.New("accounting book is missing or inactive")
 		}
 
+		if in.BookType == "bank" {
+			var bank bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM accounts a JOIN chart_of_accounts c ON c.tenant_id=a.tenant_id AND c.id=a.chart_account_id WHERE a.tenant_id=$1 AND a.id IN ($2,$3) AND a.is_active AND c.is_active AND c.type='asset' AND a.book_purpose='bank')`, tenantID, in.DebitAccountID, in.CreditAccountID).Scan(&bank); err != nil {
+				return err
+			}
+			if !bank {
+				return fmt.Errorf("%w: Bank Book entries require an active bank asset account", models.ErrInvalidTransaction)
+			}
+		}
 		// Enforce hierarchical period lock date, petty cash cap, and governance approval threshold.
 		var lockDate string
-		var pettyCashCap float64 = 10000
-		var approvalThreshold float64 = 1000000.00
-		var outgoingThreshold float64 = 100000.00
+		pettyCashCap := decimal.NewFromInt(10000)
+		approvalThreshold := decimal.NewFromInt(1000000)
+		outgoingThreshold := decimal.NewFromInt(100000)
 		var requireCheque bool = true
 		var requireOutgoing bool = true
-		_ = tx.QueryRow(ctx, `
+		policyErr := tx.QueryRow(ctx, `
 			WITH RECURSIVE chain AS (
 				SELECT id, parent_id, 0 AS depth FROM tenants WHERE id = $1
 				UNION ALL
 				SELECT t.id, t.parent_id, c.depth + 1 FROM tenants t INNER JOIN chain c ON t.id = c.parent_id
 			)
 			SELECT COALESCE(to_char(gp.period_lock_date, 'YYYY-MM-DD'), ''),
-			       gp.petty_cash_voucher_cap_lkr::float8,
-			       gp.approval_threshold_lkr::float8,
-			       gp.outgoing_threshold_lkr::float8,
+			       gp.petty_cash_voucher_cap_lkr::text,
+			       gp.approval_threshold_lkr::text,
+			       gp.outgoing_threshold_lkr::text,
 			       gp.require_cheque_approval,
 			       gp.require_outgoing_approval
 			FROM chain c JOIN governance_policies gp ON gp.tenant_id = c.id
 			ORDER BY c.depth ASC LIMIT 1`, tenantID).Scan(
 			&lockDate, &pettyCashCap, &approvalThreshold, &outgoingThreshold, &requireCheque, &requireOutgoing,
 		)
+		if policyErr != nil && !errors.Is(policyErr, pgx.ErrNoRows) {
+			return policyErr
+		}
 		if lockDate != "" && in.TransactionDate <= lockDate {
-			return fmt.Errorf("period is locked through %s; backdated transactions are not allowed", lockDate)
+			return fmt.Errorf("%w: period is locked through %s", ErrReceiptPeriodLocked, lockDate)
 		}
 		if in.BookType == "cash" {
 			var isClosed bool
@@ -511,12 +562,14 @@ func (r *WorkspaceRepository) CreateTransaction(
 					WHERE tenant_id = $1 AND close_date = $2::date AND status = 'closed'
 				)`, tenantID, in.TransactionDate).Scan(&isClosed)
 			if isClosed {
-				return fmt.Errorf("cash book for %s is already closed; cannot record new cash transactions", in.TransactionDate)
+				return fmt.Errorf("%w: cash book for %s is already closed", ErrReceiptDayLocked, in.TransactionDate)
 			}
 		}
-		var amt float64
-		_, _ = fmt.Sscanf(in.Amount, "%f", &amt)
-		if in.BookType == "petty_cash" && pettyCashCap > 0 {
+		amt, err := decimal.NewFromString(in.Amount)
+		if err != nil || !amt.IsPositive() || !amt.Round(2).Equal(amt) {
+			return models.ErrInvalidTransaction
+		}
+		if in.BookType == "petty_cash" && pettyCashCap.IsPositive() {
 			// Only enforce the per-voucher expense cap when spending FROM petty cash (crediting petty cash),
 			// not when replenishing/topping up the petty cash imprest fund (debiting petty cash).
 			var isReplenishment bool
@@ -525,8 +578,8 @@ func (r *WorkspaceRepository) CreateTransaction(
 					SELECT 1 FROM accounts
 					WHERE id = $1 AND tenant_id = $2 AND book_purpose='petty_cash'
 				)`, in.DebitAccountID, tenantID).Scan(&isReplenishment)
-			if !isReplenishment && amt > pettyCashCap {
-				return fmt.Errorf("petty cash voucher exceeds branch cap of LKR %.2f", pettyCashCap)
+			if !isReplenishment && amt.GreaterThan(pettyCashCap) {
+				return fmt.Errorf("%w: petty cash voucher exceeds branch cap of LKR %s", models.ErrInvalidTransaction, pettyCashCap.StringFixed(2))
 			}
 		}
 
@@ -556,16 +609,19 @@ func (r *WorkspaceRepository) CreateTransaction(
 		batch := "TXN-" + uuid.New().String()[:8]
 		created.JournalEntryID = journalID
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO transactions (tenant_id, journal_entry_id, transaction_date, batch_number, reference, description)
-			VALUES ($1, $2, $3::date, $4, $5, $6)
+			INSERT INTO transactions (tenant_id, journal_entry_id, transaction_date, batch_number, reference, description, request_id, request_payload)
+			VALUES ($1, $2, $3::date, $4, $5, $6, NULLIF($7::uuid,'00000000-0000-0000-0000-000000000000'::uuid), $8::jsonb)
 			RETURNING id, reference, description, to_char(transaction_date, 'YYYY-MM-DD')`,
-			tenantID, journalID, in.TransactionDate, batch, in.Reference, in.Description,
+			tenantID, journalID, in.TransactionDate, batch, in.Reference, in.Description, in.RequestID, payload,
 		).Scan(&created.ID, &created.Reference, &created.Description, &created.TransactionDate); err != nil {
 			return err
 		}
 
+		if err := appendAuditTx(ctx, tx, &models.AuditLog{TenantID: tenantID, ActorID: &actorID, EventType: "TRANSACTION.CREATE", ResourceType: "transaction", ResourceID: created.ID.String(), Action: "CREATE", Status: "success"}); err != nil {
+			return err
+		}
 		var keepDraft bool
-		err := tx.QueryRow(ctx, `SELECT keep_transaction_drafts FROM branch_workflow_settings WHERE tenant_id=$1`, tenantID).Scan(&keepDraft)
+		err = tx.QueryRow(ctx, `SELECT keep_transaction_drafts FROM branch_workflow_settings WHERE tenant_id=$1`, tenantID).Scan(&keepDraft)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -590,9 +646,9 @@ func (r *WorkspaceRepository) CreateTransaction(
 
 		refDesc := strings.ToLower(in.Reference + " " + in.Description)
 		needsApproval := requireApproval ||
-			amt >= approvalThreshold ||
+			amt.GreaterThanOrEqual(approvalThreshold) ||
 			(requireCheque && containsAny(refDesc, "cheque", "chq", "check")) ||
-			(requireOutgoing && hasOutgoing && amt >= outgoingThreshold)
+			(requireOutgoing && hasOutgoing && amt.GreaterThanOrEqual(outgoingThreshold))
 
 		if !needsApproval {
 			if _, err := tx.Exec(ctx, `
@@ -614,7 +670,7 @@ func (r *WorkspaceRepository) CreateTransaction(
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, mapPGError(err)
 	}
 	created.BookType = in.BookType
 	created.Amount = in.Amount
@@ -813,7 +869,7 @@ func (r *WorkspaceRepository) TransitionInvoiceStatus(
 		}
 		if toStatus == "cancelled" {
 			var hasPayments bool
-			if err := tx.QueryRow(ctx, `SELECT paid_amount>0 OR EXISTS(SELECT 1 FROM invoice_payment_requests WHERE tenant_id=$1 AND invoice_id=$2 AND status='pending') FROM invoices WHERE tenant_id=$1 AND id=$2`, tenantID, invoiceID).Scan(&hasPayments); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT paid_amount>0 OR EXISTS(SELECT 1 FROM invoice_payment_requests WHERE tenant_id=$1 AND invoice_id=$2 AND status='pending') OR EXISTS(SELECT 1 FROM cheques WHERE tenant_id=$1 AND invoice_id=$2 AND status IN ('received','deposited','clearing','reversal_pending')) FROM invoices WHERE tenant_id=$1 AND id=$2`, tenantID, invoiceID).Scan(&hasPayments); err != nil {
 				return err
 			}
 			if hasPayments {

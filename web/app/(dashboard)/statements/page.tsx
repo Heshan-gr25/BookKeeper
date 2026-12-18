@@ -112,11 +112,11 @@ function StatementsContent({ tab }: { tab: StatementTab }) {
     let csv = "";
     if (tab === "customers") {
       csv =
-        "InvoiceNumber,Customer,IssuedDate,DueDate,Total,Paid,Outstanding,Status\n" +
+        "InvoiceNumber,Customer,IssuedDate,DueDate,Total,Paid,Outstanding,ChequesPending,Status\n" +
         filteredCustomerInvoices
           .map(
             (i) =>
-              `${i.invoice_number},${csvLabel(i.customer_name)},${i.invoice_date},${i.due_date},${i.total_amount},${i.paid_amount},${i.status === "draft" || i.status === "cancelled" ? "0.00" : i.outstanding},${i.status}`,
+              `${i.invoice_number},${csvLabel(i.customer_name)},${i.invoice_date},${i.due_date},${i.total_amount},${i.paid_amount},${i.status === "draft" || i.status === "cancelled" ? "0.00" : i.outstanding},${i.pending_cheque_amount??"0.00"},${i.status}`,
           )
           .join("\n");
     } else {
@@ -262,6 +262,7 @@ function StatementsContent({ tab }: { tab: StatementTab }) {
                 <th className="px-4 py-3 text-right">Total</th>
                 <th className="px-4 py-3 text-right">Paid</th>
                 <th className="px-4 py-3 text-right">Balance</th>
+                {tab === "customers" && <th className="px-4 py-3 text-right">Cheques pending</th>}
                 <th className="px-4 py-3">Status</th>
               </tr>
             </thead>
@@ -269,7 +270,7 @@ function StatementsContent({ tab }: { tab: StatementTab }) {
               {tab === "customers" ? (
                 filteredCustomerInvoices.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-10 text-center text-xs text-[#6b7d73]">
+                    <td colSpan={9} className="px-4 py-10 text-center text-xs text-[#6b7d73]">
                       No customer statement entries found.
                     </td>
                   </tr>

@@ -1,3 +1,4 @@
+import { isBankAsset } from "./payment-routing";
 import type { Book } from "./branch-books";
 
 // Defaults only: users can still choose other balanced account pairs.
@@ -29,7 +30,7 @@ export function transactionDefaultAccounts(
   ) ??
   activeAccounts.find((a) => a.name.toLowerCase().includes("cash") && !a.name.toLowerCase().includes("petty") && !a.name.toLowerCase().includes("bank"));
   const pettyAcc = activeAccounts.find(a=>a.book_purpose==="petty_cash") ?? byName("petty", "asset") ?? byName("petty");
-  const bankAcc = activeAccounts.find(a=>a.book_purpose==="bank") ?? byName("bank", "asset") ?? byName("bank");
+  const bankAcc = activeAccounts.find(isBankAsset);
   const arAcc = byName("receivable", "asset") ?? byName("receivable");
   const salesAcc =
   byName("sales", "income") ??

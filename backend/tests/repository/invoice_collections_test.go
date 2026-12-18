@@ -256,6 +256,12 @@ func TestInvoiceCollectionsReserveSettleAndCancel(t *testing.T) {
 	for _, method := range []string{"cash", "bank_transfer", "card", "cheque"} {
 		pay := &models.InvoicePaymentRequest{InvoiceID: second.ID, PaymentDate: date, Amount: decimal.NewFromInt(10), PaymentMethod: method}
 		err := service.NewInvoiceService(invoices, nil).RecordPayment(ctx, f.creatorID, f.tenantID, "collector@example.test", models.RoleAccountant, pay)
+		if method == "cheque" {
+			if !errors.Is(err, service.ErrChequeRegisterRequired) {
+				t.Fatalf("cheque bypassed register: %v", err)
+			}
+			continue
+		}
 		if method == "cash" {
 			if !errors.Is(err, repository.ErrReceiptDayLocked) {
 				t.Fatalf("closed cash day accepted: %v", err)
