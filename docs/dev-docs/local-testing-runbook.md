@@ -120,14 +120,23 @@ Database connection split:
 
 ### Use Neon instead of local PostgreSQL
 
-Set `NEON_DATABASE_URL` in the repository root `.env`, then start the Docker
-backend without the `local-db` profile:
+Set `NEON_DATABASE_URL` to the pooled runtime URL and `MIGRATION_DATABASE_URL`
+to the direct, non-pooled Neon URL in the repository root `.env`. Session-level
+migration advisory locks require a direct connection; Neon’s pooled endpoint can
+leave a lock on a pooled server session.
+
+Run migrations with the direct URL before starting the API:
 
 ```powershell
-docker compose --profile full up -d backend
+cd backend
+go run ./cmd/migrate
+cd ..
+$env:AUTO_MIGRATE = "false"
+docker compose --profile full up -d --build
 ```
 
-Redis remains local; the PostgreSQL container is not started.
+Compose forwards `AUTO_MIGRATE` to the backend. Redis remains local; the
+PostgreSQL container is not started.
 
 ---
 
