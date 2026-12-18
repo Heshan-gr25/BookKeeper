@@ -28,6 +28,24 @@ import { allStatementPages } from "@/features/workspace/statement-pages";
 import { csvLabel } from "@/features/workspace/report-display";
 import { getStatementTab, type StatementTab } from "@/features/workspace/navigation-state";
 
+// Outstanding keeps pending cheques (not yet cleared bank funds); the remaining
+// amount to collect excludes them so customers see what is actually still owed.
+function invoiceStatementAmounts(inv: {
+  status: string;
+  outstanding: string;
+  pending_cheque_amount?: string;
+  available_to_collect?: string;
+}) {
+  if (inv.status === "draft" || inv.status === "cancelled") {
+    return { balance: "0.00", pending: "0.00", toCollect: "0.00" };
+  }
+  const pending = inv.pending_cheque_amount ?? "0.00";
+  const toCollect =
+    inv.available_to_collect ||
+    centsToDecimal(centsSubtract(decimalToCents(inv.outstanding), decimalToCents(pending)));
+  return { balance: inv.outstanding, pending, toCollect };
+}
+
 function StatementsContent({ tab }: { tab: StatementTab }) {
   const { accessToken, tenant } = useWorkspaceSession();
   const [search, setSearch] = useState("");
@@ -112,12 +130,12 @@ function StatementsContent({ tab }: { tab: StatementTab }) {
     let csv = "";
     if (tab === "customers") {
       csv =
-        "InvoiceNumber,Customer,IssuedDate,DueDate,Total,Paid,Outstanding,ChequesPending,Status\n" +
+        "InvoiceNumber,Customer,IssuedDate,DueDate,Total,Paid,Outstanding,ChequesPending,ToCollect,Status\n" +
         filteredCustomerInvoices
-          .map(
-            (i) =>
-              `${i.invoice_number},${csvLabel(i.customer_name)},${i.invoice_date},${i.due_date},${i.total_amount},${i.paid_amount},${i.status === "draft" || i.status === "cancelled" ? "0.00" : i.outstanding},${i.pending_cheque_amount??"0.00"},${i.status}`,
-          )
+          .map((i) => {
+            const amt = invoiceStatementAmounts(i);
+            return `${i.invoice_number},${csvLabel(i.customer_name)},${i.invoice_date},${i.due_date},${i.total_amount},${i.paid_amount},${amt.balance},${amt.pending},${amt.toCollect},${i.status}`;
+          })
           .join("\n");
     } else {
       csv =
@@ -263,6 +281,7 @@ function StatementsContent({ tab }: { tab: StatementTab }) {
                 <th className="px-4 py-3 text-right">Paid</th>
                 <th className="px-4 py-3 text-right">Balance</th>
                 {tab === "customers" && <th className="px-4 py-3 text-right">Cheques pending</th>}
+                {tab === "customers" && <th className="px-4 py-3 text-right">To collect</th>}
                 <th className="px-4 py-3">Status</th>
               </tr>
             </thead>
@@ -270,16 +289,13 @@ function StatementsContent({ tab }: { tab: StatementTab }) {
               {tab === "customers" ? (
                 filteredCustomerInvoices.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="px-4 py-10 text-center text-xs text-[#6b7d73]">
+                    <td colSpan={10} className="px-4 py-10 text-center text-xs text-[#6b7d73]">
                       No customer statement entries found.
                     </td>
                   </tr>
                 ) : (
                   filteredCustomerInvoices.map((inv) => {
-                    const bal =
-                      inv.status === "cancelled" || inv.status === "draft"
-                        ? "0.00"
-                        : inv.outstanding;
+                    const amt = invoiceStatementAmounts(inv);
                     return (
                       <tr key={inv.id} className="hover:bg-[#fafcfb]">
                         <td className="px-4 py-3 font-mono text-xs font-semibold text-[#16261e]">
@@ -301,7 +317,13 @@ function StatementsContent({ tab }: { tab: StatementTab }) {
                           {formatLKR(inv.paid_amount)}
                         </td>
                         <td className="px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums">
-                          {formatLKR(bal)}
+                          {formatLKR(amt.balance)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono text-xs tabular-nums text-[#8a5a00]">
+                          {formatLKR(amt.pending)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums text-[#056b4b]">
+                          {formatLKR(amt.toCollect)}
                         </td>
                         <td className="px-4 py-3 text-xs capitalize text-[#4a5c53]">
                           {inv.status}

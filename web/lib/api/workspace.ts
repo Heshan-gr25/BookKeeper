@@ -408,7 +408,7 @@ export type InvoiceCollectionPayload = {
   request_id?: string;
   amount: string;
   payment_date: string;
-  payment_method: "cash" | "bank_transfer" | "card" | "cheque";
+  payment_method: "cash" | "bank_transfer" | "card";
   reference: string;
   notes: string;
 };

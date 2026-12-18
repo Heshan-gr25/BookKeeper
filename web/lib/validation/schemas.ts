@@ -22,7 +22,7 @@ export const invoiceCollectionSchema = z.object({
     const parsed = new Date(`${date}T00:00:00Z`);
     return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date && date <= colomboBusinessDate();
   }, "Choose a valid payment date no later than today"),
-  payment_method: z.enum(["cash", "bank_transfer", "card", "cheque"]),
+  payment_method: z.enum(["cash", "bank_transfer", "card"]),
   reference: z.string().trim().max(100),
   notes: z.string().trim().max(500),
 });
