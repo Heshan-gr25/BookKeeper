@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { isBankAsset } from "@/features/workspace/payment-routing";
+import { PaymentMethodSelect } from "@/components/branch/payment-method-select";
 import { colomboBusinessDate } from "@/lib/cash-opening";
 import { transactionDefaultAccounts } from "@/features/workspace/transaction-defaults";
 import { useForm } from "react-hook-form";
@@ -62,6 +64,8 @@ export default function NewTransactionPage() {
   const client = useQueryClient();
   const router = useRouter();
   const saving = useRef(false);
+  const requestIdentity = useRef<{payload:string; id:string} | null>(null);
+  const defaultRoute = useRef("");
   const [choice, setBookType] = useState("");
   const selected = choice || requested ? allowed.find((b) => b.value === (choice || requested)) : allowed[0];
   const bookType = selected?.value ?? "";
@@ -110,29 +114,26 @@ export default function NewTransactionPage() {
         : "in",
   );
 
-  // Sync default flow direction when switching books.
-  useEffect(() => {
-    if (bookType === "petty_cash") setFlowDirection(params.get("direction") === "in" ? "in" : "out");
-    else if (bookType === "cash" || bookType === "sales" || bookType === "bank") {
-      setFlowDirection(
-        isPaymentMode || (bookType === requested && params.get("direction") === "out") ? "out" : "in",
-      );
-    }
-  }, [bookType, isPaymentMode, params, requested]);
-
-  // Smart auto-fill Debit / Credit accounts according to the active book and Money In / Out direction.
+  // Initialize direction from the URL once. Changing method never changes intent.
   useEffect(() => {
     if (!bookType || activeAccounts.length === 0) return;
+    const route = `${bookType}:${flowDirection}`;
+    const changed = defaultRoute.current !== route;
+    defaultRoute.current = route;
     const defaults = transactionDefaultAccounts(bookType, flowDirection, activeAccounts);
-    if (defaults.debit_account_id) setValue("debit_account_id", defaults.debit_account_id);
-    if (defaults.credit_account_id) setValue("credit_account_id", defaults.credit_account_id);
-  }, [bookType, flowDirection, activeAccounts.length, setValue]);
+    if (changed || !debitAccountId) setValue("debit_account_id", defaults.debit_account_id ?? "");
+    if (changed || !creditAccountId) setValue("credit_account_id", defaults.credit_account_id ?? "");
+  }, [bookType, flowDirection, accountsQuery.data?.accounts, debitAccountId, creditAccountId, setValue]);
+  const bankAssetAccounts = activeAccounts.filter(isBankAsset);
   const accountOptions = activeAccounts.map((a) => ({
     value: a.id,
     label: `${a.code} · ${a.name}`,
   }));
   const debitAccount = activeAccounts.find((a) => a.id === debitAccountId);
   const creditAccount = activeAccounts.find((a) => a.id === creditAccountId);
+  const bankAssetOptions = accountOptions.filter(option => bankAssetAccounts.some(a => a.id === option.value));
+  const bankSideId = flowDirection === "in" ? debitAccountId : creditAccountId;
+  const hasRequiredBankAsset = bookType !== "bank" || bankAssetAccounts.some(a => a.id === bankSideId);
   const parsedAmount = draftAmount(amount);
   const hasDuplicateAccounts =
     Boolean(debitAccountId) && Boolean(creditAccountId) && debitAccountId === creditAccountId;
@@ -140,7 +141,7 @@ export default function NewTransactionPage() {
     Boolean(txnDate && description.trim()) &&
     Boolean(debitAccount) &&
     Boolean(creditAccount) &&
-    !hasDuplicateAccounts &&
+    !hasDuplicateAccounts && hasRequiredBankAsset &&
     Boolean(parsedAmount);
 
   const refPlaceholder = `e.g. ${selected?.refPrefix}-${txnDate.slice(0, 4) || "2026"}-001`;
@@ -222,14 +223,10 @@ export default function NewTransactionPage() {
     if (bookType === "bank" && bankMethod === "cheque" && !chequeNumber.trim()) {
       return fail("Cheque number is required for cheque entries.");
     }
+    if (bookType === "bank" && !hasRequiredBankAsset) return fail("Choose an active bank asset account for the bank side of this entry.");
+    if (bookType === "bank" && bankMethod === "cheque" && flowDirection === "in") return fail("Record incoming cheques through the customer's invoice payment workflow.");
     setError("");
-    const enrichedRef =
-      values.reference.trim() ||
-      (bookType === "bank" && bankMethod === "cheque" && chequeNumber.trim()
-        ? `CHQ-${chequeNumber.trim()}`
-        : bookType === "bank" && bankMethod === "card" && cardLast4.trim()
-          ? `CARD-${cardLast4.trim()}`
-          : "");
+    const enrichedRef = values.reference.trim();
     const enrichedDesc =
       bookType === "bank" && instrumentSummary
         ? `${values.description.trim()} [${instrumentSummary}${payeeName.trim() ? ` · ${payeeName.trim()}` : ""}]`
@@ -244,14 +241,17 @@ export default function NewTransactionPage() {
     if (!debitAccount || !creditAccount) return fail("Select two active accounts.");
     saving.current = true;
     try {
-      const saved = await createMutation.mutateAsync({ book_type: bookType, ...result.data });
+      const payload = {book_type: bookType, ...result.data};
+      const signature = JSON.stringify(payload);
+      if (requestIdentity.current?.payload !== signature) requestIdentity.current = {payload:signature,id:crypto.randomUUID()};
+      const saved = await createMutation.mutateAsync({...payload,request_id:requestIdentity.current.id});
       client.setQueryData(draftNoticeKey(user, bookType), Boolean(saved && typeof saved === "object" && "state" in saved && saved.state === "draft"));
-    } catch {
+    } catch (cause) {
       saving.current = false;
-      fail("Could not confirm the transaction. Check the register before trying again.");
+      fail(cause instanceof Error && cause.message !== "internal server error" ? cause.message : "Could not confirm the transaction. Check the register before trying again.");
       return;
     }
-    void client.invalidateQueries({ queryKey: ["workspace", "transactions"] });
+    void client.invalidateQueries({ queryKey: ["workspace"] });
     router.push(backHref);
   });
 
@@ -290,6 +290,7 @@ export default function NewTransactionPage() {
               {accountsQuery.data.pagination.limit} records.
             </p>
           )}
+          <p className="text-xs text-[#61756a]">Collecting an existing invoice or receiving a customer cheque? <Link href="/invoices" className="font-medium text-[#056b4b] underline">Record payment against the invoice</Link> to avoid recording sales twice.</p>
           <form
             onSubmit={handleSubmit}
             className="grid min-w-0 grid-cols-1 gap-6 @4xl/draft:grid-cols-[minmax(0,1fr)_360px]"
@@ -306,35 +307,20 @@ export default function NewTransactionPage() {
                   <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
                     Payment method
                   </span>
-                  <CustomSelect
-                    variant="form"
-                    ariaLabel="Payment method"
-                    value={bookType === "cash" ? "cash" : bankMethod}
-                    onChange={(method) => {
-                      if (method === "cash") {
-                        setBookType("cash");
-                      } else if (allowed.some((item) => item.value === "bank")) {
-                        setBankMethod(method as "transfer" | "card" | "cheque");
-                        setBookType("bank");
-                      }
-                      setFlowDirection(isPaymentMode ? "out" : "in");
+                  <PaymentMethodSelect
+                    method={bookType === "cash" ? "cash" : bankMethod}
+                    direction={flowDirection}
+                    allowedBooks={allowed.map(book => book.value)}
+                    onChange={(method, book) => {
+                      setBankMethod(method === "cash" ? "transfer" : method);
+                      setBookType(book);
                     }}
-                    options={[
-                      { value: "cash", label: "Cash · Cash Book" },
-                      ...(allowed.some((item) => item.value === "bank")
-                        ? [
-                            { value: "transfer", label: "Bank transfer · Bank Book" },
-                            { value: "card", label: "Card · Bank Book" },
-                            { value: "cheque", label: "Cheque · Bank Book" },
-                          ]
-                        : []),
-                    ]}
                   />
                 </div>
               )}
 
               <div className="grid gap-4 grid-cols-1 @xl/draft:grid-cols-2">
-                {params.get("book") && selected && !hasPaymentMethodMode ? (
+                {selected && (hasPaymentMethodMode || params.get("book")) ? (
                   <div>
                     <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">Accounting book</span>
                     <div className="flex h-10 items-center rounded-xl border border-[#dce6e0] bg-[#f6f9f7] px-3.5 text-sm font-semibold text-[#16261e]">
@@ -468,7 +454,7 @@ export default function NewTransactionPage() {
                         [
                           { id: "transfer", label: "Bank Transfer", icon: Building2 },
                           { id: "card", label: "Card Payment", icon: CreditCard },
-                          { id: "cheque", label: "Cheque", icon: FileCheck2 },
+                          ...(flowDirection === "out" ? [{ id: "cheque", label: "Cheque payment", icon: FileCheck2 }] : []),
                         ] as const
                       ).map((m) => {
                         const Icon = m.icon;
@@ -477,7 +463,7 @@ export default function NewTransactionPage() {
                           <button
                             key={m.id}
                             type="button"
-                            onClick={() => setBankMethod(m.id)}
+                            onClick={() => setBankMethod(m.id as "transfer" | "card" | "cheque")}
                             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
                               active
                                 ? "bg-white text-[#056b4b] shadow-sm"
@@ -628,7 +614,7 @@ export default function NewTransactionPage() {
                     <div className="inline-flex rounded-lg bg-[#edf3ef] p-0.5">
                       <button
                         type="button"
-                        onClick={() => setFlowDirection("in")}
+                        onClick={() => { setFlowDirection("in"); if (bankMethod === "cheque") setBankMethod("transfer"); }}
                         className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                           flowDirection === "in"
                             ? "bg-white text-[#07865e] shadow-xs"
@@ -677,7 +663,7 @@ export default function NewTransactionPage() {
                     placeholder="Select debit account..."
                     value={debitAccountId}
                     onChange={setDebitAccountId}
-                    options={accountOptions}
+                    options={bookType === "bank" && flowDirection === "in" ? bankAssetOptions : accountOptions}
                   />
                 </div>
                 <div>
@@ -694,7 +680,7 @@ export default function NewTransactionPage() {
                     placeholder="Select credit account..."
                     value={creditAccountId}
                     onChange={setCreditAccountId}
-                    options={accountOptions}
+                    options={bookType === "bank" && flowDirection === "out" ? bankAssetOptions : accountOptions}
                   />
                 </div>
               </div>
@@ -763,7 +749,11 @@ export default function NewTransactionPage() {
             </span>
           </div>
 
-          {hasDuplicateAccounts ? (
+          {bookType === "bank" && !hasRequiredBankAsset ? (
+            <div role="alert" className="rounded-xl border border-[#e4ebe7] bg-[#fafcfb] p-3 text-xs">
+              {bankAssetAccounts.length ? "Choose a bank asset account for this entry." : "No active bank account is available."} <Link href="/accounts" className="underline">Review accounts</Link>
+            </div>
+          ) : hasDuplicateAccounts ? (
             <div className="flex items-center gap-2 rounded-xl border border-[#f3c6cc] bg-[#fdf2f4] px-3 py-2.5 text-xs font-medium text-[#a32035]">
               <AlertCircle className="h-4 w-4 shrink-0" />
               Debit and credit accounts must be different.
@@ -786,7 +776,7 @@ export default function NewTransactionPage() {
               type="submit"
               variant="primary"
               disabled={
-                !bookType || createMutation.isPending || accountsQuery.isError || activeAccounts.length < 2
+                !bookType || createMutation.isPending || accountsQuery.isError || activeAccounts.length < 2 || !hasRequiredBankAsset
               }
             >
               {createMutation.isPending ? "Recording…" : "Record transaction"}

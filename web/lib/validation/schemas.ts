@@ -300,3 +300,11 @@ export const transactionDraftSchema = z.object({
 }).refine(entry => entry.debit_account_id !== entry.credit_account_id, {
   message: "Debit and credit accounts must be different.",
 });
+
+const chequeDateSchema=z.string().refine(value=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&!Number.isNaN(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value,"Choose a valid date");
+export const receiveChequeSchema=z.object({
+ invoice_id:z.string().uuid("Choose an issued invoice"),cheque_number:z.string().trim().min(1,"Enter the cheque number").max(100),bank_name:z.string().trim().min(1,"Enter the cheque's bank name").max(100),
+ amount:z.string().trim().refine(value=>/^\d{1,13}(\.\d{1,2})?$/.test(value)&&/[1-9]/.test(value),"Enter a positive amount with at most two decimals"),
+ received_date:chequeDateSchema.refine(value=>value<=colomboBusinessDate(),"Receipt cannot be future dated"),cheque_date:chequeDateSchema,notes:z.string().trim().max(500),
+});
+export const chequeActionSchema=z.object({date:chequeDateSchema.refine(value=>value<=colomboBusinessDate(),"Action cannot be future dated"),bank_account_id:z.string().optional(),reason:z.string().trim().max(500).optional()});

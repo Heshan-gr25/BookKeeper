@@ -173,6 +173,7 @@ export async function apiFetchBlob(path: string, init: ApiFetchInit = {}): Promi
 export function buildPageQuery(params?: PageQuery): string {
   if (!params) return "";
   const qs = new URLSearchParams();
+  if(params.invoice_id) qs.set("invoice_id",params.invoice_id);
   if(params.customer_id) qs.set("customer_id",params.customer_id);
   if(params.supplier_id) qs.set("supplier_id",params.supplier_id);
   if (params.limit !== undefined) qs.set("limit", String(params.limit));

@@ -15,6 +15,7 @@ const (
 
 // PageParams carries the shared limit/offset/search/status filters accepted by list endpoints.
 type PageParams struct {
+	InvoiceID  string
 	CustomerID string
 	SupplierID string
 	BookScope  string `json:"-"` // Set by the handler after role and permission checks.
@@ -50,6 +51,7 @@ func ParsePageParams(query url.Values) PageParams {
 		}
 	}
 
+	params.InvoiceID = strings.TrimSpace(query.Get("invoice_id"))
 	params.CustomerID = strings.TrimSpace(query.Get("customer_id"))
 	params.SupplierID = strings.TrimSpace(query.Get("supplier_id"))
 	params.Search = strings.TrimSpace(query.Get("search"))

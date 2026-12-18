@@ -142,6 +142,9 @@ func (r *InvoiceRepository) CreatePaymentRequest(ctx context.Context, payment *m
 	if audit == nil || payment == nil || payment.TenantID == uuid.Nil || payment.InvoiceID == uuid.Nil || payment.CreatedBy == uuid.Nil || !payment.Amount.IsPositive() || !payment.Amount.Round(2).Equal(payment.Amount) || payment.PaymentDate.IsZero() {
 		return models.ErrInvalidInvoice
 	}
+	if payment.PaymentMethod == "cheque" {
+		return chequeError("record incoming cheques in the cheque register; receivables settle on clearance")
+	}
 	if payment.ID == uuid.Nil {
 		payment.ID = uuid.New()
 	}
@@ -167,11 +170,11 @@ func (r *InvoiceRepository) CreatePaymentRequest(ctx context.Context, payment *m
 		if err := checkReceiptDateTx(ctx, tx, payment.TenantID, payment.PaymentDate.Format("2006-01-02"), payment.PaymentMethod == "cash"); err != nil {
 			return err
 		}
-		if invoiceStatus != "sent" && invoiceStatus != "partial" {
+		if invoiceStatus != "sent" && invoiceStatus != "partial" && invoiceStatus != "overdue" {
 			return ErrInvoiceNotOpen
 		}
-		var reserved decimal.Decimal
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(amount),0) FROM invoice_payment_requests WHERE tenant_id=$1 AND invoice_id=$2 AND status='pending'`, payment.TenantID, payment.InvoiceID).Scan(&reserved); err != nil {
+		reserved, err := reservedInvoiceAmountTx(ctx, tx, payment.TenantID, payment.InvoiceID)
+		if err != nil {
 			return err
 		}
 		if payment.Amount.GreaterThan(total.Sub(paid).Sub(reserved)) {
@@ -388,6 +391,9 @@ func (r *InvoiceRepository) FindByID(ctx context.Context, tenantID, id uuid.UUID
 // settleReceiptJournalTx applies or releases a linked payment reservation on the
 // only approved journal transition path. Ordinary journals have no linked request.
 func settleReceiptJournalTx(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, to models.JournalState) error {
+	if err := settleChequeJournalTx(ctx, tx, tenantID, id, to); err != nil {
+		return err
+	}
 	if err := billPaymentSettlementTx(ctx, tx, tenantID, id, to); err != nil {
 		return err
 	}
@@ -407,10 +413,33 @@ func settleReceiptJournalTx(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UU
 	if err != nil {
 		return err
 	}
+	if payment.PaymentMethod == "cheque" {
+		var linked bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cheques WHERE tenant_id=$1 AND payment_request_id=$2)`, tenantID, payment.ID).Scan(&linked); err != nil {
+			return err
+		}
+		if !linked {
+			return chequeError("cancel this legacy pending cheque receipt and receive it through the cheque register")
+		}
+	}
+	var journalDate string
+	if err := tx.QueryRow(ctx, `SELECT to_char(entry_date,'YYYY-MM-DD') FROM journal_entries WHERE tenant_id=$1 AND id=$2`, tenantID, id).Scan(&journalDate); err != nil {
+		return err
+	}
+	if journalDate != payment.PaymentDate.Format("2006-01-02") || journalDate > models.ColomboBusinessDate(time.Now()) {
+		return chequeError("receipt journal date must match the reserved payment date and cannot be future dated")
+	}
+	var dr, cr decimal.Decimal
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(amount) FILTER(WHERE debit_credit='debit'),0),COALESCE(SUM(amount) FILTER(WHERE debit_credit='credit'),0) FROM journal_line_items WHERE tenant_id=$1 AND journal_entry_id=$2`, tenantID, id).Scan(&dr, &cr); err != nil {
+		return err
+	}
+	if !dr.Equal(payment.Amount) || !cr.Equal(payment.Amount) {
+		return chequeError("receipt journal amount must match its reserved invoice payment")
+	}
 	if err := checkReceiptDateTx(ctx, tx, tenantID, payment.PaymentDate.Format("2006-01-02"), payment.PaymentMethod == "cash"); err != nil {
 		return err
 	}
-	tag, err := tx.Exec(ctx, `UPDATE invoices SET paid_amount=paid_amount+$3,status=CASE WHEN paid_amount+$3=total_amount THEN 'paid' ELSE 'partial' END,updated_at=NOW() WHERE tenant_id=$1 AND id=$2 AND status IN ('sent','partial') AND paid_amount+$3<=total_amount`, tenantID, payment.InvoiceID, payment.Amount)
+	tag, err := tx.Exec(ctx, `UPDATE invoices SET paid_amount=paid_amount+$3,status=CASE WHEN paid_amount+$3=total_amount THEN 'paid' ELSE 'partial' END,updated_at=NOW() WHERE tenant_id=$1 AND id=$2 AND status IN ('sent','partial','overdue') AND paid_amount+$3<=total_amount`, tenantID, payment.InvoiceID, payment.Amount)
 	if err != nil {
 		return err
 	}
@@ -448,6 +477,13 @@ func settleReceiptReversalTx(ctx context.Context, tx pgx.Tx, tenantID, id uuid.U
 	}
 	if exists {
 		return nil
+	}
+	var exact bool
+	if err := tx.QueryRow(ctx, `WITH original AS(SELECT l.account_id,SUM(CASE WHEN l.debit_credit='debit' THEN l.amount ELSE -l.amount END) net FROM journal_entries j JOIN journal_line_items l ON l.tenant_id=j.tenant_id AND l.journal_entry_id=j.reversal_of WHERE j.tenant_id=$1 AND j.id=$2 GROUP BY l.account_id),combined AS(SELECT account_id,net FROM original UNION ALL SELECT account_id,SUM(CASE WHEN debit_credit='debit' THEN amount ELSE -amount END) FROM journal_line_items WHERE tenant_id=$1 AND journal_entry_id=$2 GROUP BY account_id) SELECT NOT EXISTS(SELECT 1 FROM combined GROUP BY account_id HAVING SUM(net)<>0) AND (SELECT COALESCE(SUM(amount) FILTER(WHERE debit_credit='debit'),0)=$3 AND COALESCE(SUM(amount) FILTER(WHERE debit_credit='credit'),0)=$3 FROM journal_line_items WHERE tenant_id=$1 AND journal_entry_id=$2)`, tenantID, id, amount).Scan(&exact); err != nil {
+		return err
+	}
+	if !exact {
+		return chequeError("payment reversal must exactly reverse its original receipt")
 	}
 	if amount.GreaterThan(paid) || reversed.IsPositive() {
 		return errors.New("receipt reversal exceeds unreversed settlement")

@@ -85,6 +85,14 @@ func (r *JournalRepository) create(ctx context.Context, entry *models.JournalEnt
 // Shared by journal creation and atomic drawer opening with funding.
 func createJournalWithAuditTx(ctx context.Context, tx pgx.Tx, entry *models.JournalEntry, audit *models.AuditLog) error {
 	if entry.ReversalOf != nil {
+		var paymentReversal bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM invoice_payment_reversals WHERE tenant_id=$1 AND journal_entry_id=$2)`, entry.TenantID, *entry.ReversalOf).Scan(&paymentReversal); err != nil {
+			return err
+		}
+		if paymentReversal {
+			return chequeError("a payment dishonour/reversal cannot be reversed independently; re-present the cheque or record a new receipt")
+		}
+
 		var billAccrual bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM bills WHERE tenant_id=$1 AND accrual_journal_entry_id=$2)`, entry.TenantID, *entry.ReversalOf).Scan(&billAccrual); err != nil {
 			return err

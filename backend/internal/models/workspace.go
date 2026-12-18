@@ -39,19 +39,20 @@ type WorkspaceCustomer struct {
 
 // WorkspaceInvoice is a branch invoice with its derived outstanding balance.
 type WorkspaceInvoice struct {
-	CustomerID         uuid.UUID `json:"customer_id"`
-	InvoiceType        string    `json:"invoice_type"`
-	PendingAmount      string    `json:"pending_amount"`
-	AvailableToCollect string    `json:"available_to_collect"`
-	ID                 uuid.UUID `json:"id"`
-	InvoiceNumber      string    `json:"invoice_number"`
-	CustomerName       string    `json:"customer_name"`
-	InvoiceDate        string    `json:"invoice_date"`
-	DueDate            string    `json:"due_date"`
-	Status             string    `json:"status"`
-	TotalAmount        string    `json:"total_amount"`
-	PaidAmount         string    `json:"paid_amount"`
-	Outstanding        string    `json:"outstanding"`
+	PendingChequeAmount string    `json:"pending_cheque_amount"`
+	CustomerID          uuid.UUID `json:"customer_id"`
+	InvoiceType         string    `json:"invoice_type"`
+	PendingAmount       string    `json:"pending_amount"`
+	AvailableToCollect  string    `json:"available_to_collect"`
+	ID                  uuid.UUID `json:"id"`
+	InvoiceNumber       string    `json:"invoice_number"`
+	CustomerName        string    `json:"customer_name"`
+	InvoiceDate         string    `json:"invoice_date"`
+	DueDate             string    `json:"due_date"`
+	Status              string    `json:"status"`
+	TotalAmount         string    `json:"total_amount"`
+	PaidAmount          string    `json:"paid_amount"`
+	Outstanding         string    `json:"outstanding"`
 }
 
 // WorkspaceTransaction is a branch transaction batch linked to its journal state and book.
@@ -94,6 +95,7 @@ type UpdateAccountInput struct {
 
 // CreateTransactionInput records a double-entry book transaction (cash, sales, petty_cash, bank).
 type CreateTransactionInput struct {
+	RequestID       uuid.UUID `json:"request_id,omitempty"`
 	BookType        string    `json:"book_type"`
 	TransactionDate string    `json:"transaction_date"`
 	Reference       string    `json:"reference"`

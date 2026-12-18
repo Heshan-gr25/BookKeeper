@@ -83,6 +83,7 @@ export function StatusBadge({
   const normalized = status.toLowerCase();
   let tone = "bg-[#fef2f2] text-[#b91c1c] border-[#fecaca]";
   if (
+    normalized === "cleared" ||
     normalized === "active" ||
     normalized === "healthy" ||
     normalized === "success" ||
@@ -94,6 +95,10 @@ export function StatusBadge({
   ) {
     tone = "bg-[#eaf7f1] text-[#0b6e4f] border-[#ccebd9]";
   } else if (
+    normalized === "received" ||
+    normalized === "awaiting clearance" ||
+    normalized === "clearance awaiting posting" ||
+    normalized === "reversal awaiting posting" ||
     normalized === "past_due" ||
     normalized === "pending" ||
     normalized === "pending_approval" ||

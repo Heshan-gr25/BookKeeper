@@ -330,6 +330,7 @@ export function createWorkspaceJournal(
 }
 
 export type CreateTransactionPayload = {
+  request_id?: string;
   book_type: "cash" | "sales" | "petty_cash" | "bank";
   transaction_date: string;
   reference: string;

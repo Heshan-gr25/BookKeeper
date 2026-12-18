@@ -136,8 +136,11 @@ func (s *WorkspaceService) CreateTransaction(
 	if in.DebitAccountID == uuid.Nil || in.CreditAccountID == uuid.Nil || in.DebitAccountID == in.CreditAccountID {
 		return nil, ErrInvalidInput
 	}
+	if d, err := time.Parse("2006-01-02", in.TransactionDate); err != nil || d.Format("2006-01-02") != in.TransactionDate {
+		return nil, ErrInvalidInput
+	}
 	amt, err := decimal.NewFromString(in.Amount)
-	if err != nil || !amt.IsPositive() || !amt.Round(2).Equal(amt) {
+	if err != nil || !amt.IsPositive() || !amt.Round(2).Equal(amt) || amt.GreaterThan(decimal.RequireFromString("9999999999999.99")) {
 		return nil, ErrInvalidInput
 	}
 	in.Amount = amt.StringFixed(2)
