@@ -406,11 +406,11 @@ export function createWorkspaceInvoice(
   accessToken: string,
   payload: CreateInvoicePayload
 ) {
-  return postWorkspaceMutation(accessToken, "/api/v1/invoices", payload);
+  return postWorkspaceMutation<WorkspaceInvoiceItem>(accessToken, "/api/v1/invoices", payload);
 }
 
 export function sendWorkspaceInvoice(accessToken: string, invoiceId: string) {
-  return postWorkspaceMutation(accessToken, `/api/v1/invoices/${encodeURIComponent(invoiceId)}/send`);
+  return postWorkspaceMutation<WorkspaceInvoiceItem>(accessToken, `/api/v1/invoices/${encodeURIComponent(invoiceId)}/send`);
 }
 
 export function cancelWorkspaceInvoice(accessToken: string, invoiceId: string) {
