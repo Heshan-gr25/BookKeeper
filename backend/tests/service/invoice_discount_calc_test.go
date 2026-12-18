@@ -83,6 +83,67 @@ func TestComputeInvoiceTotalsInvoicePercentOnZeroNet(t *testing.T) {
 	}
 }
 
+func TestComputeInvoiceTotalsLineAmountDiscount(t *testing.T) {
+	in := models.CreateInvoiceInput{Lines: []models.CreateInvoiceLineInput{
+		{Description: "A", Quantity: "1", UnitPrice: "100.00", TaxRate: "15", DiscountType: "amount", DiscountAmount: "5.00"},
+	}}
+	got, err := service.ComputeInvoiceTotals(in, decimal.RequireFromString("5"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// gross 100.00, fixed 5.00 discount, net 95.00, tax 14.25; the effective
+	// percentage is reported back so the UI can render the toggle either way.
+	if got.Subtotal != "95.00" || got.DiscountAmount != "5.00" || got.DiscountPercent != "0.00" || got.TaxAmount != "14.25" || got.TotalAmount != "109.25" {
+		t.Fatalf("totals %+v", got)
+	}
+	if len(got.LineDiscountTypes) != 1 || got.LineDiscountTypes[0] != "amount" || got.LineDiscountPercents[0] != "5.00" {
+		t.Fatalf("line discounts %v / %v", got.LineDiscountTypes, got.LineDiscountPercents)
+	}
+}
+
+func TestComputeInvoiceTotalsInvoiceAmountDiscountDistribution(t *testing.T) {
+	in := models.CreateInvoiceInput{DiscountType: "amount", DiscountAmount: "15.00", Lines: []models.CreateInvoiceLineInput{
+		{Description: "A", Quantity: "1", UnitPrice: "100.00", TaxRate: "0"},
+		{Description: "B", Quantity: "1", UnitPrice: "100.00", TaxRate: "0"},
+		{Description: "C", Quantity: "1", UnitPrice: "100.00", TaxRate: "0"},
+	}}
+	got, err := service.ComputeInvoiceTotals(in, decimal.RequireFromString("100"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// S=300, fixed invoice discount 15.00 split 5/5/5; subtotal 285, no tax.
+	if got.DiscountType != "amount" || got.Subtotal != "285.00" || got.DiscountAmount != "15.00" || got.DiscountPercent != "5.00" || got.TotalAmount != "285.00" {
+		t.Fatalf("totals %+v", got)
+	}
+	sum := decimal.Zero
+	for _, l := range got.LineDiscounts {
+		sum = sum.Add(decimal.RequireFromString(l))
+	}
+	if !sum.Equal(decimal.RequireFromString("15.00")) {
+		t.Fatalf("line discounts %v do not sum to invoice discount", got.LineDiscounts)
+	}
+}
+
+// A fixed amount is capped through its effective percentage, so a discount that
+// is small in rupees but large relative to the goods is still rejected.
+func TestComputeInvoiceTotalsAmountOverCapRejected(t *testing.T) {
+	in := models.CreateInvoiceInput{Lines: []models.CreateInvoiceLineInput{
+		{Description: "A", Quantity: "1", UnitPrice: "100.00", DiscountType: "amount", DiscountAmount: "10.00"},
+	}}
+	if _, err := service.ComputeInvoiceTotals(in, decimal.RequireFromString("5")); !errors.Is(err, service.ErrDiscountExceedsCap) {
+		t.Fatalf("want ErrDiscountExceedsCap, got %v", err)
+	}
+}
+
+func TestComputeInvoiceTotalsAmountOverGrossRejected(t *testing.T) {
+	in := models.CreateInvoiceInput{Lines: []models.CreateInvoiceLineInput{
+		{Description: "A", Quantity: "1", UnitPrice: "100.00", DiscountType: "amount", DiscountAmount: "150.00"},
+	}}
+	if _, err := service.ComputeInvoiceTotals(in, decimal.RequireFromString("100")); !errors.Is(err, models.ErrInvalidInvoice) {
+		t.Fatalf("want ErrInvalidInvoice, got %v", err)
+	}
+}
+
 // The only line is fully discounted by its own line %, so S=0 and the invoice %
 // must short-circuit without dividing by zero; DiscountAmount equals the line discount.
 func TestComputeInvoiceTotalsInvoicePercentOnZeroSum(t *testing.T) {

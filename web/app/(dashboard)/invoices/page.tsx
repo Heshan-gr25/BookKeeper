@@ -7,7 +7,6 @@ import { useMemo, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import {
   useCancelWorkspaceInvoiceMutation,
-  useRecordWorkspaceInvoicePaymentMutation,
   useSendWorkspaceInvoiceMutation,
   useWorkspaceInvoices,
 } from "@/hooks/use-workspace-queries";
@@ -52,10 +51,8 @@ export default function InvoicesPage() {
 
   const sendMutation = useSendWorkspaceInvoiceMutation(accessToken);
   const cancelMutation = useCancelWorkspaceInvoiceMutation(accessToken);
-  const payMutation = useRecordWorkspaceInvoicePaymentMutation(accessToken);
 
-  const busy =
-    sendMutation.isPending || cancelMutation.isPending || payMutation.isPending;
+  const busy = sendMutation.isPending || cancelMutation.isPending;
 
   const runAction = async (okText: string, fn: () => Promise<unknown>) => {
     setFeedback(null);
@@ -86,10 +83,31 @@ export default function InvoicesPage() {
         ),
       },
       { accessorKey: "customer_name", header: "Customer" },
-      { accessorKey: "invoice_type", header: "Terms", cell: ({ row }) => row.original.invoice_type === "cash" ? "Due now" : "Credit" },
-      { accessorKey: "pending_amount", header: "Pending collections", align: "right", cell: ({ row }) => financialValue(row.original.pending_amount ?? "0") },
-      {accessorKey:"pending_cheque_amount",header:"Cheques pending",align:"right",cell:({row})=>financialValue(row.original.pending_cheque_amount??"0")},
-      {accessorKey:"discount_amount",header:"Discount",align:"right",cell:({row})=>financialValue(row.original.discount_amount??"0")},
+      {
+        accessorKey: "invoice_type",
+        header: "Terms",
+        cell: ({ row }) =>
+          row.original.invoice_type === "cash" ? "Due now" : "Credit",
+      },
+      {
+        accessorKey: "pending_amount",
+        header: "Pending collections",
+        align: "right",
+        cell: ({ row }) => financialValue(row.original.pending_amount ?? "0"),
+      },
+      {
+        accessorKey: "pending_cheque_amount",
+        header: "Cheques pending",
+        align: "right",
+        cell: ({ row }) =>
+          financialValue(row.original.pending_cheque_amount ?? "0"),
+      },
+      {
+        accessorKey: "discount_amount",
+        header: "Discount",
+        align: "right",
+        cell: ({ row }) => financialValue(row.original.discount_amount ?? "0"),
+      },
       { accessorKey: "invoice_date", header: "Invoice date" },
       {
         accessorKey: "due_date",
@@ -146,6 +164,14 @@ export default function InvoicesPage() {
           return (
             <div className="flex flex-wrap gap-1.5">
               {inv.status === "draft" && canWrite && (
+                <Link
+                  className="rounded-lg bg-[#07865e] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#056b4b]"
+                  href={`/invoices/${encodeURIComponent(inv.invoice_number)}/payment`}
+                >
+                  Continue to payment
+                </Link>
+              )}
+              {inv.status === "draft" && canWrite && (
                 <button
                   type="button"
                   disabled={busy}
@@ -155,21 +181,23 @@ export default function InvoicesPage() {
                       () => sendMutation.mutateAsync(inv.id),
                     )
                   }
-                  className="rounded-lg bg-[#07865e] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#056b4b] disabled:opacity-50"
+                  className="rounded-lg border border-[#d6e2dc] px-2.5 py-1 text-xs font-medium text-[#16261e] hover:bg-[#f5f8f6] disabled:opacity-50"
                 >
                   Send
                 </button>
               )}
               {inv.status !== "draft" && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => setPaymentInvoice(inv)}
-                    className="rounded-lg bg-[#16261e] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#243b30] disabled:opacity-50"
-                  >
-                    {canPay && (inv.status === "sent" || inv.status === "partial") ? "Record payment" : "View payments"}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setPaymentInvoice(inv)}
+                  className="rounded-lg bg-[#16261e] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#243b30] disabled:opacity-50"
+                >
+                  {canPay && (inv.status === "sent" || inv.status === "partial")
+                    ? "Record payment"
+                    : "View payments"}
+                </button>
+              )}
               {(inv.status === "draft" || inv.status === "sent") &&
                 canWrite && (
                   <button
@@ -266,24 +294,13 @@ export default function InvoicesPage() {
       {paymentInvoice && (
         <InvoiceCollectionDialog
           key={paymentInvoice.id}
-          invoice={query.data?.invoices.find((item) => item.id === paymentInvoice.id) ?? paymentInvoice}
-          pending={payMutation.isPending}
+          invoice={
+            query.data?.invoices.find(
+              (item) => item.id === paymentInvoice.id,
+            ) ?? paymentInvoice
+          }
           canCollect={canPay}
           onClose={() => setPaymentInvoice(null)}
-          onSubmit={async (payload) => {
-            try {
-              const result = await payMutation.mutateAsync({ invoiceId: paymentInvoice.id, ...payload });
-              setFeedback({
-                kind: "ok",
-                text: `Receipt submitted for ${paymentInvoice.invoice_number}; payment is confirmed after posting.`,
-              });
-              return result;
-            } catch (err) {
-              throw err instanceof Error
-                ? err
-                : new Error("Could not record payment.");
-            }
-          }}
         />
       )}
     </div>

@@ -191,11 +191,21 @@ export function taxPercentDecimal(value: string): string | null {
   return `${basisPoints.slice(0, -2)}.${basisPoints.slice(-2)}`;
 }
 
+export type InvoiceDiscountType = "percent" | "amount";
+
 export type InvoiceLineTotalsInput = {
   quantity: string;
   unit_price: string;
   tax_rate: string;
+  discount_type: InvoiceDiscountType;
   discount_percent: string;
+  discount_amount: string;
+};
+
+export type InvoiceDiscountInput = {
+  discount_type: InvoiceDiscountType;
+  discount_percent: string;
+  discount_amount: string;
 };
 
 export type InvoiceTotalsResult = {
@@ -204,6 +214,7 @@ export type InvoiceTotalsResult = {
   taxCents: string;
   totalCents: string;
   lineDiscountCents: string[];
+  lineNetCents: string[];
 };
 
 // Integer long division rounded half-up, matching decimal.Div(...).Round(2) in cents.
@@ -231,19 +242,33 @@ export function centsDivideRound(numerator: string, denominator: string): string
   return quotient;
 }
 
+// Mirror of service.resolveDiscount: a fixed amount is read straight from cents
+// (never above the base), a percentage is applied to the base and rounded.
+function resolveDiscountCents(
+  input: { discount_type: InvoiceDiscountType; discount_percent: string; discount_amount: string },
+  baseCents: string,
+): string {
+  if (centsCompare(baseCents, "0") <= 0) return "0";
+  if (input.discount_type === "amount") {
+    const amount = decimalToCents(input.discount_amount);
+    return centsCompare(amount, baseCents) > 0 ? baseCents : amount;
+  }
+  const basisPoints = taxPercentToBasisPoints(input.discount_percent) ?? "0";
+  return centsForTax(baseCents, basisPoints);
+}
+
 // Mirror of service.ComputeInvoiceTotals in integer cents: gross -> line discount ->
 // netAfterLine -> S -> invoice discount -> proportional distribution (last line
-// absorbs the residue) -> finalNet -> tax on the discounted net.
+// absorbs the residue) -> finalNet -> tax on the discounted net. Discounts may be
+// entered as a percentage or a fixed LKR amount at either level.
 export function computeInvoiceTotalsCents(
   lines: InvoiceLineTotalsInput[],
-  invoiceDiscountPercent: string,
+  invoiceDiscount: InvoiceDiscountInput,
 ): InvoiceTotalsResult {
   const gross = lines.map((l) => centsMultiply(decimalToCents(l.unit_price), /^\d+$/.test(l.quantity) ? l.quantity : "0"));
-  const lineBp = lines.map((l) => taxPercentToBasisPoints(l.discount_percent) ?? "0");
-  const net = gross.map((g, i) => centsSubtract(g, centsForTax(g, lineBp[i])));
+  const net = gross.map((g, i) => centsSubtract(g, resolveDiscountCents(lines[i], g)));
   const sum = net.reduce((acc, n) => centsAdd(acc, n), "0");
-  const invoiceBp = taxPercentToBasisPoints(invoiceDiscountPercent) ?? "0";
-  const invoiceDisc = centsCompare(sum, "0") > 0 ? centsForTax(sum, invoiceBp) : "0";
+  const invoiceDisc = resolveDiscountCents(invoiceDiscount, sum);
   const shares = net.map(() => "0");
   if (centsCompare(invoiceDisc, "0") > 0 && centsCompare(sum, "0") > 0) {
     let assigned = "0";
@@ -261,12 +286,14 @@ export function computeInvoiceTotalsCents(
   let subtotal = "0";
   let tax = "0";
   let discount = "0";
+  const lineNet = lines.map(() => "0");
   const lineDiscount = lines.map((_, i) => {
     const finalNet = centsSubtract(net[i], shares[i]);
     const rateBp = taxPercentToBasisPoints(lines[i].tax_rate) ?? "0";
     subtotal = centsAdd(subtotal, finalNet);
     tax = centsAdd(tax, centsForTax(finalNet, rateBp));
     discount = centsAdd(discount, centsSubtract(gross[i], finalNet));
+    lineNet[i] = finalNet;
     return centsSubtract(gross[i], finalNet);
   });
   return {
@@ -275,6 +302,7 @@ export function computeInvoiceTotalsCents(
     taxCents: tax,
     totalCents: centsAdd(subtotal, tax),
     lineDiscountCents: lineDiscount,
+    lineNetCents: lineNet,
   };
 }
 
