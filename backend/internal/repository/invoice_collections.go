@@ -35,14 +35,14 @@ func (r *WorkspaceRepository) ListInvoiceCollections(ctx context.Context, tenant
 		if err := tx.QueryRow(ctx, collectionRowsSQL+`SELECT COUNT(*) FROM receipt_rows q`+filter, args...).Scan(&total); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, collectionRowsSQL+`SELECT q.id::text,q.journal_entry_id::text,to_char(q.payment_date,'YYYY-MM-DD'),q.amount::text,q.payment_method,q.reference,q.notes,q.status,q.journal_state FROM receipt_rows q`+filter+` ORDER BY q.payment_date DESC,q.id DESC`+paginateClause(len(args)), paginateArgs(args, params)...)
+		rows, err := tx.Query(ctx, collectionRowsSQL+`SELECT q.id::text,q.journal_entry_id::text,to_char(q.payment_date,'YYYY-MM-DD'),q.amount::text,q.payment_method,q.reference,q.notes,q.status,q.journal_state,COALESCE((SELECT jsonb_agg(jsonb_build_object('payment_method', t.method, 'amount', t.amount::text, 'reference', t.reference) ORDER BY t.sort_order) FROM invoice_payment_tenders t WHERE t.tenant_id=q.tenant_id AND t.payment_request_id=q.id), '[]'::jsonb) FROM receipt_rows q`+filter+` ORDER BY q.payment_date DESC,q.id DESC`+paginateClause(len(args)), paginateArgs(args, params)...)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var item models.InvoiceCollection
-			if err := rows.Scan(&item.ID, &item.JournalEntryID, &item.PaymentDate, &item.Amount, &item.PaymentMethod, &item.Reference, &item.Notes, &item.Status, &item.JournalState); err != nil {
+			if err := rows.Scan(&item.ID, &item.JournalEntryID, &item.PaymentDate, &item.Amount, &item.PaymentMethod, &item.Reference, &item.Notes, &item.Status, &item.JournalState, &item.Tenders); err != nil {
 				return err
 			}
 			rowsOut = append(rowsOut, item)
