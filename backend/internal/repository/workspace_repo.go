@@ -2245,7 +2245,7 @@ func (r *WorkspaceRepository) SubmitDailyClose(
 			return err
 		}
 		var pendingReceipts bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM invoice_payment_requests p JOIN journal_entries j ON j.id=p.journal_entry_id AND j.tenant_id=p.tenant_id WHERE p.tenant_id=$1 AND p.payment_method='cash' AND p.status='pending' AND p.payment_date=$2::date AND j.state<>'cancelled')`, tenantID, in.CloseDate).Scan(&pendingReceipts); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM invoice_payment_requests p JOIN journal_entries j ON j.id=p.journal_entry_id AND j.tenant_id=p.tenant_id JOIN invoice_payment_tenders t ON t.tenant_id=p.tenant_id AND t.payment_request_id=p.id WHERE p.tenant_id=$1 AND t.method='cash' AND p.status='pending' AND p.payment_date=$2::date AND j.state<>'cancelled')`, tenantID, in.CloseDate).Scan(&pendingReceipts); err != nil {
 			return err
 		}
 		if pendingReceipts {
