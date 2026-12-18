@@ -633,11 +633,17 @@ func appendSubscriptionAuditTx(ctx context.Context, tx pgx.Tx, tenantID uuid.UUI
 
 // ListAllFirmSubscriptions returns all firm tenants left-joined with their subscription and pending receipt counts.
 func (r *SubscriptionRepository) ListAllFirmSubscriptions(ctx context.Context) ([]*models.AdminSubscriptionSummary, error) {
-	rows, err := r.db.Pool.Query(ctx, `
+	tx, err := r.db.BeginIdentityTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	rows, err := tx.Query(ctx, `
 		SELECT
 			t.id,
 			t.name,
-			t.domain,
+			COALESCE(t.domain, ''),
 			t.status,
 			s.id,
 			COALESCE(s.plan, 'unassigned'),
@@ -678,7 +684,14 @@ func (r *SubscriptionRepository) ListAllFirmSubscriptions(ctx context.Context) (
 		}
 		result = append(result, item)
 	}
-	return result, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 // RecordReceiptOwnership stores immutable tenant ownership for an uploaded receipt filename.
