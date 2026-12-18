@@ -291,6 +291,7 @@ export interface WorkspaceInvoiceItem {
   invoice_type?: "cash" | "credit";
   pending_amount?: string;
  pending_cheque_amount?: string;
+  discount_amount?: string;
   available_to_collect?: string;
   id: string;
   invoice_number: string;

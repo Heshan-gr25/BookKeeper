@@ -33,6 +33,7 @@
 | **Database Migrations** | `backend-structure.md` mentions SQL files + Goose | Embedded migrations (`//go:embed migrations/*.sql`) auto-applied via **Goose v3** on startup (`001`, `002`, `004`, `005`, `006`) | Zero manual CLI step for developers on local boot. |
 | **Request Body DoS Protection** | Not explicitly specified in `backend-structure.md` | Added 1 MiB `http.MaxBytesReader` cap in `handler.DecodeJSON` | Prevents memory exhaustion from oversized JSON payloads. |
 | **Go Test Directory Layout** | Standard Go puts `*_test.go` next to source files | Placed all backend unit tests in **`backend/tests/`** (black-box `*_test` packages) | Matches team repository convention documented in `AGENTS.md`. |
+| **Invoice Discount Percentages & Governance Cap** | `max_discount_percent` exists on the governance policy (default `5.00`, exposed in Settings) but was never enforced; the live create path (`POST /api/v1/invoices`) taxed the undiscounted gross, while the legacy `Invoice.ValidateDraft` validator taxes the discounted net | Per-line and invoice-wide percentage discounts are now applied on invoice creation. The governance **`max_discount_percent` is enforced**: a line or invoice discount above the cap is rejected with **`400 Bad Request`** naming the cap (not routed to approval). The live create path now **computes VAT on the discounted net**, matching `Invoice.ValidateDraft`. | Resolves the gross-vs-discounted-net gap and honours an existing policy setting that had no effect. |
 
 ---
 
