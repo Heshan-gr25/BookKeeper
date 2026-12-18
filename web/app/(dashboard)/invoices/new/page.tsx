@@ -37,9 +37,29 @@ type DraftInvoiceLine = {
   discount_percent: string;
 };
 
+type InvoiceTerm = "cash" | "credit";
+
+const PAYMENT_TERMS: ReadonlyArray<{
+  value: InvoiceTerm;
+  label: string;
+  helper: string;
+}> = [
+  {
+    value: "credit",
+    label: "Credit — pay later",
+    helper:
+      "The customer pays after a credit period. Choose a due date below.",
+  },
+  {
+    value: "cash",
+    label: "Cash — due now",
+    helper: "Payment is due on the issue date, so the due date is locked to today.",
+  },
+];
+
 export default function NewInvoicePage() {
   const router = useRouter();
-  const { accessToken, user } = useWorkspaceSession();
+  const { accessToken, user, tenant } = useWorkspaceSession();
   const canWrite = canEnterInvoices(user?.permissions);
   const subscription = useWorkspaceSubscription(accessToken);
   const access = getWorkspaceAccessState(
@@ -48,7 +68,7 @@ export default function NewInvoicePage() {
     subscription.isPending,
   );
 
-  const [invoiceType, setInvoiceType] = useState<"cash" | "credit">("credit");
+  const [invoiceType, setInvoiceType] = useState<InvoiceTerm>("credit");
   const [customerId, setCustomerId] = useState("");
   const [issuedAt] = useState(() => new Date());
   const todayIso = colomboBusinessDate(issuedAt);
@@ -90,6 +110,9 @@ export default function NewInvoicePage() {
   const activeCustomers = (customersQuery.data?.customers ?? []).filter(
     (c) => c.is_active,
   );
+  const selectedCustomer = activeCustomers.find((c) => c.id === customerId);
+  const activeTerm =
+    PAYMENT_TERMS.find((term) => term.value === invoiceType) ?? PAYMENT_TERMS[0];
 
   const totals = computeInvoiceTotalsCents(
     lines.map((line) => ({
@@ -211,7 +234,7 @@ export default function NewInvoicePage() {
     <div className="@container/invoice mx-auto min-w-0 max-w-5xl [overflow-wrap:anywhere] [&_input]:min-h-11 [&_input]:min-w-0 [&_input]:scroll-mb-24 [&_.bk-select-trigger]:min-h-11! [&_.bk-select-menu]:min-w-full! [&_.bk-select-menu]:w-full! [&_.bk-select-option-label]:whitespace-normal! space-y-5 pb-24 md:pb-8">
       <PageHeader
         title="New invoice"
-        subtitle="Create a customer invoice with line items, tax calculations, and payment terms."
+        subtitle="Choose the customer, set the payment terms, then add the items you are billing. Invoice number and issued time are assigned and locked by the server."
         backHref="/invoices"
         backLabel="Back to Invoices"
       />
@@ -239,114 +262,201 @@ export default function NewInvoicePage() {
         />
       ) : (
       <form onSubmit={handleSubmit} className="space-y-5">
-        <Card className="space-y-4">
-          <h2 className="text-sm font-bold">Invoice details</h2>
-          <p className="text-xs text-[#6b7d73]">
-            Invoice number and issued timestamp are automatically assigned and locked by the server for audit integrity.
-          </p>
-          {customersQuery.isError && (
-            <div role="alert" className="text-sm">
-              Could not load customers.{" "}
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => void customersQuery.refetch()}
-              >
-                Retry
-              </Button>
-            </div>
-          )}
-          <div className="space-y-2">
-            <span className="text-xs font-semibold">Payment terms</span>
-            <CustomSelect ariaLabel="Payment terms" variant="form" value={invoiceType} onChange={(value) => setInvoiceType(value as "cash" | "credit")} options={[{ value: "credit", label: "Credit ? Pay later" }, { value: "cash", label: "Cash ? Payment due now" }]} />
-            <p className="text-xs text-[#6b7d73]">Create the invoice, send it, then record the amount actually collected from Invoices. Payment is confirmed when its receipt is posted.</p>
+        <Card className="space-y-5">
+          <div>
+            <h2 className="text-sm font-bold text-[#16261e]">Invoice details</h2>
+            <p className="mt-1 text-xs text-[#6b7d73]">
+              Issued by{" "}
+              <span className="font-semibold text-[#4a5c53]">
+                {tenant?.name ?? "this branch"}
+              </span>
+              . This invoice is billed to the customer below.
+            </p>
           </div>
-          <div className="grid gap-4 @lg/invoice:grid-cols-2">
-            <div className="sm:col-span-2 lg:col-span-1">
-              <label className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
-                Customer *
-              </label>
-              <CustomSelect
-                ariaLabel="Customer"
-                variant="form"
-                value={customerId}
-                onChange={setCustomerId}
-                options={[
-                  { value: "", label: "Select customer..." },
-                  ...activeCustomers.map((c) => ({
-                    value: c.id,
-                    label: `${c.code} · ${c.name}`,
-                  })),
-                ]}
-              />
-            </div>
-            <div>
-              <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
-                Invoice #
-              </span>
-              <div className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-[#e3ece7] bg-[#f5f8f6] px-3.5 text-xs text-[#4a5c53]">
-                <span className="font-mono font-semibold text-[#16261e]">
-                  {nextInvoiceQuery.data?.next_number ?? "Loading..."}
-                </span>
-                <span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[10px] font-semibold text-[#056b4b] shadow-xs">
-                  <Lock className="h-3 w-3" />
-                  Auto
-                </span>
-              </div>
-            </div>
-            <div>
-              <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
-                Issued date &amp; time
-              </span>
-              <div className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-[#e3ece7] bg-[#f5f8f6] px-3.5 text-xs text-[#4a5c53]">
-                <span className="font-mono font-semibold text-[#16261e]">
-                  {formattedIssuedAt}
-                </span>
-                <span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[10px] font-semibold text-[#5c6f64] shadow-xs">
-                  <Lock className="h-3 w-3" />
-                  Locked
-                </span>
-              </div>
-            </div>
-            <div>
-              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+
+          <div className="grid gap-6 @3xl/invoice:grid-cols-2">
+            <section className="space-y-3">
+              <h3 className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-[#5c6f64]">
+                Bill to
+              </h3>
+              <div>
                 <label
-                  className="text-xs font-semibold text-[#4a5c53]"
-                  htmlFor="dueDate"
+                  className="mb-1.5 block text-xs font-semibold text-[#4a5c53]"
+                  htmlFor="customerId"
                 >
-                  Due date *
+                  Customer *
                 </label>
-                <div className="flex flex-wrap gap-1">
-                  {(
-                    [
-                      [0, "Today"],
-                      [15, "Net 15"],
-                      [30, "Net 30"],
-                      [60, "Net 60"],
-                    ] as const
-                  ).map(([days, label]) => (
-                    <button
-                      key={days}
-                      type="button"
-                      disabled={invoiceType === "cash"}
-                      onClick={() => setDueDays(days)}
-                      className="rounded-md border border-[#d6e2dc] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#4a5c53] transition-colors hover:border-[#07865e] hover:text-[#056b4b]"
-                    >
-                      {label}
-                    </button>
-                  ))}
+                <CustomSelect
+                  ariaLabel="Customer"
+                  variant="form"
+                  value={customerId}
+                  onChange={setCustomerId}
+                  options={[
+                    { value: "", label: "Select customer..." },
+                    ...activeCustomers.map((c) => ({
+                      value: c.id,
+                      label: `${c.code} · ${c.name}`,
+                    })),
+                  ]}
+                />
+              </div>
+              {selectedCustomer ? (
+                <dl className="space-y-1.5 rounded-xl border border-[#e8efeb] bg-[#fafcfb] p-3.5 text-xs">
+                  <div className="flex items-center justify-between gap-3">
+                    <dt className="text-[#6b7d73]">Code</dt>
+                    <dd className="font-mono font-semibold text-[#16261e]">
+                      {selectedCustomer.code}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <dt className="text-[#6b7d73]">Email</dt>
+                    <dd className="min-w-0 truncate text-right font-medium text-[#16261e]">
+                      {selectedCustomer.email || "—"}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <dt className="text-[#6b7d73]">Phone</dt>
+                    <dd className="text-right font-medium text-[#16261e]">
+                      {selectedCustomer.phone || "—"}
+                    </dd>
+                  </div>
+                  {selectedCustomer.credit_limit ? (
+                    <div className="flex items-center justify-between gap-3">
+                      <dt className="text-[#6b7d73]">Credit limit</dt>
+                      <dd className="font-mono font-semibold text-[#16261e]">
+                        {financialValue(selectedCustomer.credit_limit)}
+                      </dd>
+                    </div>
+                  ) : null}
+                </dl>
+              ) : (
+                <p className="rounded-xl border border-dashed border-[#dce5e0] bg-[#fbfcfb] px-3.5 py-3 text-xs text-[#6b7d73]">
+                  Select the customer this invoice is billed to.
+                </p>
+              )}
+              {customersQuery.isError && (
+                <div role="alert" className="text-sm">
+                  Could not load customers.{" "}
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => void customersQuery.refetch()}
+                  >
+                    Retry
+                  </Button>
+                </div>
+              )}
+            </section>
+
+            <section className="space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
+                    Invoice #
+                  </span>
+                  <div className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-[#e3ece7] bg-[#f5f8f6] px-3.5 text-xs text-[#4a5c53]">
+                    <span className="font-mono font-semibold text-[#16261e]">
+                      {nextInvoiceQuery.data?.next_number ?? "Loading..."}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[10px] font-semibold text-[#056b4b] shadow-xs">
+                      <Lock className="h-3 w-3" />
+                      Auto
+                    </span>
+                  </div>
+                </div>
+                <div>
+                  <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
+                    Issued
+                  </span>
+                  <div className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-[#e3ece7] bg-[#f5f8f6] px-3.5 text-xs text-[#4a5c53]">
+                    <span className="font-mono font-semibold text-[#16261e]">
+                      {formattedIssuedAt}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[10px] font-semibold text-[#5c6f64] shadow-xs">
+                      <Lock className="h-3 w-3" />
+                      Locked
+                    </span>
+                  </div>
                 </div>
               </div>
-              <Input
-                id="dueDate"
-                type="date"
-                required
-                min={todayIso}
-                disabled={invoiceType === "cash"}
-                value={invoiceType === "cash" ? todayIso : dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
-              />
-            </div>
+
+              <div>
+                <span className="mb-1.5 block text-xs font-semibold text-[#4a5c53]">
+                  Payment terms
+                </span>
+                <div
+                  className="flex w-full rounded-xl border border-[#dce5e0] bg-[#f5f8f6] p-0.5"
+                  role="radiogroup"
+                  aria-label="Payment terms"
+                >
+                  {PAYMENT_TERMS.map((term) => {
+                    const active = term.value === invoiceType;
+                    return (
+                      <button
+                        key={term.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => setInvoiceType(term.value)}
+                        className={`flex-1 rounded-[10px] px-3 py-2 text-xs font-semibold transition-colors ${
+                          active
+                            ? "bg-white text-[#056b4b] shadow-xs"
+                            : "text-[#5c6f64] hover:text-[#16261e]"
+                        }`}
+                      >
+                        {term.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="mt-1.5 text-xs text-[#6b7d73]">{activeTerm.helper}</p>
+              </div>
+
+              <div>
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    className="text-xs font-semibold text-[#4a5c53]"
+                    htmlFor="dueDate"
+                  >
+                    Due date *
+                  </label>
+                  <div className="flex flex-wrap gap-1">
+                    {(
+                      [
+                        [0, "Today"],
+                        [15, "Net 15"],
+                        [30, "Net 30"],
+                        [60, "Net 60"],
+                      ] as const
+                    ).map(([days, label]) => (
+                      <button
+                        key={days}
+                        type="button"
+                        disabled={invoiceType === "cash"}
+                        onClick={() => setDueDays(days)}
+                        className="rounded-md border border-[#d6e2dc] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#4a5c53] transition-colors hover:border-[#07865e] hover:text-[#056b4b] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <Input
+                  id="dueDate"
+                  type="date"
+                  required
+                  min={todayIso}
+                  disabled={invoiceType === "cash"}
+                  value={invoiceType === "cash" ? todayIso : dueDate}
+                  onChange={(e) => setDueDate(e.target.value)}
+                />
+                <p className="mt-1.5 text-xs text-[#6b7d73]">
+                  {invoiceType === "cash"
+                    ? "Cash invoices fall due on the issue date."
+                    : "Send the draft to the customer, then record the amount actually collected from the Invoices list."}
+                </p>
+              </div>
+            </section>
           </div>
         </Card>
 
@@ -550,62 +660,65 @@ export default function NewInvoicePage() {
             ))}
           </div>
 
-          <h3 className="text-sm font-semibold">Draft totals</h3>
-          <div className="flex flex-col items-end gap-1.5 rounded-xl border border-[#e4ebe7] bg-[#f5f8f6] px-4 py-3 text-xs">
-            <div className="flex w-full max-w-[260px] items-center justify-between gap-3 text-[#5c6f64]">
-              <label htmlFor="invoice-discount-percent">Invoice discount %</label>
-              <Input
-                id="invoice-discount-percent"
-                aria-label="Invoice discount %"
-                type="number"
-                inputMode="decimal"
-                step="0.01"
-                min="0"
-                max="100"
-                placeholder="0"
-                value={invoiceDiscountPercent}
-                onChange={(e) => setInvoiceDiscountPercent(e.target.value)}
-                className="w-24 text-right tabular-nums"
-              />
-            </div>
-            <div className="flex flex-wrap gap-x-3 w-full max-w-[260px] tabular-nums justify-between text-[#5c6f64]">
-              <span>Subtotal</span>
-              <span className="font-mono font-semibold text-[#16261e]">
-                {financialValue(
-                  centsToDecimal(centsAdd(totals.subtotalCents, totals.discountCents)),
-                )}
-              </span>
-            </div>
-            {totals.discountCents !== "0" && (
-              <>
-                <div className="flex flex-wrap gap-x-3 w-full max-w-[260px] tabular-nums justify-between text-[#5c6f64]">
-                  <span>Discount</span>
-                  <span className="font-mono font-semibold text-[#a32035]">
-                    -{financialValue(centsToDecimal(totals.discountCents))}
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-x-3 w-full max-w-[260px] tabular-nums justify-between text-[#5c6f64]">
-                  <span>Subtotal (after discount)</span>
-                  <span className="font-mono font-semibold text-[#16261e]">
-                    {financialValue(centsToDecimal(totals.subtotalCents))}
-                  </span>
-                </div>
-              </>
-            )}
-            <div className="flex flex-wrap gap-x-3 w-full max-w-[260px] tabular-nums justify-between text-[#5c6f64]">
-              <span>Tax</span>
-              <span className="font-mono font-semibold text-[#16261e]">
-                {financialValue(centsToDecimal(totals.taxCents))}
-              </span>
-            </div>
-            <div className="mt-1 flex flex-wrap gap-x-3 w-full max-w-[260px] tabular-nums justify-between border-t border-[#d6e2dc] pt-1.5 text-sm font-bold text-[#16261e]">
-              <span className="inline-flex items-center gap-1.5">
-                <Receipt className="h-4 w-4 text-[#07865e]" />
-                Total
-              </span>
-              <span className="font-mono text-[#056b4b]">
-                {financialValue(centsToDecimal(totals.totalCents))}
-              </span>
+          <div className="flex justify-end border-t border-[#e8efeb] pt-4">
+            <div className="w-full max-w-sm space-y-1.5 rounded-xl border border-[#e4ebe7] bg-[#f5f8f6] px-4 py-3.5 text-xs">
+              <div className="flex items-center justify-between gap-3 text-[#5c6f64]">
+                <label htmlFor="invoice-discount-percent">
+                  Invoice discount %
+                </label>
+                <Input
+                  id="invoice-discount-percent"
+                  aria-label="Invoice discount %"
+                  type="number"
+                  inputMode="decimal"
+                  step="0.01"
+                  min="0"
+                  max="100"
+                  placeholder="0"
+                  value={invoiceDiscountPercent}
+                  onChange={(e) => setInvoiceDiscountPercent(e.target.value)}
+                  className="w-24 text-right tabular-nums"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3 tabular-nums text-[#5c6f64]">
+                <span>Subtotal</span>
+                <span className="font-mono font-semibold text-[#16261e]">
+                  {financialValue(
+                    centsToDecimal(centsAdd(totals.subtotalCents, totals.discountCents)),
+                  )}
+                </span>
+              </div>
+              {totals.discountCents !== "0" && (
+                <>
+                  <div className="flex items-center justify-between gap-3 tabular-nums text-[#5c6f64]">
+                    <span>Discount</span>
+                    <span className="font-mono font-semibold text-[#a32035]">
+                      -{financialValue(centsToDecimal(totals.discountCents))}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 tabular-nums text-[#5c6f64]">
+                    <span>Subtotal (after discount)</span>
+                    <span className="font-mono font-semibold text-[#16261e]">
+                      {financialValue(centsToDecimal(totals.subtotalCents))}
+                    </span>
+                  </div>
+                </>
+              )}
+              <div className="flex items-center justify-between gap-3 tabular-nums text-[#5c6f64]">
+                <span>Tax</span>
+                <span className="font-mono font-semibold text-[#16261e]">
+                  {financialValue(centsToDecimal(totals.taxCents))}
+                </span>
+              </div>
+              <div className="mt-1 flex items-center justify-between gap-3 border-t border-[#d6e2dc] pt-1.5 tabular-nums text-sm font-bold text-[#16261e]">
+                <span className="inline-flex items-center gap-1.5">
+                  <Receipt className="h-4 w-4 text-[#07865e]" />
+                  Total
+                </span>
+                <span className="font-mono text-[#056b4b]">
+                  {financialValue(centsToDecimal(totals.totalCents))}
+                </span>
+              </div>
             </div>
           </div>
 
