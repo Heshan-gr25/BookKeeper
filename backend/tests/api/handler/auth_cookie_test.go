@@ -3,6 +3,7 @@ package handler_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -223,6 +224,128 @@ func TestLoginAndRefreshUseScopeSpecificHttpOnlyCookies(t *testing.T) {
 	}
 	if _, exists := refreshResponse["refresh_token"]; exists {
 		t.Fatal("refresh response exposed the rotated refresh token")
+	}
+}
+
+// TestForgotPasswordDevFallbackWhenDeliveryFails covers the manual-token fallback: a failed email
+// delivery only exposes the raw reset token when APP_ENV=development, and the token it returns is a
+// working, single-use reset token.
+func TestForgotPasswordDevFallbackWhenDeliveryFails(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	db, err := database.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect test database: %v", err)
+	}
+	t.Cleanup(db.Close)
+	if err := db.RunMigrations(ctx); err != nil {
+		t.Fatalf("run test database migrations: %v", err)
+	}
+
+	tenantID, userID := uuid.New(), uuid.New()
+	password := "Cookie-Test-Password-2026!"
+	newPassword := "Manual-Fallback-2026!"
+	email := "fallback-" + userID.String() + "@example.test"
+	domain := "fallback-" + tenantID.String()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := db.Pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID); err != nil {
+			t.Errorf("clean up auth user: %v", err)
+		}
+		if _, err := db.Pool.Exec(ctx, "DELETE FROM tenants WHERE id = $1", tenantID); err != nil {
+			t.Errorf("clean up auth tenant: %v", err)
+		}
+	})
+
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO tenants (id, type, name, domain, status)
+		VALUES ($1, 'firm', 'Fallback Test Firm', $2, 'active')
+	`, tenantID, domain); err != nil {
+		t.Fatalf("create tenant fixture: %v", err)
+	}
+	passwordHash, err := utils.HashPassword(password)
+	if err != nil {
+		t.Fatalf("hash fixture password: %v", err)
+	}
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO users (id, tenant_id, email, password_hash, role, status)
+		VALUES ($1, $2, $3, $4, $5, 'active')
+	`, userID, tenantID, email, passwordHash, models.RoleFirmAdmin); err != nil {
+		t.Fatalf("create user fixture: %v", err)
+	}
+
+	authRepo := repository.NewAuthRepository(db)
+	jwtManager, err := utils.NewJWTManager("", "", 15*time.Minute)
+	if err != nil {
+		t.Fatalf("create JWT manager: %v", err)
+	}
+
+	t.Setenv("SMTP_HOST", "smtp.resend.com")
+	t.Setenv("SMTP_USER", "resend")
+	t.Setenv("SMTP_PASSWORD", "fake")
+	t.Setenv("SMTP_FROM", "noreply@example.test")
+	t.Setenv("PUBLIC_WEB_URL", "https://app.example.test")
+	original := http.DefaultTransport
+	defer func() { http.DefaultTransport = original }()
+	http.DefaultTransport = resetTransport(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("simulated tls interception")
+	})
+
+	body := `{"tenant_domain":"` + domain + `","email":"` + email + `"}`
+
+	// A non-development environment must never disclose the token, even when delivery fails.
+	prodRec := httptest.NewRecorder()
+	handler.NewAuthHandler(service.NewAuthService(authRepo, jwtManager, nil, 30, "production")).
+		ForgotPassword(prodRec, httptest.NewRequest(http.MethodPost, "/api/v1/auth/forgot-password", strings.NewReader(body)))
+	if prodRec.Code != http.StatusOK || strings.Contains(prodRec.Body.String(), "token") {
+		t.Fatalf("production forgot-password disclosed the reset token: %d %s", prodRec.Code, prodRec.Body.String())
+	}
+
+	// Development falls back to returning the raw token so the flow can finish without email.
+	devRec := httptest.NewRecorder()
+	handler.NewAuthHandler(service.NewAuthService(authRepo, jwtManager, nil, 30, "development")).
+		ForgotPassword(devRec, httptest.NewRequest(http.MethodPost, "/api/v1/auth/forgot-password", strings.NewReader(body)))
+	if devRec.Code != http.StatusOK {
+		t.Fatalf("development forgot-password status = %d, want %d: %s", devRec.Code, http.StatusOK, devRec.Body.String())
+	}
+	var devResp struct{ Delivery, Token string }
+	if err := json.Unmarshal(devRec.Body.Bytes(), &devResp); err != nil {
+		t.Fatalf("decode development forgot-password response: %v", err)
+	}
+	if devResp.Delivery != "manual" || devResp.Token == "" {
+		t.Fatalf("development forgot-password did not expose a manual token: %s", devRec.Body.String())
+	}
+
+	// The manual token completes the reset and is single-use.
+	resetHandler := handler.NewAuthHandler(service.NewAuthService(authRepo, jwtManager, nil, 30, "development"))
+	resetRec := httptest.NewRecorder()
+	resetHandler.ResetPassword(resetRec, httptest.NewRequest(http.MethodPost, "/api/v1/auth/reset-password", strings.NewReader(
+		`{"token":"`+devResp.Token+`","new_password":"`+newPassword+`"}`)))
+	if resetRec.Code != http.StatusOK {
+		t.Fatalf("reset with manual token status = %d, want %d: %s", resetRec.Code, http.StatusOK, resetRec.Body.String())
+	}
+	reuseRec := httptest.NewRecorder()
+	resetHandler.ResetPassword(reuseRec, httptest.NewRequest(http.MethodPost, "/api/v1/auth/reset-password", strings.NewReader(
+		`{"token":"`+devResp.Token+`","new_password":"`+newPassword+`"}`)))
+	if reuseRec.Code != http.StatusUnauthorized {
+		t.Fatalf("reused manual token status = %d, want %d", reuseRec.Code, http.StatusUnauthorized)
+	}
+
+	// The new password works and the old one no longer does.
+	loginHandler := handler.NewAuthHandler(service.NewAuthService(authRepo, jwtManager, nil, 30, "test"))
+	loginRec := httptest.NewRecorder()
+	loginReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(
+		`{"tenant_domain":"`+domain+`","email":"`+email+`","password":"`+newPassword+`"}`))
+	loginReq.Header.Set("X-Auth-Scope", "workspace")
+	loginHandler.Login(loginRec, loginReq)
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("login with reset password status = %d, want %d: %s", loginRec.Code, http.StatusOK, loginRec.Body.String())
 	}
 }
 

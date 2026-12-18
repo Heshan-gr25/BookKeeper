@@ -523,11 +523,18 @@ func (r *AuthRepository) SaveRefreshToken(ctx context.Context, tenantID, userID 
 }
 
 // ConsumeRefreshToken atomically revokes a valid, unexpired refresh token (one-time use rotation).
+// The lookup runs in an identity transaction because the token is resolved before any tenant is
+// known and refresh_tokens enforces FORCE ROW LEVEL SECURITY.
 func (r *AuthRepository) ConsumeRefreshToken(ctx context.Context, tokenHash string) (*models.RefreshToken, error) {
+	tx, beginErr := r.db.BeginIdentityTx(ctx)
+	if beginErr != nil {
+		return nil, beginErr
+	}
+	defer tx.Rollback(ctx)
 	// Atomic UPDATE ... RETURNING prevents race conditions where two concurrent requests
 	// try to reuse the same one-time refresh token simultaneously.
 	rt := &models.RefreshToken{}
-	err := r.db.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		UPDATE refresh_tokens
 		SET revoked_at = NOW()
 		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW()
@@ -542,17 +549,27 @@ func (r *AuthRepository) ConsumeRefreshToken(ctx context.Context, tokenHash stri
 	if err != nil {
 		return nil, err
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
 	return rt, nil
 }
 
 // RevokeRefreshToken revokes a refresh token and records the logout in the same tenant transaction.
 func (r *AuthRepository) RevokeRefreshToken(ctx context.Context, tokenHash string) error {
 	var tenantID, userID uuid.UUID
-	err := r.db.QueryRow(ctx, `
+	// Resolve the token owner first (identity scope, since refresh_tokens enforces RLS and the
+	// tenant is not yet known), then revoke and audit inside the owning tenant's transaction.
+	lookup, beginErr := r.db.BeginIdentityTx(ctx)
+	if beginErr != nil {
+		return beginErr
+	}
+	err := lookup.QueryRow(ctx, `
 		SELECT tenant_id, user_id
 		FROM refresh_tokens
 		WHERE token_hash = $1 AND revoked_at IS NULL
 	`, tokenHash).Scan(&tenantID, &userID)
+	_ = lookup.Rollback(ctx)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -595,10 +612,20 @@ func (r *AuthRepository) SavePasswordResetToken(ctx context.Context, tenantID, u
 	})
 }
 
-// ConsumePasswordResetToken atomically marks a valid, unexpired reset token as used.
-func (r *AuthRepository) ConsumePasswordResetToken(ctx context.Context, tokenHash string) (*models.PasswordResetToken, error) {
+// ResetPasswordWithToken consumes a one-time reset token and replaces the owner's password hash in a
+// single identity-scoped transaction. Consuming and updating atomically means a failure can neither
+// burn the token without changing the password nor change the password while leaving the token reusable.
+// Identity scope is required because the token is resolved before any tenant is known and
+// password_reset_tokens enforces FORCE ROW LEVEL SECURITY.
+func (r *AuthRepository) ResetPasswordWithToken(ctx context.Context, tokenHash, newHash string) (*models.PasswordResetToken, error) {
+	tx, beginErr := r.db.BeginIdentityTx(ctx)
+	if beginErr != nil {
+		return nil, beginErr
+	}
+	defer tx.Rollback(ctx)
+
 	prt := &models.PasswordResetToken{}
-	err := r.db.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		UPDATE password_reset_tokens
 		SET used_at = NOW()
 		WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()
@@ -611,6 +638,29 @@ func (r *AuthRepository) ConsumePasswordResetToken(ctx context.Context, tokenHas
 		return nil, ErrNotFound
 	}
 	if err != nil {
+		return nil, err
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE users
+		SET password_hash = $2, failed_login_attempts = 0, locked_until = NULL, must_change_password = FALSE
+		WHERE id = $1 AND tenant_id = $3
+	`, prt.UserID, newHash, prt.TenantID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE refresh_tokens SET revoked_at = NOW()
+		WHERE user_id = $1 AND revoked_at IS NULL
+	`, prt.UserID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE password_reset_tokens SET used_at = NOW()
+		WHERE user_id = $1 AND used_at IS NULL
+	`, prt.UserID); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
 	return prt, nil

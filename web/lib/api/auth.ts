@@ -59,11 +59,19 @@ export async function signOutAfterRevocation(
   clearLocalSession();
 }
 
+export type PasswordResetRequestResponse = {
+  message: string;
+  /** Development-only: "manual" when the reset email could not be sent. */
+  delivery?: "manual";
+  /** Development-only: the one-time reset token, present only with delivery: "manual". */
+  token?: string;
+};
+
 export function requestPasswordReset(
   tenantDomain: string,
   email: string
-): Promise<{ message: string }> {
-  return apiFetch<{ message: string }>("/api/v1/auth/forgot-password", {
+): Promise<PasswordResetRequestResponse> {
+  return apiFetch<PasswordResetRequestResponse>("/api/v1/auth/forgot-password", {
     method: "POST",
     body: JSON.stringify({ tenant_domain: tenantDomain, email }),
   });

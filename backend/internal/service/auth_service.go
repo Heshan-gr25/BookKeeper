@@ -285,43 +285,49 @@ func (s *AuthService) ChangePassword(ctx context.Context, tenantID, userID uuid.
 	return s.logAudit(ctx, tenantID, &userID, user.Email, user.Role, "AUTH.PASSWORD_CHANGE", "users", userID.String(), "UPDATE", "success", nil)
 }
 
-// RequestPasswordReset never returns a reset token to the requesting client.
-func (s *AuthService) RequestPasswordReset(ctx context.Context, tenantDomain, email string) error {
+// RequestPasswordReset issues a one-time reset token and emails it. The returned manualToken is empty
+// except in development, where a failed delivery falls back to returning the raw token so a developer
+// without working mail can still finish the flow. Production always returns an empty manual token.
+func (s *AuthService) RequestPasswordReset(ctx context.Context, tenantDomain, email string) (manualToken string, err error) {
 	domain := strings.ToLower(strings.TrimSpace(tenantDomain))
 	email = strings.ToLower(strings.TrimSpace(email))
 	if domain == "" || !strings.Contains(email, "@") {
-		return ErrInvalidInput
+		return "", ErrInvalidInput
 	}
 
 	tenant, err := s.repo.FindTenantByDomain(ctx, domain)
 	if err != nil {
-		return nil // Avoid user enumeration
+		return "", nil // Avoid user enumeration
 	}
 	user, err := s.repo.FindUserByEmailInHierarchy(ctx, tenant.ID, email)
 	if err != nil {
-		return nil // Avoid user enumeration
+		return "", nil // Avoid user enumeration
 	}
 
 	if user.Role != models.RoleProductOwner && s.validateAssignment(ctx, user.TenantID, user.Role) != nil {
-		return nil
+		return "", nil
 	}
 	if user.Status != "active" {
-		return nil
+		return "", nil
 	}
 	raw, hash, err := utils.GenerateRefreshToken()
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := s.repo.SavePasswordResetToken(ctx, user.TenantID, user.ID, hash, time.Now().UTC().Add(passwordResetTTL)); err != nil {
-		return err
+		return "", err
 	}
 
 	_ = s.logAudit(ctx, user.TenantID, nil, user.Email, "", "AUTH.PASSWORD_RESET_REQUESTED", "users", user.ID.String(), "UPDATE", "pending", nil)
-	if !sendAccountEmail(user.Email, raw, "Reset your Book-Keeper password", "Choose a new password within 30 minutes. If you did not request this, ignore this email.") {
-		_ = s.logAudit(ctx, user.TenantID, nil, user.Email, "", "AUTH.PASSWORD_RESET_DELIVERY_FAILED", "users", user.ID.String(), "UPDATE", "failed", nil)
-		log.Print("Password reset email unavailable. Check SMTP settings and sender permissions.")
+	if sendAccountEmail(user.Email, raw, "Reset your Book-Keeper password", "Choose a new password within 30 minutes. If you did not request this, ignore this email.") {
+		return "", nil
 	}
-	return nil
+	_ = s.logAudit(ctx, user.TenantID, nil, user.Email, "", "AUTH.PASSWORD_RESET_DELIVERY_FAILED", "users", user.ID.String(), "UPDATE", "failed", nil)
+	log.Print("Password reset email unavailable. Check SMTP settings and sender permissions.")
+	if s.appEnv == "development" {
+		return raw, nil
+	}
+	return "", nil
 }
 
 // ResetPassword consumes a one-time reset token, validates password strength, and revokes existing sessions.
@@ -350,31 +356,33 @@ func (s *AuthService) ResetPassword(ctx context.Context, rawToken, newPassword s
 			return s.logAudit(ctx, user.TenantID, &user.ID, user.Email, user.Role, "AUTH.INVITATION_ACCEPT", "users", user.ID.String(), "UPDATE", "success", nil)
 		})
 	}
-	prt, err := s.repo.ConsumePasswordResetToken(ctx, utils.HashToken(rawToken))
-	if err != nil {
-		return ErrInvalidCredentials
-	}
-
-	completed := false
-	defer func() {
-		if !completed {
-			_ = s.logAudit(ctx, prt.TenantID, nil, "", "", "AUTH.PASSWORD_RESET_FAILED", "users", prt.UserID.String(), "UPDATE", "failed", nil)
-		}
-	}()
-	newHash, err := utils.HashPassword(newPassword)
+	prt, err := s.consumeResetToken(ctx, utils.HashToken(rawToken), newPassword)
 	if err != nil {
 		return err
 	}
-	if err := s.repo.UpdatePasswordHashAndRevokeTokens(ctx, prt.TenantID, prt.UserID, newHash); err != nil {
-		return err
-	}
-	completed = true
 	actorEmail, actorRole := "", ""
 	if user, uErr := s.repo.FindUserByID(ctx, prt.TenantID, prt.UserID); uErr == nil && user != nil {
 		actorEmail = user.Email
 		actorRole = user.Role
 	}
 	return s.logAudit(ctx, prt.TenantID, &prt.UserID, actorEmail, actorRole, "AUTH.PASSWORD_RESET", "users", prt.UserID.String(), "UPDATE", "success", nil)
+}
+
+// consumeResetToken hashes the new password and applies it atomically with token consumption.
+// The token is only spent when the password update succeeds, so a transient failure never burns it.
+func (s *AuthService) consumeResetToken(ctx context.Context, tokenHash, newPassword string) (*models.PasswordResetToken, error) {
+	newHash, err := utils.HashPassword(newPassword)
+	if err != nil {
+		return nil, err
+	}
+	prt, err := s.repo.ResetPasswordWithToken(ctx, tokenHash, newHash)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, ErrInvalidCredentials
+	}
+	if err != nil {
+		return nil, err
+	}
+	return prt, nil
 }
 
 // GetProfile loads the authenticated user and their tenant details for /api/v1/auth/me.
