@@ -6,6 +6,7 @@ import {
   adminCreateFirm,
   adminListAuditLogs,
   adminListExpiringSubscriptions,
+  adminListSubscriptions,
   adminAssignmentTenants,
   adminListFirms,
   adminListUsers,
@@ -18,6 +19,7 @@ export const adminKeys = {
   all: ["admin"] as const,
   firms: () => [...adminKeys.all, "firms"] as const,
   users: () => [...adminKeys.all, "users"] as const,
+  subscriptions: () => [...adminKeys.all, "subscriptions"] as const,
   auditLogs: (filters?: AuditParams) =>
     [...adminKeys.all, "auditLogs", filters ?? {}] as const,
   expiringSubscriptions: (days: number) => [...adminKeys.all, "expiringSubscriptions", days] as const,
@@ -55,6 +57,14 @@ export function useAdminExpiringSubscriptions(accessToken: string | null, days =
   return useQuery({
     queryKey: adminKeys.expiringSubscriptions(days),
     queryFn: () => adminListExpiringSubscriptions(accessToken!, days),
+    enabled: Boolean(accessToken),
+  });
+}
+
+export function useAdminSubscriptions(accessToken: string | null) {
+  return useQuery({
+    queryKey: adminKeys.subscriptions(),
+    queryFn: () => adminListSubscriptions(accessToken!),
     enabled: Boolean(accessToken),
   });
 }

@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import type { AdminSubscriptionSummary } from "@/lib/api/types";
 
 export type AdminTab = "overview" | "firms" | "users" | "subscriptions" | "audit" | "security";
 
@@ -52,6 +53,41 @@ export function formatLKR(amount?: string | number): string {
   const num = typeof amount === "number" ? amount : Number(amount ?? 0);
   if (!Number.isFinite(num)) return "LKR 0.00";
   return `LKR ${num.toLocaleString("en-LK", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+const ATTENTION_SUBSCRIPTION_STATUSES = new Set([
+  "past_due",
+  "expired",
+  "suspended",
+  "unassigned",
+]);
+
+export function getSubscriptionOverview(
+  subscriptions: AdminSubscriptionSummary[],
+  now = new Date()
+): { upcoming: AdminSubscriptionSummary[]; needsAttentionCount: number } {
+  const nowMs = now.getTime();
+  const cutoffMs = nowMs + 30 * 24 * 60 * 60 * 1000;
+  const upcoming = subscriptions
+    .filter((subscription) => {
+      if (subscription.status !== "active" || !subscription.current_period_end) {
+        return false;
+      }
+      const periodEnd = Date.parse(subscription.current_period_end);
+      return Number.isFinite(periodEnd) && periodEnd > nowMs && periodEnd <= cutoffMs;
+    })
+    .sort(
+      (a, b) =>
+        Date.parse(a.current_period_end ?? "") -
+        Date.parse(b.current_period_end ?? "")
+    );
+
+  return {
+    upcoming,
+    needsAttentionCount: subscriptions.filter((subscription) =>
+      ATTENTION_SUBSCRIPTION_STATUSES.has(subscription.status)
+    ).length,
+  };
 }
 
 export function getStatusPillStyle(status: string): CSSProperties {

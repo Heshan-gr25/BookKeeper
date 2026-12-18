@@ -39,6 +39,10 @@ export function getTokensForScope(scope: AuthScope): StoredTokens {
   };
 }
 
+export function getCurrentAccessToken(scope: AuthScope, fallback: string): string {
+  return getTokensForScope(scope).accessToken ?? fallback;
+}
+
 export function saveTokensForScope(scope: AuthScope, accessToken: string): void {
   if (typeof window === "undefined") return;
   clearLegacyTokenStorage();

@@ -8,6 +8,7 @@ import {
   clearStoredTokens,
   getStoredAdminTokens,
   getStoredTokens,
+  getCurrentAccessToken,
   saveStoredAdminTokens,
   saveStoredTokens,
 } from "../lib/api/tokens";
@@ -59,6 +60,28 @@ describe("buildPageQuery", () => {
 });
 
 describe("scoped in-memory authentication", () => {
+  it("prefers the refreshed token over a stale poller token", () => {
+    saveStoredAdminTokens("rotated-admin-token");
+
+    expect(getCurrentAccessToken("admin", "stale-admin-token")).toBe(
+      "rotated-admin-token"
+    );
+  });
+
+  it("uses the supplied token when the selected scope has no stored token", () => {
+    expect(getCurrentAccessToken("workspace", "workspace-shell-token")).toBe(
+      "workspace-shell-token"
+    );
+  });
+
+  it("does not use a token from the other authentication scope", () => {
+    saveStoredTokens("workspace-access-token");
+
+    expect(getCurrentAccessToken("admin", "admin-shell-token")).toBe(
+      "admin-shell-token"
+    );
+  });
+
   it("keeps workspace and admin access tokens separate without browser storage", () => {
     saveStoredTokens("workspace-access-token");
     saveStoredAdminTokens("admin-access-token");

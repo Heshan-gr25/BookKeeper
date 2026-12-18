@@ -12,6 +12,7 @@ import {
   markNotificationRead,
   type NotificationItem,
 } from "@/lib/api/notifications";
+import { getCurrentAccessToken } from "@/lib/api/tokens";
 
 interface NotificationBellProps {
   accessToken: string;
@@ -55,7 +56,7 @@ export function NotificationBell({
 
   const { data } = useQuery({
     queryKey,
-    queryFn: () => listNotifications(accessToken, authScope),
+    queryFn: () => listNotifications(getCurrentAccessToken(authScope, accessToken), authScope),
     enabled: Boolean(accessToken),
     refetchInterval: 60_000,
     staleTime: 30_000,
