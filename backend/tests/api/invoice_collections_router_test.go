@@ -36,6 +36,46 @@ func (s *collectionRouteStore) CreatePaymentRequest(_ context.Context, p *models
 	return nil
 }
 
+func TestLiveInvoiceCollectionSplitTenderRoute(t *testing.T) {
+	jwt, err := utils.NewJWTManager("", "", 15*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, tenders string
+		want          int
+	}{
+		{"tenders sum to the amount", `[{"payment_method":"cash","amount":"60.00"},{"payment_method":"card","amount":"40.00","reference":"POS 4242"}]`, 202},
+		{"tenders miss the amount", `[{"payment_method":"cash","amount":"60.00"},{"payment_method":"card","amount":"30.00"}]`, 400},
+		{"unknown tender method", `[{"payment_method":"bitcoin","amount":"100.00"}]`, 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &collectionRouteStore{}
+			tenantID, actorID, invoiceID := uuid.New(), uuid.New(), uuid.New()
+			token, err := jwt.SignAccessToken(actorID, tenantID, "actor@example.test", models.RoleCashier, models.PermissionsForRole(models.RoleCashier))
+			if err != nil {
+				t.Fatal(err)
+			}
+			router := api.NewRouter(config.Load(), &api.Dependencies{JWTManager: jwt, AccessIdentityVerifier: routerActiveIdentityVerifier{}, SubscriptionChecker: routerSubscriptionChecker{allowed: true}, AuthHandler: handler.NewAuthHandler(nil), WorkspaceHandler: handler.NewWorkspaceHandler(service.NewWorkspaceService(nil)), InvoiceHandler: handler.NewInvoiceHandler(service.NewInvoiceService(store, nil))})
+			payload := `{"amount":"100.00","payment_date":"2026-01-01","tenders":` + tc.tenders + `,"notes":"Split collection","request_id":"` + uuid.New().String() + `"}`
+			request := httptest.NewRequest(http.MethodPost, "/api/v1/invoices/"+invoiceID.String()+"/payments", strings.NewReader(payload))
+			request.Header.Set("Authorization", "Bearer "+token)
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			if response.Code != tc.want {
+				t.Fatalf("status=%d want=%d body=%s", response.Code, tc.want, response.Body)
+			}
+			if tc.want == 202 {
+				if store.payment == nil || store.payment.PaymentMethod != "mixed" || len(store.payment.Tenders) != 2 {
+					t.Fatalf("split not forwarded: %+v", store.payment)
+				}
+			} else if store.payment != nil {
+				t.Fatal("rejected split reached storage")
+			}
+		})
+	}
+}
+
 func TestLiveInvoiceCollectionRouteUsesWorkflowAndEffectivePermissions(t *testing.T) {
 	jwt, err := utils.NewJWTManager("", "", 15*time.Minute)
 	if err != nil {
