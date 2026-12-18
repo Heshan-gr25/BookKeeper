@@ -375,19 +375,30 @@ export function updateWorkspaceCustomer(
   });
 }
 
+export type InvoiceDiscountType = "percent" | "amount";
+
+export type InvoicePaymentMethod = "cash" | "card" | "bank_transfer";
+
 export type CreateInvoicePayload = {
   invoice_type?: "cash" | "credit";
   customer_id: string;
   invoice_number: string;
   invoice_date: string;
   due_date: string;
+  discount_type?: InvoiceDiscountType;
   discount_percent?: string;
+  discount_amount?: string;
+  pay_now?: boolean;
+  payment_method?: InvoicePaymentMethod;
+  payment_reference?: string;
   lines: {
     description: string;
     quantity: string;
     unit_price: string;
     tax_rate?: string;
+    discount_type?: InvoiceDiscountType;
     discount_percent?: string;
+    discount_amount?: string;
   }[];
 };
 

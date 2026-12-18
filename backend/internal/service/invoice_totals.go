@@ -12,14 +12,17 @@ import (
 var hundred = decimal.NewFromInt(100)
 
 // ComputeInvoiceTotals computes the discounted, taxed totals for a new invoice.
-// maxDiscountPercent caps both per-line and invoice-level discount percentages.
+// maxDiscountPercent caps the effective discount of every line and the invoice,
+// whichever way the discount was entered (percentage or fixed amount).
 func ComputeInvoiceTotals(in models.CreateInvoiceInput, maxDiscountPercent decimal.Decimal) (models.InvoiceTotals, error) {
 	n := len(in.Lines)
 	out := models.InvoiceTotals{
 		LineTotals: make([]string, n), LineTaxes: make([]string, n),
-		LineDiscounts: make([]string, n), LineDiscountPercents: make([]string, n),
+		LineDiscounts: make([]string, n), LineDiscountTypes: make([]string, n),
+		LineDiscountPercents: make([]string, n),
 	}
 	linePct := make([]decimal.Decimal, n)
+	lineType := make([]string, n)
 	lineRate := make([]decimal.Decimal, n)
 	lineGross := make([]decimal.Decimal, n)
 	lineNet := make([]decimal.Decimal, n)
@@ -43,30 +46,35 @@ func ComputeInvoiceTotals(in models.CreateInvoiceInput, maxDiscountPercent decim
 				return out, models.ErrInvalidInvoice
 			}
 		}
-		pct, err := parsePercent(line.DiscountPercent)
+		gross := qty.Mul(price).Round(2)
+		dtype, err := normalizeDiscountType(line.DiscountType)
 		if err != nil {
 			return out, err
 		}
+		disc, err := resolveDiscount(dtype, line.DiscountAmount, line.DiscountPercent, gross)
+		if err != nil {
+			return out, err
+		}
+		pct := effectivePercent(disc, gross)
 		if err := checkCap(pct, maxDiscountPercent); err != nil {
 			return out, err
 		}
-		gross := qty.Mul(price).Round(2)
-		disc := percentOf(gross, pct)
-		linePct[i], lineRate[i], lineGross[i] = pct, rate, gross
+		lineType[i], linePct[i], lineRate[i], lineGross[i] = dtype, pct, rate, gross
 		lineNet[i] = gross.Sub(disc)
 		netSum = netSum.Add(lineNet[i])
 	}
 
-	invoicePct, err := parsePercent(in.DiscountPercent)
+	invoiceType, err := normalizeDiscountType(in.DiscountType)
 	if err != nil {
 		return out, err
 	}
-	if err := checkCap(invoicePct, maxDiscountPercent); err != nil {
+	invoiceDisc, err := resolveDiscount(invoiceType, in.DiscountAmount, in.DiscountPercent, netSum)
+	if err != nil {
 		return out, err
 	}
-	invoiceDisc := decimal.Zero
-	if netSum.IsPositive() {
-		invoiceDisc = percentOf(netSum, invoicePct)
+	invoicePct := effectivePercent(invoiceDisc, netSum)
+	if err := checkCap(invoicePct, maxDiscountPercent); err != nil {
+		return out, err
 	}
 
 	shares := distributeProportional(lineNet, netSum, invoiceDisc, n)
@@ -85,14 +93,67 @@ func ComputeInvoiceTotals(in models.CreateInvoiceInput, maxDiscountPercent decim
 		out.LineTotals[i] = finalNet.StringFixed(2)
 		out.LineTaxes[i] = lineTax.StringFixed(2)
 		out.LineDiscounts[i] = lineDisc.StringFixed(2)
+		out.LineDiscountTypes[i] = lineType[i]
 		out.LineDiscountPercents[i] = linePct[i].StringFixed(2)
 	}
 	out.Subtotal = subtotal.StringFixed(2)
 	out.TaxAmount = tax.StringFixed(2)
 	out.TotalAmount = subtotal.Add(tax).StringFixed(2)
+	out.DiscountType = invoiceType
 	out.DiscountAmount = discount.StringFixed(2)
 	out.DiscountPercent = invoicePct.StringFixed(2)
 	return out, nil
+}
+
+// normalizeDiscountType defaults an empty mode to "percent" and rejects anything else.
+func normalizeDiscountType(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", models.DiscountTypePercent:
+		return models.DiscountTypePercent, nil
+	case models.DiscountTypeAmount:
+		return models.DiscountTypeAmount, nil
+	default:
+		return "", models.ErrInvalidInvoice
+	}
+}
+
+// resolveDiscount returns the discount for the given mode applied to base.
+// Amount mode uses the fixed LKR value (capped at base); percent mode derives it
+// from the percentage, mirroring the pre-existing behaviour.
+func resolveDiscount(mode, amountRaw, percentRaw string, base decimal.Decimal) (decimal.Decimal, error) {
+	if mode == models.DiscountTypeAmount {
+		if strings.TrimSpace(amountRaw) == "" {
+			return decimal.Zero, nil
+		}
+		amount, err := decimal.NewFromString(strings.TrimSpace(amountRaw))
+		if err != nil || amount.IsNegative() {
+			return decimal.Zero, models.ErrInvalidInvoice
+		}
+		amount = amount.Round(2)
+		if base.IsPositive() && amount.GreaterThan(base) {
+			return decimal.Zero, models.ErrInvalidInvoice
+		}
+		if !base.IsPositive() {
+			return decimal.Zero, nil
+		}
+		return amount, nil
+	}
+	pct, err := parsePercent(percentRaw)
+	if err != nil {
+		return decimal.Zero, err
+	}
+	if !base.IsPositive() {
+		return decimal.Zero, nil
+	}
+	return percentOf(base, pct), nil
+}
+
+// effectivePercent expresses a discount as a percentage of its base for cap checks.
+func effectivePercent(disc, base decimal.Decimal) decimal.Decimal {
+	if !disc.IsPositive() || !base.IsPositive() {
+		return decimal.Zero
+	}
+	return disc.Mul(hundred).Div(base).Round(2)
 }
 
 func parsePercent(raw string) (decimal.Decimal, error) {

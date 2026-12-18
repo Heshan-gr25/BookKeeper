@@ -809,14 +809,15 @@ func (r *WorkspaceRepository) CreateInvoice(
 		}
 
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO invoices (id, tenant_id, invoice_number, customer_id, invoice_date, due_date, status, subtotal, tax_amount, total_amount, discount_percent, discount_amount, paid_amount, created_by, invoice_type)
-			VALUES ($1, $2, $3, $4, $5::date, $6::date, 'draft', $7::numeric(15,2), $8::numeric(15,2), $9::numeric(15,2), $10::numeric(5,2), $11::numeric(15,2), 0, $12, $13)
+			INSERT INTO invoices (id, tenant_id, invoice_number, customer_id, invoice_date, due_date, status, subtotal, tax_amount, total_amount, discount_type, discount_percent, discount_amount, paid_amount, created_by, invoice_type)
+			VALUES ($1, $2, $3, $4, $5::date, $6::date, 'draft', $7::numeric(15,2), $8::numeric(15,2), $9::numeric(15,2), $10, $11::numeric(5,2), $12::numeric(15,2), 0, $13, $14)
 			RETURNING id, invoice_number, to_char(invoice_date,'YYYY-MM-DD'), to_char(due_date,'YYYY-MM-DD'), status, total_amount::text, paid_amount::text, discount_amount::text`,
-			invID, tenantID, invoiceNumber, in.CustomerID, in.InvoiceDate, in.DueDate, totals.Subtotal, totals.TaxAmount, totals.TotalAmount, totals.DiscountPercent, totals.DiscountAmount, actorID, in.InvoiceType,
+			invID, tenantID, invoiceNumber, in.CustomerID, in.InvoiceDate, in.DueDate, totals.Subtotal, totals.TaxAmount, totals.TotalAmount, totals.DiscountType, totals.DiscountPercent, totals.DiscountAmount, actorID, in.InvoiceType,
 		).Scan(&created.ID, &created.InvoiceNumber, &created.InvoiceDate, &created.DueDate, &created.Status, &created.TotalAmount, &created.PaidAmount, &created.DiscountAmount); err != nil {
 			return err
 		}
 		created.DiscountPercent = totals.DiscountPercent
+		created.DiscountType = totals.DiscountType
 
 		for i, line := range in.Lines {
 			taxRate := line.TaxRate
@@ -824,9 +825,9 @@ func (r *WorkspaceRepository) CreateInvoice(
 				taxRate = "0.00"
 			}
 			if _, err := tx.Exec(ctx, `
-				INSERT INTO invoice_line_items (id, tenant_id, invoice_id, item_description, quantity, unit_price, discount_percent, discount_amount, line_total, tax_rate, tax_amount, sort_order)
-				VALUES ($1, $2, $3, $4, $5::numeric(15,2), $6::numeric(15,2), $7::numeric(5,2), $8::numeric(15,2), $9::numeric(15,2), $10::numeric(5,2), $11::numeric(15,2), $12)`,
-				uuid.New(), tenantID, invID, line.Description, line.Quantity, line.UnitPrice, totals.LineDiscountPercents[i], totals.LineDiscounts[i], totals.LineTotals[i], taxRate, totals.LineTaxes[i], i,
+				INSERT INTO invoice_line_items (id, tenant_id, invoice_id, item_description, quantity, unit_price, discount_type, discount_percent, discount_amount, line_total, tax_rate, tax_amount, sort_order)
+				VALUES ($1, $2, $3, $4, $5::numeric(15,2), $6::numeric(15,2), $7, $8::numeric(5,2), $9::numeric(15,2), $10::numeric(15,2), $11::numeric(5,2), $12::numeric(15,2), $13)`,
+				uuid.New(), tenantID, invID, line.Description, line.Quantity, line.UnitPrice, totals.LineDiscountTypes[i], totals.LineDiscountPercents[i], totals.LineDiscounts[i], totals.LineTotals[i], taxRate, totals.LineTaxes[i], i,
 			); err != nil {
 				return err
 			}
@@ -840,6 +841,17 @@ func (r *WorkspaceRepository) CreateInvoice(
 		return nil, err
 	}
 	return &created, nil
+}
+
+// CreateInvoiceReceipt records a receipt against an invoice using the shared
+// invoice receipt implementation, so paid-now creations reuse the same controls.
+func (r *WorkspaceRepository) CreateInvoiceReceipt(
+	ctx context.Context,
+	payment *models.InvoicePaymentRequest,
+	autoSubmit bool,
+	audit *models.AuditLog,
+) error {
+	return NewInvoiceRepository(r.db).CreatePaymentRequest(ctx, payment, autoSubmit, audit)
 }
 
 // TransitionInvoiceStatus transitions an invoice from expectedFrom -> toStatus.

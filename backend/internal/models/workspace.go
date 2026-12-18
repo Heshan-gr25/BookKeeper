@@ -51,6 +51,7 @@ type WorkspaceInvoice struct {
 	DueDate             string    `json:"due_date"`
 	Status              string    `json:"status"`
 	TotalAmount         string    `json:"total_amount"`
+	DiscountType        string    `json:"discount_type"`
 	DiscountAmount      string    `json:"discount_amount"`
 	DiscountPercent     string    `json:"discount_percent"`
 	PaidAmount          string    `json:"paid_amount"`
@@ -125,36 +126,58 @@ type UpdateCustomerInput struct {
 	IsActive    *bool   `json:"is_active,omitempty"`
 }
 
+// Discount modes select whether an invoice or line discount is entered as a
+// percentage of the taxable base or as a fixed LKR amount.
+const (
+	DiscountTypePercent = "percent"
+	DiscountTypeAmount  = "amount"
+)
+
 // CreateInvoiceLineInput is a single line item on a new invoice.
+// DiscountType ("percent" default, or "amount") selects which of the two
+// discount fields is applied to the line.
 type CreateInvoiceLineInput struct {
 	Description     string `json:"description"`
 	Quantity        string `json:"quantity"`
 	UnitPrice       string `json:"unit_price"`
 	TaxRate         string `json:"tax_rate"`
+	DiscountType    string `json:"discount_type"`
 	DiscountPercent string `json:"discount_percent"`
+	DiscountAmount  string `json:"discount_amount"`
 }
 
-// CreateInvoiceInput creates a draft branch invoice with line items.
+// CreateInvoiceInput creates a draft branch invoice with line items. When
+// PayNow is set the invoice is issued and a receipt for the chosen PaymentMethod
+// is created in the same request.
 type CreateInvoiceInput struct {
-	InvoiceType     string                   `json:"invoice_type"`
-	CustomerID      uuid.UUID                `json:"customer_id"`
-	InvoiceNumber   string                   `json:"invoice_number"`
-	InvoiceDate     string                   `json:"invoice_date"`
-	DueDate         string                   `json:"due_date"`
-	DiscountPercent string                   `json:"discount_percent"`
-	Lines           []CreateInvoiceLineInput `json:"lines"`
+	InvoiceType      string                   `json:"invoice_type"`
+	CustomerID       uuid.UUID                `json:"customer_id"`
+	InvoiceNumber    string                   `json:"invoice_number"`
+	InvoiceDate      string                   `json:"invoice_date"`
+	DueDate          string                   `json:"due_date"`
+	DiscountType     string                   `json:"discount_type"`
+	DiscountPercent  string                   `json:"discount_percent"`
+	DiscountAmount   string                   `json:"discount_amount"`
+	PayNow           bool                     `json:"pay_now"`
+	PaymentMethod    string                   `json:"payment_method"`
+	PaymentReference string                   `json:"payment_reference"`
+	Lines            []CreateInvoiceLineInput `json:"lines"`
 }
 
 // InvoiceTotals is the server-computed money for a new invoice, as 2dp strings.
+// DiscountPercent reports the effective percentage even when the discount was
+// entered as a fixed amount, so downstream reporting stays comparable.
 type InvoiceTotals struct {
 	Subtotal             string   `json:"subtotal"`
 	TaxAmount            string   `json:"tax_amount"`
 	TotalAmount          string   `json:"total_amount"`
+	DiscountType         string   `json:"discount_type"`
 	DiscountAmount       string   `json:"discount_amount"`
 	DiscountPercent      string   `json:"discount_percent"`
 	LineTotals           []string `json:"line_totals"`
 	LineTaxes            []string `json:"line_taxes"`
 	LineDiscounts        []string `json:"line_discounts"`
+	LineDiscountTypes    []string `json:"line_discount_types"`
 	LineDiscountPercents []string `json:"line_discount_percents"`
 }
 
