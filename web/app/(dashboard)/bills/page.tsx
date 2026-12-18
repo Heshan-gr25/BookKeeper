@@ -1,4 +1,5 @@
 "use client";
+import { colomboBusinessDate } from "@/lib/cash-opening";
 
 import { BranchDialog } from "@/components/branch/branch-dialog";
 import { PaymentDialog } from "@/components/branch/payment-dialog";
@@ -44,15 +45,16 @@ export default function BillsPage() {
   const [supplierId, setSupplierId] = useState("");
   const [billNumber, setBillNumber] = useState("");
   const [billDate, setBillDate] = useState(() =>
-    new Date().toISOString().slice(0, 10),
+    colomboBusinessDate(),
   );
   const [dueDate, setDueDate] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 30);
+    const d = new Date(`${colomboBusinessDate()}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + 30);
     return d.toISOString().slice(0, 10);
   });
   const [description, setDescription] = useState("");
   const [totalAmount, setTotalAmount] = useState("");
+  const [paymentRequestId,setPaymentRequestId]=useState("");
   const [paymentBill, setPaymentBill] = useState<WorkspaceBillItem | null>(null);
   const [feedback, setFeedback] = useState<{
     kind: "ok" | "err";
@@ -99,7 +101,7 @@ export default function BillsPage() {
       });
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["workspace", "bills"] });
+      queryClient.invalidateQueries({ queryKey: ["workspace"] });
       queryClient.invalidateQueries({ queryKey: ["workspace", "suppliers"] });
       setBillNumber("");
       setDescription("");
@@ -116,9 +118,9 @@ export default function BillsPage() {
 
   const payMutation = useMutation({
     mutationFn: (input: { billId: string; amount: string }) =>
-      recordWorkspaceBillPayment(accessToken!, input.billId, input.amount),
+      recordWorkspaceBillPayment(accessToken!, input.billId, input.amount,paymentRequestId),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["workspace", "bills"] });
+      queryClient.invalidateQueries({ queryKey: ["workspace"] });
       queryClient.invalidateQueries({ queryKey: ["workspace", "suppliers"] });
       setFeedback({ kind: "ok", text: "Bill payment recorded." });
     },
@@ -186,7 +188,7 @@ export default function BillsPage() {
         header: "Status",
         cell: ({ row }) => (
           <>
-            <StatusBadge status={row.original.status} />
+            <StatusBadge status={row.original.journal_state && row.original.journal_state !== "posted" ? row.original.journal_state : row.original.status} />
             {row.original.status === "partial" && (
               <span className="block text-xs">Partially paid</span>
             )}
@@ -203,8 +205,8 @@ export default function BillsPage() {
                 row.original.status === "partial" ? (
                   <button
                     type="button"
-                    disabled={payMutation.isPending}
-                    onClick={() => setPaymentBill(row.original)}
+                    disabled={payMutation.isPending || row.original.journal_state !== "posted"}
+                    onClick={() => {setPaymentRequestId(crypto.randomUUID());setPaymentBill(row.original)}}
                     className="rounded-lg bg-[#16261e] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#243b30]"
                   >
                     Pay bill
@@ -280,7 +282,7 @@ export default function BillsPage() {
           open
           title={`Record bill payment · ${paymentBill.bill_number}`}
           reference={paymentBill.bill_number}
-          outstanding={paymentBill.outstanding}
+          outstanding={paymentBill.available_to_pay ?? paymentBill.outstanding}
           pending={payMutation.isPending}
           onClose={() => setPaymentBill(null)}
           onSubmit={async (amount) => {

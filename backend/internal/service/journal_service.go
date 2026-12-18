@@ -60,6 +60,7 @@ func (s *JournalService) CreateJournalEntry(
 	entry.TenantID = tenantID
 	entry.CreatedBy = actorID
 	entry.State = models.JournalStateDraft
+	entry.CanPostOnCreate = middleware.ContextHasPermission(ctx, actorRole, models.PermJournalPost)
 	if err := entry.ValidateForSubmission(); err != nil {
 		return nil, err
 	}
@@ -180,7 +181,7 @@ func (s *JournalService) ReverseJournalEntry(
 	actorID, tenantID, entryID uuid.UUID,
 	actorEmail, actorRole string,
 ) (*models.JournalEntry, error) {
-	if !middleware.ContextHasPermission(ctx, actorRole, models.PermJournalWrite) {
+	if !middleware.ContextHasPermission(ctx, actorRole, models.PermJournalWrite) && !middleware.ContextHasPermission(ctx, actorRole, models.PermJournalReverse) {
 		return nil, ErrAccountingForbidden
 	}
 	if actorID == uuid.Nil || tenantID == uuid.Nil || entryID == uuid.Nil {

@@ -22,46 +22,19 @@ import {
   matchBankStatementLine,
   type BankStatementLineItem,
 } from "@/lib/api/workspace";
+import { CustomSelect } from "@/components/ui/custom-select";
 import { Button, Card, Input, PageHeader } from "@/components/ui/primitives";
 import { WorkspaceStatCard } from "@/components/branch/stat-card";
 import { formatLKR } from "@/components/admin/admin-types";
 
-type ParsedStatementRow = {
-  statement_date: string;
-  description: string;
-  reference?: string;
-  amount: string;
-  direction: "credit" | "debit";
-};
-
-function parseStatementCsv(text: string): ParsedStatementRow[] {
-  const rows = text
-    .split(/\r?\n/)
-    .map((r) => r.trim())
-    .filter(Boolean);
-  const parsed: ParsedStatementRow[] = [];
-  for (let i = 0; i < rows.length; i++) {
-    const cols = rows[i].split(",").map((c) => c.trim().replace(/^"|"$/g, ""));
-    if (i === 0 && cols[0].toLowerCase().includes("date")) continue;
-    if (cols.length < 3) continue;
-    const rawAmt = parseFloat(cols[3] || cols[2]);
-    if (!Number.isFinite(rawAmt) || rawAmt === 0) continue;
-    parsed.push({
-      statement_date: cols[0],
-      description: cols[1] || "Bank statement item",
-      reference: cols[2] || "",
-      amount: Math.abs(rawAmt).toFixed(2),
-      direction: rawAmt >= 0 ? "credit" : "debit",
-    });
-  }
-  return parsed;
-}
+import { parseStatementCsv, type ParsedStatementRow } from "@/lib/statement-csv";
 
 export default function BankReconciliationPage() {
   const { accessToken, user, tenant } = useWorkspaceSession();
   const queryClient = useQueryClient();
   const canReconcile = user?.permissions?.includes("bank:reconcile") ?? false;
 
+  const [selectedMovements, setSelectedMovements] = useState<Record<string, string>>({});
   const [statusFilter, setStatusFilter] = useState<"all" | "unmatched" | "matched">("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -122,8 +95,8 @@ export default function BankReconciliationPage() {
   });
 
   const matchMutation = useMutation({
-    mutationFn: (input: { lineId: string; matched: boolean }) =>
-      matchBankStatementLine(accessToken!, input.lineId, input.matched),
+    mutationFn: (input: { lineId: string; matched: boolean; transactionId?: string }) =>
+      matchBankStatementLine(accessToken!, input.lineId, input.matched, input.transactionId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["workspace", "bank-reconciliation"] });
       setFeedback({ kind: "ok", text: "Reconciliation status updated." });
@@ -140,7 +113,12 @@ export default function BankReconciliationPage() {
     setCsvError(null);
     setCsvFileName(file.name);
     const text = await file.text();
-    const parsed = parseStatementCsv(text);
+    let parsed: ParsedStatementRow[];
+    try { parsed = parseStatementCsv(text); } catch (error) {
+      setCsvPreviewRows([]);
+      setCsvError(error instanceof Error ? error.message : "Invalid CSV file.");
+      return;
+    }
     if (!parsed.length) {
       setCsvPreviewRows([]);
       setCsvError("No valid rows found. Expected columns: Date, Description, Reference, Amount.");
@@ -171,7 +149,7 @@ export default function BankReconciliationPage() {
     <div className="mx-auto min-w-0 max-w-screen-2xl space-y-5">
       <PageHeader
         title="Bank reconciliation"
-        subtitle="Import bank statement lines and match them against your branch Bank Book."
+        subtitle="Import statement lines and select the corresponding posted bank movement."
         actions={
           canReconcile ? (
             <div className="flex flex-wrap gap-2">
@@ -383,13 +361,24 @@ export default function BankReconciliationPage() {
                       </td>
                       {canReconcile && (
                         <td className="px-4 py-3 text-right">
+                          {!isMatched && <CustomSelect
+                            ariaLabel={`Bank movement for ${line.description}`}
+                            placeholder="Select posted movement"
+                            value={selectedMovements[line.id] ?? ""}
+                            onChange={value => setSelectedMovements(previous => ({ ...previous, [line.id]: value }))}
+                            options={(query.data?.book_transactions ?? []).filter(movement =>
+                              movement.amount === (line.direction === "debit" ? `-${line.amount}` : line.amount) &&
+                              !allLines.some(other => other.status === "matched" && other.matched_transaction_id === movement.id)
+                            ).map(movement => ({ value: movement.id, label: `${movement.transaction_date} - ${movement.reference || movement.description} - ${formatLKR(movement.amount)}` }))}
+                          />}
                           <button
                             type="button"
-                            disabled={matchMutation.isPending}
+                            disabled={matchMutation.isPending || (!isMatched && !selectedMovements[line.id])}
                             onClick={() =>
                               matchMutation.mutate({
                                 lineId: line.id,
                                 matched: !isMatched,
+                                transactionId: selectedMovements[line.id],
                               })
                             }
                             className={

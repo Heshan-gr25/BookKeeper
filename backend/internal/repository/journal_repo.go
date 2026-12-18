@@ -44,12 +44,55 @@ func (r *JournalRepository) create(ctx context.Context, entry *models.JournalEnt
 	entry.State = models.JournalStateDraft
 
 	return r.db.WithTenantTx(ctx, entry.TenantID, func(tx pgx.Tx) error {
-		return createJournalWithAuditTx(ctx, tx, entry, audit)
+		if err := createJournalWithAuditTx(ctx, tx, entry, audit); err != nil {
+			return err
+		}
+		// Internal Create callers retain their explicit lifecycle; API creates carry an audit.
+		if audit == nil || entry.ReversalOf != nil {
+			return nil
+		}
+		keepDraft := true
+		err := tx.QueryRow(ctx, `SELECT keep_manual_journal_drafts FROM branch_workflow_settings WHERE tenant_id=$1`, entry.TenantID).Scan(&keepDraft)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if keepDraft {
+			return nil
+		}
+		event := *audit
+		event.Action = "POST"
+		event.EventType = "JOURNAL.POST"
+		posted := false
+		if entry.CanPostOnCreate {
+			if err := directPostDraftTx(ctx, tx, entry.TenantID, entry.ID, entry.CreatedBy, &event, &posted); err != nil && !errors.Is(err, ErrJournalApprovalRequired) {
+				return err
+			}
+		}
+		if posted {
+			entry.State = models.JournalStatePosted
+			return nil
+		}
+		event.Action = "SUBMIT"
+		event.EventType = "JOURNAL.SUBMIT"
+		if err := submitJournalApprovalTx(ctx, tx, entry.TenantID, entry.ID, entry.CreatedBy, &models.ApprovalRequest{}, &event); err != nil {
+			return err
+		}
+		entry.State = models.JournalStatePendingApproval
+		return nil
 	})
 }
 
 // Shared by journal creation and atomic drawer opening with funding.
 func createJournalWithAuditTx(ctx context.Context, tx pgx.Tx, entry *models.JournalEntry, audit *models.AuditLog) error {
+	if entry.ReversalOf != nil {
+		var billAccrual bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM bills WHERE tenant_id=$1 AND accrual_journal_entry_id=$2)`, entry.TenantID, *entry.ReversalOf).Scan(&billAccrual); err != nil {
+			return err
+		}
+		if billAccrual {
+			return errors.New("supplier bill accrual cannot be reversed independently; reconcile the bill first")
+		}
+	}
 	var activeBook bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (
 			SELECT 1 FROM accounting_books WHERE id = $1 AND tenant_id = $2 AND is_active

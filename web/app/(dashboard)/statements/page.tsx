@@ -23,7 +23,8 @@ import {
 import { Button, Card, Input, PageHeader } from "@/components/ui/primitives";
 import { CustomSelect } from "@/components/ui/custom-select";
 import { WorkspaceStatCard } from "@/components/branch/stat-card";
-import { formatLKR } from "@/components/admin/admin-types";
+import { financialValue as formatLKR, decimalToCents, centsToDecimal, centsAdd, centsSubtract, centsCompare } from "@/features/workspace/branch-books";
+import { allStatementPages } from "@/features/workspace/statement-pages";
 import { csvLabel } from "@/features/workspace/report-display";
 import { getStatementTab, type StatementTab } from "@/features/workspace/navigation-state";
 
@@ -34,25 +35,25 @@ function StatementsContent({ tab }: { tab: StatementTab }) {
 
   const customersQ = useQuery({
     queryKey: ["workspace", "statements", "customers", tenant?.id],
-    queryFn: () => listWorkspaceCustomers(accessToken!, { limit: 200, offset: 0 }),
+    queryFn: () => allStatementPages((params) => listWorkspaceCustomers(accessToken!, params), "customers"),
     enabled: Boolean(accessToken) && tab === "customers",
   });
 
   const invoicesQ = useQuery({
-    queryKey: ["workspace", "statements", "invoices", tenant?.id],
-    queryFn: () => listWorkspaceInvoices(accessToken!, { limit: 200, offset: 0 }),
+    queryKey: ["workspace", "statements", "invoices", tenant?.id, selectedId],
+    queryFn: () => allStatementPages((params) => listWorkspaceInvoices(accessToken!, { ...params, customer_id: selectedId || undefined }), "invoices"),
     enabled: Boolean(accessToken) && tab === "customers",
   });
 
   const suppliersQ = useQuery({
     queryKey: ["workspace", "statements", "suppliers", tenant?.id],
-    queryFn: () => listWorkspaceSuppliers(accessToken!, { limit: 200, offset: 0 }),
+    queryFn: () => allStatementPages((params) => listWorkspaceSuppliers(accessToken!, params), "suppliers"),
     enabled: Boolean(accessToken) && tab === "suppliers",
   });
 
   const billsQ = useQuery({
-    queryKey: ["workspace", "statements", "bills", tenant?.id],
-    queryFn: () => listWorkspaceBills(accessToken!, { limit: 200, offset: 0 }),
+    queryKey: ["workspace", "statements", "bills", tenant?.id, selectedId],
+    queryFn: () => allStatementPages((params) => listWorkspaceBills(accessToken!, { ...params, supplier_id: selectedId || undefined }), "bills"),
     enabled: Boolean(accessToken) && tab === "suppliers",
   });
 
@@ -66,7 +67,7 @@ function StatementsContent({ tab }: { tab: StatementTab }) {
   const filteredCustomerInvoices = useMemo(() => {
     const selectedCustomer = customers.find((c) => c.id === selectedId);
     return invoices.filter((inv) => {
-      if (selectedCustomer && inv.customer_name !== selectedCustomer.name) return false;
+      if (selectedCustomer && inv.customer_id !== selectedCustomer.id) return false;
       if (!q) return true;
       return (
         inv.invoice_number.toLowerCase().includes(q) ||
@@ -78,7 +79,7 @@ function StatementsContent({ tab }: { tab: StatementTab }) {
   const filteredSupplierBills = useMemo(() => {
     const selectedSupplier = suppliers.find((s) => s.id === selectedId);
     return bills.filter((b) => {
-      if (selectedSupplier && b.supplier_name !== selectedSupplier.name) return false;
+      if (selectedSupplier && b.supplier_id !== selectedSupplier.id) return false;
       if (!q) return true;
       return (
         b.bill_number.toLowerCase().includes(q) ||
@@ -91,20 +92,22 @@ function StatementsContent({ tab }: { tab: StatementTab }) {
     if (tab === "customers") {
       return filteredCustomerInvoices
         .filter((i) => i.status !== "cancelled" && i.status !== "draft")
-        .reduce((s, i) => s + Number(i.total_amount || 0), 0);
+        .reduce((s, i) => centsAdd(s, decimalToCents(i.total_amount)), "0");
     }
-    return filteredSupplierBills.reduce((s, b) => s + Number(b.total_amount || 0), 0);
+    return filteredSupplierBills.filter((b) => b.status !== "cancelled" && b.status !== "draft").reduce((s, b) => centsAdd(s, decimalToCents(b.total_amount)), "0");
   }, [tab, filteredCustomerInvoices, filteredSupplierBills]);
 
   const totalPaid = useMemo(() => {
     if (tab === "customers") {
-      return filteredCustomerInvoices.reduce((s, i) => s + Number(i.paid_amount || 0), 0);
+      return filteredCustomerInvoices.filter((i) => i.status !== "cancelled" && i.status !== "draft").reduce((s, i) => centsAdd(s, decimalToCents(i.paid_amount)), "0");
     }
-    return filteredSupplierBills.reduce((s, b) => s + Number(b.paid_amount || 0), 0);
+    return filteredSupplierBills.filter((b) => b.status !== "cancelled" && b.status !== "draft").reduce((s, b) => centsAdd(s, decimalToCents(b.paid_amount)), "0");
   }, [tab, filteredCustomerInvoices, filteredSupplierBills]);
 
-  const totalOutstanding = Math.max(totalBilled - totalPaid, 0);
+  const totalOutstanding = centsCompare(totalBilled, totalPaid) > 0 ? centsSubtract(totalBilled, totalPaid) : "0";
 
+  const activeQueries = tab === "customers" ? [customersQ, invoicesQ] : [suppliersQ, billsQ];
+  const unavailable = activeQueries.some((query) => query.isPending || query.isError);
   const exportCSV = () => {
     let csv = "";
     if (tab === "customers") {
@@ -113,7 +116,7 @@ function StatementsContent({ tab }: { tab: StatementTab }) {
         filteredCustomerInvoices
           .map(
             (i) =>
-              `${i.invoice_number},${csvLabel(i.customer_name)},${i.invoice_date},${i.due_date},${i.total_amount},${i.paid_amount},${(Number(i.total_amount) - Number(i.paid_amount)).toFixed(2)},${i.status}`,
+              `${i.invoice_number},${csvLabel(i.customer_name)},${i.invoice_date},${i.due_date},${i.total_amount},${i.paid_amount},${i.status === "draft" || i.status === "cancelled" ? "0.00" : i.outstanding},${i.status}`,
           )
           .join("\n");
     } else {
@@ -134,6 +137,8 @@ function StatementsContent({ tab }: { tab: StatementTab }) {
     a.click();
     URL.revokeObjectURL(url);
   };
+
+  if (unavailable) return <Card><p role="status">{activeQueries.some((query) => query.isError) ? "Statement unavailable. Retry to load complete balances." : "Loading complete statement?"}</p><Button onClick={() => activeQueries.forEach((query) => void query.refetch())}>Retry</Button></Card>;
 
   return (
     <div className="mx-auto min-w-0 max-w-screen-2xl space-y-5">
@@ -192,7 +197,7 @@ function StatementsContent({ tab }: { tab: StatementTab }) {
           icon={FileText}
           iconTone="slate"
           label={tab === "customers" ? "Total invoiced" : "Total billed"}
-          value={formatLKR(totalBilled.toFixed(2))}
+          value={formatLKR(centsToDecimal(totalBilled))}
           caption={
             tab === "customers"
               ? `${filteredCustomerInvoices.length} invoices`
@@ -204,16 +209,16 @@ function StatementsContent({ tab }: { tab: StatementTab }) {
           iconTone="emerald"
           valueTone="emerald"
           label={tab === "customers" ? "Payments received" : "Payments made"}
-          value={formatLKR(totalPaid.toFixed(2))}
+          value={formatLKR(centsToDecimal(totalPaid))}
           caption="Settled against statements"
         />
         <WorkspaceStatCard
           icon={tab === "customers" ? Users : Building2}
-          iconTone={totalOutstanding > 0 ? "amber" : "emerald"}
-          valueTone={totalOutstanding > 0 ? "amber" : "emerald"}
+          iconTone={centsCompare(totalOutstanding, "0") > 0 ? "amber" : "emerald"}
+          valueTone={centsCompare(totalOutstanding, "0") > 0 ? "amber" : "emerald"}
           label="Open balance"
-          value={formatLKR(totalOutstanding.toFixed(2))}
-          caption={totalOutstanding > 0 ? "Outstanding balance due" : "All settled"}
+          value={formatLKR(centsToDecimal(totalOutstanding))}
+          caption={centsCompare(totalOutstanding, "0") > 0 ? "Outstanding balance due" : "All settled"}
         />
       </section>
 
@@ -272,8 +277,8 @@ function StatementsContent({ tab }: { tab: StatementTab }) {
                   filteredCustomerInvoices.map((inv) => {
                     const bal =
                       inv.status === "cancelled" || inv.status === "draft"
-                        ? 0
-                        : Math.max(Number(inv.total_amount) - Number(inv.paid_amount), 0);
+                        ? "0.00"
+                        : inv.outstanding;
                     return (
                       <tr key={inv.id} className="hover:bg-[#fafcfb]">
                         <td className="px-4 py-3 font-mono text-xs font-semibold text-[#16261e]">
@@ -295,7 +300,7 @@ function StatementsContent({ tab }: { tab: StatementTab }) {
                           {formatLKR(inv.paid_amount)}
                         </td>
                         <td className="px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums">
-                          {formatLKR(bal.toFixed(2))}
+                          {formatLKR(bal)}
                         </td>
                         <td className="px-4 py-3 text-xs capitalize text-[#4a5c53]">
                           {inv.status}

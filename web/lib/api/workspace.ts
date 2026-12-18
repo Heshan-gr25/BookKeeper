@@ -602,6 +602,8 @@ export function getWorkspaceJournalById(
 }
 
 export type BranchWorkflowSettings = {
+  keep_manual_journal_drafts?: boolean;
+  keep_transaction_drafts?: boolean;
   require_journal_approval: boolean;
   allow_branch_admin_self_approval: boolean;
 };
@@ -671,6 +673,10 @@ export type WorkspaceSupplierItem = {
 };
 
 export type WorkspaceBillItem = {
+ journal_state?:string;
+ pending_amount?:string;
+ available_to_pay?:string;
+ supplier_id: string;
   id: string;
   bill_number: string;
   supplier_name: string;
@@ -734,12 +740,13 @@ export function createWorkspaceBill(
 export function recordWorkspaceBillPayment(
   accessToken: string,
   billId: string,
-  amount: string
+  amount: string,
+  requestId?: string
 ) {
   return postWorkspaceMutation(
     accessToken,
     `/api/v1/bills/${encodeURIComponent(billId)}/payments`,
-    { amount }
+    { amount, request_id: requestId }
   );
 }
 

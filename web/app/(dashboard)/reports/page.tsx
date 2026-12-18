@@ -1,4 +1,5 @@
 "use client";
+import { centsAdd, centsToDecimal, decimalToCents } from "@/features/workspace/branch-books";
 
 import Link from "next/link";
 import { CashLedgerReconciliation } from "@/components/branch/cash-ledger-reconciliation";
@@ -462,10 +463,10 @@ export default function ReportsPage() {
             iconTone="slate"
             label="Liabilities & equity"
             value={financialValue(
-              (
-                Number(bsQuery.data.total_liabilities || 0) +
-                Number(bsQuery.data.total_equity || 0)
-              ).toFixed(2),
+              centsToDecimal(centsAdd(
+                decimalToCents(bsQuery.data.total_liabilities),
+                decimalToCents(bsQuery.data.total_equity),
+              )),
             )}
             caption={`Liab: ${financialValue(bsQuery.data.total_liabilities)} · Eq: ${financialValue(bsQuery.data.total_equity)}`}
           />
@@ -487,14 +488,14 @@ export default function ReportsPage() {
             icon={ArrowDownLeft}
             iconTone="emerald"
             valueTone="emerald"
-            label="Total inflows"
+            label="Gross receipts across accounts"
             value={financialValue(cfQuery.data.total_inflows)}
             caption={`${fromDate} – ${toDate}`}
           />
           <WorkspaceStatCard
             icon={ArrowUpRight}
             iconTone="rose"
-            label="Total outflows"
+            label="Gross payments across accounts"
             value={financialValue(cfQuery.data.total_outflows)}
             caption={`${(cfQuery.data.books ?? []).length} books`}
           />

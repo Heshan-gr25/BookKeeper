@@ -560,8 +560,16 @@ export default function BranchPermissionsPage() {
       {draft && (
         <Card className="space-y-3">
           <h3 className="text-xs font-bold uppercase tracking-wider text-[#6b7d73]">
-            Branch Approval & Solo-Branch Controls
+            Drafting & Approval Controls
           </h3>
+          {([
+            ["keep_manual_journal_drafts", "Keep manual journals as drafts", "On: save manual journals for editing. Off: post eligible entries or submit for required approval."],
+            ["keep_transaction_drafts", "Keep book transactions as drafts", "Applies to Cash, Sales, Petty Cash and Bank transaction entry. Off: complete entries on Save using existing approval rules."],
+          ] as const).map(([key, label, description]) => <label key={key} className="flex cursor-pointer items-start gap-3">
+            <input type="checkbox" checked={draft.workflow_settings[key] ?? (key === "keep_manual_journal_drafts")} onChange={(event) => setDraft({ ...draft, workflow_settings: { ...draft.workflow_settings, [key]: event.target.checked } })} className="mt-0.5 h-4 w-4 rounded border-[#cbd6d0] accent-[#07865e]" />
+            <div><p className="text-sm font-medium text-[#16261e]">{label}</p><p className="text-xs text-[#6b7d73]">{description}</p></div>
+          </label>)}
+          <p className="text-xs text-[#6b7d73]">These settings apply to new entries in this branch. Posting permissions, approval limits and period locks still apply. Opening cash remains a completed operation.</p>
           <label className="flex cursor-pointer items-start gap-3">
             <input
               type="checkbox"

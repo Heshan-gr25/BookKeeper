@@ -244,14 +244,14 @@ export default function NewTransactionPage() {
     if (!debitAccount || !creditAccount) return fail("Select two active accounts.");
     saving.current = true;
     try {
-      await createMutation.mutateAsync({ book_type: bookType, ...result.data });
+      const saved = await createMutation.mutateAsync({ book_type: bookType, ...result.data });
+      client.setQueryData(draftNoticeKey(user, bookType), Boolean(saved && typeof saved === "object" && "state" in saved && saved.state === "draft"));
     } catch {
       saving.current = false;
-      fail("Could not confirm the draft. Check the register before trying again.");
+      fail("Could not confirm the transaction. Check the register before trying again.");
       return;
     }
     void client.invalidateQueries({ queryKey: ["workspace", "transactions"] });
-    client.setQueryData(draftNoticeKey(user, bookType), true);
     router.push(backHref);
   });
 
@@ -276,7 +276,7 @@ export default function NewTransactionPage() {
         <SetupRequiredCard
           icon={Landmark}
           title="Set up at least two accounts first"
-          description="Double-entry transactions require a debit account and a credit account (for example, Cash and Sales Revenue) before you can record a draft."
+          description="Double-entry transactions require a debit account and a credit account (for example, Cash and Sales Revenue) before you can record a transaction."
           primaryHref="/accounts"
           primaryLabel="Open Chart of accounts →"
           secondaryLabel="Back to Transactions"
@@ -453,7 +453,7 @@ export default function NewTransactionPage() {
 
               {bookType === "petty_cash" && flowDirection === "in" && (
                 <p role="note" className="rounded-xl border border-[#dcebe2] bg-[#f1f8f4] px-3 py-2.5 text-xs leading-relaxed text-[#4a5c53]">
-                  This creates a balanced transfer draft. When posted, it debits Petty Cash and credits Cash on Hand.
+                  This creates a balanced transfer. When posted, it debits Petty Cash and credits Cash on Hand.
                 </p>
               )}
 

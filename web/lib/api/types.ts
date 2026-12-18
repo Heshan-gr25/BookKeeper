@@ -57,6 +57,8 @@ export interface MeResponse {
 }
 
 export interface PageQuery {
+ customer_id?: string;
+ supplier_id?: string;
   limit?: number;
   offset?: number;
   search?: string;
@@ -252,6 +254,7 @@ export interface TenantInspectResponse {
 }
 
 export interface WorkspaceAccountItem {
+ book_purpose?: "" | "cash" | "bank" | "petty_cash";
   id: string;
   code: string;
   name: string;
@@ -283,6 +286,7 @@ export interface WorkspaceCustomerItem {
 }
 
 export interface WorkspaceInvoiceItem {
+ customer_id: string;
   invoice_type?: "cash" | "credit";
   pending_amount?: string;
   available_to_collect?: string;
@@ -298,6 +302,7 @@ export interface WorkspaceInvoiceItem {
 }
 
 export interface WorkspaceTransactionItem {
+ movement_kind?: string;
   book_debits?: string;
   book_credits?: string;
   id: string;

@@ -39,7 +39,7 @@ func (r *WorkspaceRepository) ListAccounts(
 			return err
 		}
 
-		query := `SELECT a.id, a.account_code, a.name, COALESCE(c.type, ''), a.opening_balance::text, a.is_active
+		query := `SELECT a.id, a.account_code, a.name, COALESCE(c.type, ''), a.opening_balance::text, a.is_active,a.book_purpose
 			FROM accounts a
 			LEFT JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id` +
 			filter + paginateClause(len(args))
@@ -52,7 +52,7 @@ func (r *WorkspaceRepository) ListAccounts(
 
 		for rows.Next() {
 			var item models.WorkspaceAccount
-			if err := rows.Scan(&item.ID, &item.Code, &item.Name, &item.Type, &item.OpeningBalance, &item.IsActive); err != nil {
+			if err := rows.Scan(&item.ID, &item.Code, &item.Name, &item.Type, &item.OpeningBalance, &item.IsActive, &item.BookPurpose); err != nil {
 				return err
 			}
 			items = append(items, item)
@@ -167,7 +167,12 @@ func (r *WorkspaceRepository) ListInvoices(
 	tenantID uuid.UUID,
 	params models.PageParams,
 ) ([]models.WorkspaceInvoice, models.PageMeta, error) {
-	filter, args := buildListFilter("i.tenant_id = $1", []any{tenantID}, []string{"i.invoice_number", "c.name"}, "i.status", "", params)
+	base, values := "i.tenant_id = $1", []any{tenantID}
+	if params.CustomerID != "" {
+		base += " AND i.customer_id::text=$2"
+		values = append(values, params.CustomerID)
+	}
+	filter, args := buildListFilter(base, values, []string{"i.invoice_number", "c.name"}, "i.status", "", params)
 	items := make([]models.WorkspaceInvoice, 0, params.Limit)
 	var total int
 
@@ -179,7 +184,7 @@ func (r *WorkspaceRepository) ListInvoices(
 		}
 
 		query := `WITH reserved AS (SELECT invoice_id,SUM(amount) AS amount FROM invoice_payment_requests WHERE tenant_id=$1 AND status='pending' GROUP BY invoice_id)
-            SELECT i.id, i.invoice_number, COALESCE(c.name, ''), to_char(i.invoice_date, 'YYYY-MM-DD'),
+            SELECT i.id, i.customer_id, i.invoice_number, COALESCE(c.name, ''), to_char(i.invoice_date, 'YYYY-MM-DD'),
 				to_char(i.due_date, 'YYYY-MM-DD'), i.status, i.total_amount::text, i.paid_amount::text,
 				(i.total_amount - i.paid_amount)::text,i.invoice_type,COALESCE(r.amount,0)::text,GREATEST(i.total_amount-i.paid_amount-COALESCE(r.amount,0),0)::text
             FROM invoices i LEFT JOIN reserved r ON r.invoice_id=i.id
@@ -196,7 +201,7 @@ func (r *WorkspaceRepository) ListInvoices(
 		for rows.Next() {
 			var item models.WorkspaceInvoice
 			if err := rows.Scan(
-				&item.ID, &item.InvoiceNumber, &item.CustomerName, &item.InvoiceDate, &item.DueDate,
+				&item.ID, &item.CustomerID, &item.InvoiceNumber, &item.CustomerName, &item.InvoiceDate, &item.DueDate,
 				&item.Status, &item.TotalAmount, &item.PaidAmount, &item.Outstanding, &item.InvoiceType, &item.PendingAmount, &item.AvailableToCollect,
 			); err != nil {
 				return err
@@ -222,9 +227,7 @@ func (r *WorkspaceRepository) ListTransactions(
             JOIN chart_of_accounts scoped_c ON scoped_c.id=scoped_a.chart_account_id AND scoped_c.tenant_id=scoped_a.tenant_id
             WHERE scoped_l.journal_entry_id=j.id AND scoped_l.tenant_id=j.tenant_id AND (
                 ($2='sales' AND scoped_c.type='income') OR
-                (scoped_c.type='asset' AND CASE WHEN lower(scoped_a.name) LIKE '%petty%' THEN 'petty_cash'
-                    WHEN lower(scoped_a.name) LIKE '%bank%' THEN 'bank'
-                    WHEN lower(scoped_a.name) LIKE '%cash%' THEN 'cash' END=$2)))`
+                (scoped_c.type='asset' AND scoped_a.book_purpose=$2)))`
 		values = append(values, params.BookScope)
 	}
 	// One register row per journal, including journals created without a transaction wrapper.
@@ -242,9 +245,7 @@ func (r *WorkspaceRepository) ListTransactions(
 
 	scopePredicate := "TRUE"
 	if params.BookScope != "" {
-		scopePredicate = `(($2='sales' AND c.type='income') OR (c.type='asset' AND CASE
-          WHEN lower(a.name) LIKE '%petty%' THEN 'petty_cash' WHEN lower(a.name) LIKE '%bank%' THEN 'bank'
-          WHEN lower(a.name) LIKE '%cash%' THEN 'cash' END=$2))`
+		scopePredicate = `(($2='sales' AND c.type='income') OR (c.type='asset' AND a.book_purpose=$2))`
 	}
 	debitExpr := "COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit='debit' AND " + scopePredicate + "),0)"
 	creditExpr := "COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit='credit' AND " + scopePredicate + "),0)"
@@ -263,7 +264,12 @@ func (r *WorkspaceRepository) ListTransactions(
 		query := registerCTE + `SELECT t.id, t.journal_entry_id, t.reference, t.description, to_char(t.transaction_date, 'YYYY-MM-DD'),
 				b.book_type, j.state,
 				GREATEST(` + debitExpr + `,` + creditExpr + `)::text,
-				to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),` + scopedDebits + `,` + scopedCredits + `
+				to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),` + scopedDebits + `,` + scopedCredits + `,
+ CASE WHEN BOOL_OR(c.type IN ('expense','cogs')) THEN 'expense'
+ WHEN BOOL_OR(c.type='income') THEN 'income'
+ WHEN COALESCE(SUM(l.amount) FILTER(WHERE a.book_purpose IN ('cash','bank','petty_cash') AND l.debit_credit='debit'),0)>0 AND COALESCE(SUM(l.amount) FILTER(WHERE a.book_purpose IN ('cash','bank','petty_cash') AND l.debit_credit='credit'),0)>0 THEN 'transfer'
+ WHEN COALESCE(SUM(l.amount) FILTER(WHERE a.book_purpose IN ('cash','bank','petty_cash') AND l.debit_credit='debit'),0)>0 THEN 'receipt'
+ WHEN COALESCE(SUM(l.amount) FILTER(WHERE a.book_purpose IN ('cash','bank','petty_cash') AND l.debit_credit='credit'),0)>0 THEN 'payment' ELSE 'journal' END
 			FROM registers t
 			JOIN journal_entries j ON j.id = t.journal_entry_id AND j.tenant_id = t.tenant_id
 			JOIN accounting_books b ON b.id = j.book_id AND b.tenant_id = j.tenant_id
@@ -283,7 +289,7 @@ func (r *WorkspaceRepository) ListTransactions(
 			var item models.WorkspaceTransaction
 			if err := rows.Scan(
 				&item.ID, &item.JournalEntryID, &item.Reference, &item.Description, &item.TransactionDate,
-				&item.BookType, &item.State, &item.Amount, &item.CreatedAt, &item.BookDebits, &item.BookCredits,
+				&item.BookType, &item.State, &item.Amount, &item.CreatedAt, &item.BookDebits, &item.BookCredits, &item.MovementKind,
 			); err != nil {
 				return err
 			}
@@ -517,7 +523,7 @@ func (r *WorkspaceRepository) CreateTransaction(
 			_ = tx.QueryRow(ctx, `
 				SELECT EXISTS(
 					SELECT 1 FROM accounts
-					WHERE id = $1 AND tenant_id = $2 AND LOWER(name) LIKE '%petty%'
+					WHERE id = $1 AND tenant_id = $2 AND book_purpose='petty_cash'
 				)`, in.DebitAccountID, tenantID).Scan(&isReplenishment)
 			if !isReplenishment && amt > pettyCashCap {
 				return fmt.Errorf("petty cash voucher exceeds branch cap of LKR %.2f", pettyCashCap)
@@ -558,6 +564,15 @@ func (r *WorkspaceRepository) CreateTransaction(
 			return err
 		}
 
+		var keepDraft bool
+		err := tx.QueryRow(ctx, `SELECT keep_transaction_drafts FROM branch_workflow_settings WHERE tenant_id=$1`, tenantID).Scan(&keepDraft)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if keepDraft {
+			created.State = string(models.JournalStateDraft)
+			return nil
+		}
 		// Determine whether this entry requires approval or auto-posts under governance thresholds.
 		var requireApproval bool = false
 		_ = tx.QueryRow(ctx, `
@@ -591,7 +606,7 @@ func (r *WorkspaceRepository) CreateTransaction(
 			created.State = string(models.JournalStatePosted)
 		} else {
 			req := &models.ApprovalRequest{}
-			if err := submitJournalApprovalTx(ctx, tx, tenantID, journalID, actorID, req, nil); err != nil {
+			if err := submitJournalApprovalTx(ctx, tx, tenantID, journalID, actorID, req, &models.AuditLog{TenantID: tenantID, ActorID: &actorID, EventType: "JOURNAL.SUBMIT", ResourceType: "journal_entry", Action: "SUBMIT", Status: "success"}); err != nil {
 				return err
 			}
 			created.State = string(models.JournalStatePendingApproval)
@@ -1064,8 +1079,8 @@ func (r *WorkspaceRepository) QueryPostedAccountBalances(
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT a.id, a.account_code, a.name, COALESCE(c.type, ''),
-			       COALESCE(SUM(l.amount) FILTER (WHERE j.id IS NOT NULL AND l.debit_credit = 'debit'), 0)::text AS debit_total,
-			       COALESCE(SUM(l.amount) FILTER (WHERE j.id IS NOT NULL AND l.debit_credit = 'credit'), 0)::text AS credit_total
+			       (COALESCE(SUM(l.amount) FILTER (WHERE j.id IS NOT NULL AND l.debit_credit = 'debit'), 0)+CASE WHEN $2='' THEN GREATEST(CASE WHEN c.type IN ('liability','equity','income') THEN -a.opening_balance ELSE a.opening_balance END,0) ELSE 0 END)::text AS debit_total,
+			       (COALESCE(SUM(l.amount) FILTER (WHERE j.id IS NOT NULL AND l.debit_credit = 'credit'), 0)+CASE WHEN $2='' THEN GREATEST(CASE WHEN c.type IN ('liability','equity','income') THEN a.opening_balance ELSE -a.opening_balance END,0) ELSE 0 END)::text AS credit_total
 			FROM accounts a
 			LEFT JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
 			LEFT JOIN journal_line_items l ON l.account_id = a.id AND l.tenant_id = a.tenant_id
@@ -1105,9 +1120,7 @@ func (r *WorkspaceRepository) QueryPostedCashFlow(
 		rows, err := tx.Query(ctx, `
             WITH scoped_accounts AS (
                 SELECT a.id, a.opening_balance,
-                    CASE WHEN lower(a.name) LIKE '%petty%' THEN 'petty_cash'
-                         WHEN lower(a.name) LIKE '%bank%' THEN 'bank'
-                         WHEN lower(a.name) LIKE '%cash%' THEN 'cash' END AS book_type
+                    a.book_purpose AS book_type
                 FROM accounts a JOIN chart_of_accounts c ON c.id=a.chart_account_id AND c.tenant_id=a.tenant_id
                 WHERE a.tenant_id=$1 AND c.type='asset'
             ), openings AS (
@@ -1154,6 +1167,7 @@ func (r *WorkspaceRepository) GetBranchCapabilitiesOverrides(
 ) (map[string]map[string]bool, models.BranchWorkflowSettings, error) {
 	overrides := make(map[string]map[string]bool)
 	settings := models.BranchWorkflowSettings{
+		KeepManualJournalDrafts:      true,
 		RequireJournalApproval:       true,
 		AllowBranchAdminSelfApproval: false,
 	}
@@ -1182,10 +1196,10 @@ func (r *WorkspaceRepository) GetBranchCapabilitiesOverrides(
 		}
 
 		err = tx.QueryRow(ctx, `
-			SELECT require_journal_approval, allow_branch_admin_self_approval
+			SELECT require_journal_approval, allow_branch_admin_self_approval, keep_manual_journal_drafts, keep_transaction_drafts
 			FROM branch_workflow_settings
 			WHERE tenant_id = $1`, tenantID).
-			Scan(&settings.RequireJournalApproval, &settings.AllowBranchAdminSelfApproval)
+			Scan(&settings.RequireJournalApproval, &settings.AllowBranchAdminSelfApproval, &settings.KeepManualJournalDrafts, &settings.KeepTransactionDrafts)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -1216,17 +1230,18 @@ func (r *WorkspaceRepository) SaveBranchCapabilities(
 		}
 
 		_, err := tx.Exec(ctx, `
-			INSERT INTO branch_workflow_settings (tenant_id, require_journal_approval, allow_branch_admin_self_approval, updated_by, updated_at)
-			VALUES ($1, $2, $3, $4, NOW())
+			INSERT INTO branch_workflow_settings (tenant_id, require_journal_approval, allow_branch_admin_self_approval, updated_by, updated_at, keep_manual_journal_drafts, keep_transaction_drafts)
+			VALUES ($1, $2, $3, $4, NOW(), $5, $6)
 			ON CONFLICT (tenant_id)
 			DO UPDATE SET require_journal_approval = EXCLUDED.require_journal_approval,
 			              allow_branch_admin_self_approval = EXCLUDED.allow_branch_admin_self_approval,
+ keep_manual_journal_drafts = EXCLUDED.keep_manual_journal_drafts, keep_transaction_drafts = EXCLUDED.keep_transaction_drafts,
 			              updated_by = EXCLUDED.updated_by,
 			              updated_at = NOW()`,
 			tenantID,
 			matrix.WorkflowSettings.RequireJournalApproval,
 			matrix.WorkflowSettings.AllowBranchAdminSelfApproval,
-			actorID,
+			actorID, matrix.WorkflowSettings.KeepManualJournalDrafts, matrix.WorkflowSettings.KeepTransactionDrafts,
 		)
 		return err
 	})
@@ -1348,7 +1363,12 @@ func (r *WorkspaceRepository) ListBills(
 	tenantID uuid.UUID,
 	params models.PageParams,
 ) ([]models.WorkspaceBill, models.PageMeta, error) {
-	filter, args := buildListFilter("b.tenant_id = $1", []any{tenantID}, []string{"b.bill_number", "s.name", "b.description"}, "b.status", "", params)
+	base, values := "b.tenant_id = $1", []any{tenantID}
+	if params.SupplierID != "" {
+		base += " AND b.supplier_id::text=$2"
+		values = append(values, params.SupplierID)
+	}
+	filter, args := buildListFilter(base, values, []string{"b.bill_number", "s.name", "b.description"}, "b.status", "", params)
 	items := make([]models.WorkspaceBill, 0, params.Limit)
 	var total int
 
@@ -1356,9 +1376,9 @@ func (r *WorkspaceRepository) ListBills(
 		if err := tx.QueryRow(ctx, "SELECT COUNT(*) FROM bills b JOIN suppliers s ON s.id = b.supplier_id AND s.tenant_id = b.tenant_id"+filter, args...).Scan(&total); err != nil {
 			return err
 		}
-		query := `SELECT b.id, b.bill_number, s.name, to_char(b.bill_date,'YYYY-MM-DD'), to_char(b.due_date,'YYYY-MM-DD'),
-				b.description, b.status, b.total_amount::text, b.paid_amount::text, (b.total_amount - b.paid_amount)::text
-			FROM bills b
+		query := `WITH reserves AS(SELECT bill_id,SUM(amount) amount FROM bill_payment_requests WHERE tenant_id=$1 AND status='pending' GROUP BY bill_id) SELECT b.id, b.supplier_id, b.bill_number, s.name, to_char(b.bill_date,'YYYY-MM-DD'), to_char(b.due_date,'YYYY-MM-DD'),
+				b.description, b.status, b.total_amount::text, b.paid_amount::text, (b.total_amount - b.paid_amount)::text,COALESCE(j.state,'unrecorded'),COALESCE(reserves.amount,0)::text,GREATEST(b.total_amount-b.paid_amount-COALESCE(reserves.amount,0),0)::text
+			FROM bills b LEFT JOIN reserves ON reserves.bill_id=b.id LEFT JOIN journal_entries j ON j.id=b.accrual_journal_entry_id AND j.tenant_id=b.tenant_id
 			JOIN suppliers s ON s.id = b.supplier_id AND s.tenant_id = b.tenant_id` +
 			filter + ` ORDER BY b.bill_date DESC, b.created_at DESC` + paginateClause(len(args))
 
@@ -1369,8 +1389,8 @@ func (r *WorkspaceRepository) ListBills(
 		defer rows.Close()
 		for rows.Next() {
 			var item models.WorkspaceBill
-			if err := rows.Scan(&item.ID, &item.BillNumber, &item.SupplierName, &item.BillDate, &item.DueDate,
-				&item.Description, &item.Status, &item.TotalAmount, &item.PaidAmount, &item.Outstanding); err != nil {
+			if err := rows.Scan(&item.ID, &item.SupplierID, &item.BillNumber, &item.SupplierName, &item.BillDate, &item.DueDate,
+				&item.Description, &item.Status, &item.TotalAmount, &item.PaidAmount, &item.Outstanding, &item.JournalState, &item.PendingAmount, &item.AvailableToPay); err != nil {
 				return err
 			}
 			items = append(items, item)
@@ -1378,274 +1398,6 @@ func (r *WorkspaceRepository) ListBills(
 		return rows.Err()
 	})
 	return items, params.Meta(total), err
-}
-
-func (r *WorkspaceRepository) CreateBill(
-	ctx context.Context,
-	tenantID, actorID uuid.UUID,
-	in models.CreateBillInput,
-) (*models.WorkspaceBill, error) {
-	var created models.WorkspaceBill
-	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		var supplierName string
-		if err := tx.QueryRow(ctx, `SELECT name FROM suppliers WHERE tenant_id = $1 AND id = $2 AND is_active`, tenantID, in.SupplierID).Scan(&supplierName); err != nil {
-			return errors.New("supplier is inactive or not found")
-		}
-		// Enforce hierarchical period lock date on supplier bills.
-		var lockDate string
-		_ = tx.QueryRow(ctx, `
-			WITH RECURSIVE chain AS (
-				SELECT id, parent_id, 0 AS depth FROM tenants WHERE id = $1
-				UNION ALL
-				SELECT t.id, t.parent_id, c.depth + 1 FROM tenants t INNER JOIN chain c ON t.id = c.parent_id
-			)
-			SELECT COALESCE(to_char(gp.period_lock_date, 'YYYY-MM-DD'), '')
-			FROM chain c JOIN governance_policies gp ON gp.tenant_id = c.id
-			WHERE gp.period_lock_date IS NOT NULL
-			ORDER BY c.depth ASC LIMIT 1`, tenantID).Scan(&lockDate)
-		if lockDate != "" && in.BillDate <= lockDate {
-			return fmt.Errorf("period is locked through %s; backdated bills are not allowed", lockDate)
-		}
-		err := tx.QueryRow(ctx, `
-			INSERT INTO bills (tenant_id, supplier_id, bill_number, bill_date, due_date, description, status, total_amount, paid_amount, created_by)
-			VALUES ($1, $2, $3, $4::date, $5::date, $6, 'open', $7::numeric(15,2), 0, $8)
-			RETURNING id, bill_number, to_char(bill_date,'YYYY-MM-DD'), to_char(due_date,'YYYY-MM-DD'),
-			          description, status, total_amount::text, paid_amount::text, (total_amount - paid_amount)::text`,
-			tenantID, in.SupplierID, in.BillNumber, in.BillDate, in.DueDate, in.Description, in.TotalAmount, actorID,
-		).Scan(&created.ID, &created.BillNumber, &created.BillDate, &created.DueDate,
-			&created.Description, &created.Status, &created.TotalAmount, &created.PaidAmount, &created.Outstanding)
-		if err != nil {
-			return err
-		}
-		created.SupplierName = supplierName
-
-		// Auto-post Supplier Bill accrual (Dr Operating Expense / Cr Accounts Payable).
-		var bookID, expAccountID, apAccountID uuid.UUID
-		_ = tx.QueryRow(ctx, `
-			SELECT id FROM accounting_books
-			WHERE tenant_id = $1 AND is_active = TRUE
-			ORDER BY CASE WHEN book_type = 'cash' THEN 0 ELSE 1 END, created_at ASC
-			LIMIT 1`, tenantID).Scan(&bookID)
-
-		_ = tx.QueryRow(ctx, `
-			SELECT a.id FROM accounts a
-			JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
-			WHERE a.tenant_id = $1 AND a.is_active = TRUE AND c.type IN ('expense', 'cogs')
-			ORDER BY CASE WHEN c.type = 'expense' THEN 0 ELSE 1 END, a.created_at ASC
-			LIMIT 1`, tenantID).Scan(&expAccountID)
-
-		_ = tx.QueryRow(ctx, `
-			SELECT a.id FROM accounts a
-			JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
-			WHERE a.tenant_id = $1 AND a.is_active = TRUE AND c.type = 'liability'
-			ORDER BY CASE WHEN LOWER(a.name) LIKE '%payable%' THEN 0 WHEN c.code LIKE '20%' THEN 1 ELSE 2 END, a.created_at ASC
-			LIMIT 1`, tenantID).Scan(&apAccountID)
-
-		var billAmt float64
-		_, _ = fmt.Sscanf(created.TotalAmount, "%f", &billAmt)
-
-		if bookID != uuid.Nil && expAccountID != uuid.Nil && apAccountID != uuid.Nil && expAccountID != apAccountID && billAmt > 0 {
-			desc := fmt.Sprintf("Supplier bill %s — %s", created.BillNumber, supplierName)
-			var journalID uuid.UUID
-			if err := tx.QueryRow(ctx, `
-				INSERT INTO journal_entries (tenant_id, book_id, entry_date, reference, description, state, created_by)
-				VALUES ($1, $2, $3::date, $4, $5, 'draft', $6)
-				RETURNING id`,
-				tenantID, bookID, created.BillDate, created.BillNumber, desc, actorID,
-			).Scan(&journalID); err != nil {
-				return err
-			}
-
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO journal_line_items (tenant_id, journal_entry_id, account_id, amount, debit_credit, description, sort_order)
-				VALUES ($1, $2, $3, $4::numeric(15,2), 'debit', $5, 0),
-				       ($1, $2, $6, $4::numeric(15,2), 'credit', $5, 1)`,
-				tenantID, journalID, expAccountID, created.TotalAmount, desc, apAccountID,
-			); err != nil {
-				return err
-			}
-
-			batch := "BILL-" + created.BillNumber
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO transactions (tenant_id, journal_entry_id, transaction_date, batch_number, reference, description)
-				VALUES ($1, $2, $3::date, $4, $5, $6)`,
-				tenantID, journalID, created.BillDate, batch, created.BillNumber, desc,
-			); err != nil {
-				return err
-			}
-
-			var requireApproval bool = false
-			_ = tx.QueryRow(ctx, `
-				SELECT require_journal_approval FROM branch_workflow_settings WHERE tenant_id = $1`,
-				tenantID,
-			).Scan(&requireApproval)
-
-			var approvalThreshold float64 = 1000000.00
-			_ = tx.QueryRow(ctx, `
-				WITH RECURSIVE chain AS (
-					SELECT id, parent_id, 0 AS depth FROM tenants WHERE id = $1
-					UNION ALL
-					SELECT t.id, t.parent_id, c.depth + 1 FROM tenants t INNER JOIN chain c ON t.id = c.parent_id
-				)
-				SELECT gp.approval_threshold_lkr::float8
-				FROM chain c JOIN governance_policies gp ON gp.tenant_id = c.id
-				ORDER BY c.depth ASC LIMIT 1`, tenantID).Scan(&approvalThreshold)
-
-			if !requireApproval && billAmt < approvalThreshold {
-				if _, err := tx.Exec(ctx, `
-					UPDATE journal_entries
-					SET state = 'posted', posted_by = $3, posted_at = NOW(), updated_at = NOW()
-					WHERE id = $1 AND tenant_id = $2 AND state = 'draft'`,
-					journalID, tenantID, actorID,
-				); err != nil {
-					return err
-				}
-			} else {
-				req := &models.ApprovalRequest{}
-				if err := submitJournalApprovalTx(ctx, tx, tenantID, journalID, actorID, req, nil); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &created, nil
-}
-
-func (r *WorkspaceRepository) RecordBillPayment(
-	ctx context.Context,
-	tenantID, billID uuid.UUID,
-	amount string,
-) (*models.WorkspaceBill, error) {
-	var updated models.WorkspaceBill
-	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		var isClosed bool
-		_ = tx.QueryRow(ctx, `
-			SELECT EXISTS(
-				SELECT 1 FROM daily_cash_closes
-				WHERE tenant_id = $1 AND close_date = CURRENT_DATE AND status = 'closed'
-			)`, tenantID).Scan(&isClosed)
-		if isClosed {
-			return errors.New("cash book for today is already closed; cannot record new bill payments")
-		}
-		var actorID uuid.UUID
-		err := tx.QueryRow(ctx, `
-			UPDATE bills b
-			SET paid_amount = b.paid_amount + $3::numeric(15,2),
-			    status = CASE WHEN b.paid_amount + $3::numeric(15,2) >= b.total_amount THEN 'paid' ELSE 'partial' END,
-			    updated_at = NOW()
-			FROM suppliers s
-			WHERE b.id = $1 AND b.tenant_id = $2 AND s.id = b.supplier_id
-			  AND b.status IN ('open', 'partial')
-			  AND b.paid_amount + $3::numeric(15,2) <= b.total_amount
-			RETURNING b.id, b.bill_number, s.name, to_char(b.bill_date,'YYYY-MM-DD'), to_char(b.due_date,'YYYY-MM-DD'),
-			          b.description, b.status, b.total_amount::text, b.paid_amount::text, (b.total_amount - b.paid_amount)::text, b.created_by`,
-			billID, tenantID, amount,
-		).Scan(&updated.ID, &updated.BillNumber, &updated.SupplierName, &updated.BillDate, &updated.DueDate,
-			&updated.Description, &updated.Status, &updated.TotalAmount, &updated.PaidAmount, &updated.Outstanding, &actorID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errors.New("bill is not payable or payment exceeds outstanding balance")
-		}
-		if err != nil {
-			return err
-		}
-
-		// Auto-post Cash Book outflow (Dr Accounts Payable / Cr Cash on Hand).
-		var cashBookID, apAccountID, cashAccountID uuid.UUID
-		_ = tx.QueryRow(ctx, `
-			SELECT id FROM accounting_books
-			WHERE tenant_id = $1 AND book_type = 'cash' AND is_active = TRUE
-			LIMIT 1`, tenantID).Scan(&cashBookID)
-
-		_ = tx.QueryRow(ctx, `
-			SELECT a.id FROM accounts a
-			JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
-			WHERE a.tenant_id = $1 AND a.is_active = TRUE AND c.type = 'liability'
-			ORDER BY CASE WHEN LOWER(a.name) LIKE '%payable%' THEN 0 WHEN c.code LIKE '20%' THEN 1 ELSE 2 END, a.created_at ASC
-			LIMIT 1`, tenantID).Scan(&apAccountID)
-
-		_ = tx.QueryRow(ctx, `
-			SELECT a.id FROM accounts a
-			JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
-			WHERE a.tenant_id = $1 AND a.is_active = TRUE AND c.type = 'asset'
-			ORDER BY CASE WHEN LOWER(a.name) LIKE '%cash on hand%' THEN 0 WHEN LOWER(a.name) LIKE '%cash%' THEN 1 ELSE 2 END, a.created_at ASC
-			LIMIT 1`, tenantID).Scan(&cashAccountID)
-
-		var payAmt float64
-		_, _ = fmt.Sscanf(amount, "%f", &payAmt)
-
-		if cashBookID != uuid.Nil && apAccountID != uuid.Nil && cashAccountID != uuid.Nil && apAccountID != cashAccountID && payAmt > 0 {
-			desc := fmt.Sprintf("Bill payment %s — %s", updated.BillNumber, updated.SupplierName)
-			var journalID uuid.UUID
-			if err := tx.QueryRow(ctx, `
-				INSERT INTO journal_entries (tenant_id, book_id, entry_date, reference, description, state, created_by)
-				VALUES ($1, $2, CURRENT_DATE, $3, $4, 'draft', $5)
-				RETURNING id`,
-				tenantID, cashBookID, updated.BillNumber, desc, actorID,
-			).Scan(&journalID); err != nil {
-				return err
-			}
-
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO journal_line_items (tenant_id, journal_entry_id, account_id, amount, debit_credit, description, sort_order)
-				VALUES ($1, $2, $3, $4::numeric(15,2), 'debit', $5, 0),
-				       ($1, $2, $6, $4::numeric(15,2), 'credit', $5, 1)`,
-				tenantID, journalID, apAccountID, amount, desc, cashAccountID,
-			); err != nil {
-				return err
-			}
-
-			batch := "BPAY-" + updated.BillNumber + "-" + uuid.New().String()[:4]
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO transactions (tenant_id, journal_entry_id, transaction_date, batch_number, reference, description)
-				VALUES ($1, $2, CURRENT_DATE, $3, $4, $5)`,
-				tenantID, journalID, batch, updated.BillNumber, desc,
-			); err != nil {
-				return err
-			}
-
-			var requireApproval bool = false
-			_ = tx.QueryRow(ctx, `
-				SELECT require_journal_approval FROM branch_workflow_settings WHERE tenant_id = $1`,
-				tenantID,
-			).Scan(&requireApproval)
-
-			var approvalThreshold float64 = 1000000.00
-			_ = tx.QueryRow(ctx, `
-				WITH RECURSIVE chain AS (
-					SELECT id, parent_id, 0 AS depth FROM tenants WHERE id = $1
-					UNION ALL
-					SELECT t.id, t.parent_id, c.depth + 1 FROM tenants t INNER JOIN chain c ON t.id = c.parent_id
-				)
-				SELECT gp.approval_threshold_lkr::float8
-				FROM chain c JOIN governance_policies gp ON gp.tenant_id = c.id
-				ORDER BY c.depth ASC LIMIT 1`, tenantID).Scan(&approvalThreshold)
-
-			if !requireApproval && payAmt < approvalThreshold {
-				if _, err := tx.Exec(ctx, `
-					UPDATE journal_entries
-					SET state = 'posted', posted_by = $3, posted_at = NOW(), updated_at = NOW()
-					WHERE id = $1 AND tenant_id = $2 AND state = 'draft'`,
-					journalID, tenantID, actorID,
-				); err != nil {
-					return err
-				}
-			} else {
-				req := &models.ApprovalRequest{}
-				if err := submitJournalApprovalTx(ctx, tx, tenantID, journalID, actorID, req, nil); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &updated, nil
 }
 
 // GetEffectiveGovernancePolicy resolves the effective financial control policy walking Branch -> Business -> Firm -> Default.
@@ -1918,9 +1670,9 @@ func (r *WorkspaceRepository) GetBankReconciliation(
 	txns := make([]models.WorkspaceTransaction, 0)
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT id, to_char(statement_date,'YYYY-MM-DD'), description, reference,
-			       amount::text, direction, status, matched_transaction_id
-			FROM bank_statement_lines
+			SELECT s.id, to_char(statement_date,'YYYY-MM-DD'), description, reference,
+			       amount::text, direction, status,(SELECT l.id FROM journal_line_items l WHERE l.tenant_id=s.tenant_id AND l.journal_entry_id=s.matched_journal_id AND l.account_id=s.matched_account_id ORDER BY l.sort_order LIMIT 1)
+			FROM bank_statement_lines s
 			WHERE tenant_id = $1
 			ORDER BY statement_date DESC, created_at DESC
 			LIMIT 200`, tenantID)
@@ -1941,16 +1693,17 @@ func (r *WorkspaceRepository) GetBankReconciliation(
 		}
 
 		tRows, err := tx.Query(ctx, `
-			SELECT t.id, t.journal_entry_id, t.reference, t.description, to_char(t.transaction_date,'YYYY-MM-DD'),
-			       b.book_type, j.state, COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit = 'debit'), 0)::text
-			FROM transactions t
-			JOIN journal_entries j ON j.id = t.journal_entry_id AND j.tenant_id = t.tenant_id
-			JOIN accounting_books b ON b.id = j.book_id AND b.tenant_id = j.tenant_id
-			LEFT JOIN journal_line_items l ON l.journal_entry_id = j.id AND l.tenant_id = j.tenant_id
-			WHERE t.tenant_id = $1 AND b.book_type = 'bank' AND j.state <> 'cancelled'
-			GROUP BY t.id, t.journal_entry_id, t.reference, t.description, t.transaction_date, b.book_type, j.state, t.created_at
-			ORDER BY t.transaction_date DESC, t.created_at DESC
-			LIMIT 200`, tenantID)
+            SELECT (array_agg(l.id ORDER BY l.sort_order))[1], j.id, j.reference, j.description, to_char(j.entry_date,'YYYY-MM-DD'),
+                   b.book_type, j.state, SUM(CASE WHEN l.debit_credit='debit' THEN l.amount ELSE -l.amount END)::text
+            FROM journal_entries j
+            JOIN accounting_books b ON b.id=j.book_id AND b.tenant_id=j.tenant_id
+            JOIN journal_line_items l ON l.journal_entry_id=j.id AND l.tenant_id=j.tenant_id
+            JOIN accounts a ON a.id=l.account_id AND a.tenant_id=j.tenant_id
+            JOIN chart_of_accounts c ON c.id=a.chart_account_id AND c.tenant_id=a.tenant_id
+            WHERE j.tenant_id=$1 AND j.state='posted' AND c.type='asset' AND a.book_purpose='bank'
+            GROUP BY j.id,b.book_type,a.id
+            HAVING SUM(CASE WHEN l.debit_credit='debit' THEN l.amount ELSE -l.amount END)<>0
+            ORDER BY j.entry_date DESC,j.created_at DESC LIMIT 200`, tenantID)
 		if err != nil {
 			return err
 		}
@@ -1981,7 +1734,7 @@ func (r *WorkspaceRepository) CreateBankStatementLines(
 			if err := tx.QueryRow(ctx, `
 				INSERT INTO bank_statement_lines (tenant_id, statement_date, description, reference, amount, direction, status, created_by)
 				VALUES ($1, $2::date, $3, $4, $5::numeric(15,2), $6, 'unmatched', $7)
-				RETURNING id, to_char(statement_date,'YYYY-MM-DD'), description, reference, amount::text, direction, status, matched_transaction_id`,
+				RETURNING id, to_char(statement_date,'YYYY-MM-DD'), description, reference, amount::text, direction, status, matched_journal_id`,
 				tenantID, in.StatementDate, in.Description, in.Reference, in.Amount, in.Direction, actorID,
 			).Scan(&l.ID, &l.StatementDate, &l.Description, &l.Reference, &l.Amount, &l.Direction, &l.Status, &l.MatchedTransactionID); err != nil {
 				return err
@@ -2006,35 +1759,38 @@ func (r *WorkspaceRepository) SetBankStatementLineMatch(
 		var recBy *uuid.UUID
 		if matched {
 			if txnID == nil || *txnID == uuid.Nil {
-				return errors.New("a posted bank transaction must be selected to match a statement line")
+				return fmt.Errorf("%w: select a posted bank movement to match the statement", ErrFinancialOperation)
 			}
-			var isValidBankTxn bool
-			if err := tx.QueryRow(ctx, `
-				SELECT EXISTS(
-					SELECT 1
-					FROM transactions t
-					JOIN journal_entries je ON je.id = t.journal_entry_id AND je.tenant_id = t.tenant_id
-					JOIN accounting_books b ON b.id = je.book_id AND b.tenant_id = je.tenant_id
-					WHERE t.id = $1 AND t.tenant_id = $2
-					  AND je.state = 'posted'
-					  AND b.book_type = 'bank'
-				)`, *txnID, tenantID).Scan(&isValidBankTxn); err != nil {
+			// Serialize all matches within this tenant before checking availability.
+			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 48))", tenantID); err != nil {
 				return err
 			}
-			if !isValidBankTxn {
-				return errors.New("selected transaction must be a posted bank book entry")
+			var journalID, accountID uuid.UUID
+			err := tx.QueryRow(ctx, `
+                SELECT j.id, a.id
+                FROM journal_entries j
+                JOIN journal_line_items l ON l.journal_entry_id=j.id AND l.tenant_id=j.tenant_id
+                JOIN accounts a ON a.id=l.account_id AND a.tenant_id=j.tenant_id
+                JOIN chart_of_accounts c ON c.id=a.chart_account_id AND c.tenant_id=a.tenant_id
+                JOIN bank_statement_lines s ON s.id=$3 AND s.tenant_id=j.tenant_id
+                WHERE j.tenant_id=$2 AND j.state='posted'
+                  AND (j.id=$1 OR EXISTS(SELECT 1 FROM journal_line_items picked WHERE picked.id=$1 AND picked.journal_entry_id=j.id AND picked.account_id=a.id AND picked.tenant_id=j.tenant_id) OR EXISTS(SELECT 1 FROM transactions t WHERE t.id=$1 AND t.tenant_id=j.tenant_id AND t.journal_entry_id=j.id))
+                  AND c.type='asset' AND a.book_purpose='bank'
+                GROUP BY j.id,a.id,s.amount,s.direction
+                HAVING SUM(CASE WHEN l.debit_credit='debit' THEN l.amount ELSE -l.amount END)=CASE WHEN s.direction='credit' THEN s.amount ELSE -s.amount END
+                  AND (EXISTS(SELECT 1 FROM journal_line_items picked WHERE picked.id=$1 AND picked.journal_entry_id=j.id AND picked.account_id=a.id AND picked.tenant_id=j.tenant_id) OR (SELECT COUNT(DISTINCT li.account_id) FROM journal_line_items li JOIN accounts aa ON aa.id=li.account_id AND aa.tenant_id=li.tenant_id JOIN chart_of_accounts cc ON cc.id=aa.chart_account_id AND cc.tenant_id=aa.tenant_id WHERE li.journal_entry_id=j.id AND li.tenant_id=j.tenant_id AND cc.type='asset' AND aa.book_purpose='bank')=1)
+                  AND NOT EXISTS(SELECT 1 FROM bank_statement_lines other WHERE other.tenant_id=j.tenant_id AND other.matched_journal_id=j.id AND other.matched_account_id=a.id AND other.status='matched' AND other.id<>$3)
+            `, *txnID, tenantID, lineID).Scan(&journalID, &accountID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("%w: select an unmatched posted bank movement with the exact statement amount and direction", ErrFinancialOperation)
 			}
-			var alreadyMatched bool
-			if err := tx.QueryRow(ctx, `
-				SELECT EXISTS(
-					SELECT 1 FROM bank_statement_lines
-					WHERE tenant_id = $1 AND matched_transaction_id = $2 AND id <> $3 AND status = 'matched'
-				)`, tenantID, *txnID, lineID).Scan(&alreadyMatched); err != nil {
+			if err != nil {
 				return err
 			}
-			if alreadyMatched {
-				return errors.New("selected transaction is already matched to another statement line")
+			if _, err := tx.Exec(ctx, `UPDATE bank_statement_lines SET matched_journal_id=$3,matched_account_id=$4 WHERE tenant_id=$1 AND id=$2`, tenantID, lineID, journalID, accountID); err != nil {
+				return err
 			}
+			txnID = &journalID
 			status = "matched"
 			recBy = &actorID
 		} else {
@@ -2043,11 +1799,13 @@ func (r *WorkspaceRepository) SetBankStatementLineMatch(
 		err := tx.QueryRow(ctx, `
 			UPDATE bank_statement_lines
 			SET status = $3,
-			    matched_transaction_id = $4,
+			    matched_transaction_id = NULL,
+                matched_journal_id = $4,
+                matched_account_id = CASE WHEN $3='matched' THEN matched_account_id ELSE NULL END,
 			    reconciled_by = $5,
 			    reconciled_at = CASE WHEN $3 = 'matched' THEN NOW() ELSE NULL END
 			WHERE tenant_id = $1 AND id = $2
-			RETURNING id, to_char(statement_date,'YYYY-MM-DD'), description, reference, amount::text, direction, status, matched_transaction_id`,
+			RETURNING id, to_char(statement_date,'YYYY-MM-DD'), description, reference, amount::text, direction, status,(SELECT l.id FROM journal_line_items l WHERE l.tenant_id=bank_statement_lines.tenant_id AND l.journal_entry_id=bank_statement_lines.matched_journal_id AND l.account_id=bank_statement_lines.matched_account_id ORDER BY l.sort_order LIMIT 1)`,
 			tenantID, lineID, status, txnID, recBy,
 		).Scan(&updated.ID, &updated.StatementDate, &updated.Description, &updated.Reference,
 			&updated.Amount, &updated.Direction, &updated.Status, &updated.MatchedTransactionID)
@@ -2194,33 +1952,25 @@ func (r *WorkspaceRepository) GetARAgingReport(ctx context.Context, tenantID uui
 	}
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			WITH inv_as_of AS (
-				SELECT
-					i.customer_id,
-					i.due_date,
-					GREATEST(
-						i.total_amount - COALESCE((
-							SELECT SUM(p.amount)
-							FROM invoice_payments p
-							WHERE p.tenant_id = i.tenant_id AND p.invoice_id = i.id AND p.payment_date <= $2::date
-						), 0),
-						0
-					) AS outstanding_as_of
-				FROM invoices i
-				WHERE i.tenant_id = $1
-				  AND i.status IN ('sent', 'partial', 'paid', 'overdue')
-				  AND i.invoice_date <= $2::date
-			)
+			WITH payment_events AS (
+ SELECT invoice_id,payment_date AS date,amount FROM invoice_payments WHERE tenant_id=$1
+ UNION ALL SELECT p.invoice_id,r.reversal_date,-r.amount FROM invoice_payment_reversals r JOIN invoice_payments p ON p.tenant_id=r.tenant_id AND p.id=r.invoice_payment_id WHERE r.tenant_id=$1
+ ),paid_totals AS(SELECT invoice_id,SUM(amount) amount FROM payment_events WHERE date <= $2::date GROUP BY invoice_id),
+ inv_as_of AS (
+ SELECT i.customer_id,i.due_date,GREATEST(i.total_amount-COALESCE(p.amount,0),0) AS outstanding_as_of
+ FROM invoices i LEFT JOIN paid_totals p ON p.invoice_id=i.id
+ WHERE i.tenant_id=$1 AND i.status IN ('sent','partial','paid','overdue') AND i.invoice_date <= $2::date
+ )
 			SELECT
 				c.id,
 				c.code,
 				c.name,
-				COALESCE(SUM(CASE WHEN ($2::date - ia.due_date) <= 0 THEN ia.outstanding_as_of ELSE 0 END), 0)::numeric(15,2)::text AS current_amt,
-				COALESCE(SUM(CASE WHEN ($2::date - ia.due_date) BETWEEN 1 AND 30 THEN ia.outstanding_as_of ELSE 0 END), 0)::numeric(15,2)::text AS d1_30,
-				COALESCE(SUM(CASE WHEN ($2::date - ia.due_date) BETWEEN 31 AND 60 THEN ia.outstanding_as_of ELSE 0 END), 0)::numeric(15,2)::text AS d31_60,
-				COALESCE(SUM(CASE WHEN ($2::date - ia.due_date) BETWEEN 61 AND 90 THEN ia.outstanding_as_of ELSE 0 END), 0)::numeric(15,2)::text AS d61_90,
-				COALESCE(SUM(CASE WHEN ($2::date - ia.due_date) > 90 THEN ia.outstanding_as_of ELSE 0 END), 0)::numeric(15,2)::text AS d90_plus,
-				COALESCE(SUM(ia.outstanding_as_of), 0)::numeric(15,2)::text AS total_out
+				COALESCE(SUM(CASE WHEN ($2::date - ia.due_date) <= 0 THEN ia.outstanding_as_of ELSE 0 END), 0)::text AS current_amt,
+				COALESCE(SUM(CASE WHEN ($2::date - ia.due_date) BETWEEN 1 AND 30 THEN ia.outstanding_as_of ELSE 0 END), 0)::text AS d1_30,
+				COALESCE(SUM(CASE WHEN ($2::date - ia.due_date) BETWEEN 31 AND 60 THEN ia.outstanding_as_of ELSE 0 END), 0)::text AS d31_60,
+				COALESCE(SUM(CASE WHEN ($2::date - ia.due_date) BETWEEN 61 AND 90 THEN ia.outstanding_as_of ELSE 0 END), 0)::text AS d61_90,
+				COALESCE(SUM(CASE WHEN ($2::date - ia.due_date) > 90 THEN ia.outstanding_as_of ELSE 0 END), 0)::text AS d90_plus,
+				COALESCE(SUM(ia.outstanding_as_of), 0)::text AS total_out
 			FROM inv_as_of ia
 			JOIN customers c ON c.id = ia.customer_id
 			WHERE ia.outstanding_as_of > 0
@@ -2233,7 +1983,7 @@ func (r *WorkspaceRepository) GetARAgingReport(ctx context.Context, tenantID uui
 		}
 		defer rows.Close()
 
-		var totalCur, totalAll float64
+		totalCur, totalAll := decimal.Zero, decimal.Zero
 		for rows.Next() {
 			var row models.ARAgingCustomerRow
 			if err := rows.Scan(
@@ -2244,18 +1994,18 @@ func (r *WorkspaceRepository) GetARAgingReport(ctx context.Context, tenantID uui
 				return err
 			}
 			report.Customers = append(report.Customers, row)
-			var cVal, tVal float64
-			_, _ = fmt.Sscanf(row.Current, "%f", &cVal)
-			_, _ = fmt.Sscanf(row.TotalOutstanding, "%f", &tVal)
-			totalCur += cVal
-			totalAll += tVal
+			var cVal, tVal decimal.Decimal
+			cVal, _ = decimal.NewFromString(row.Current)
+			tVal, _ = decimal.NewFromString(row.TotalOutstanding)
+			totalCur = totalCur.Add(cVal)
+			totalAll = totalAll.Add(tVal)
 		}
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		report.TotalCurrent = fmt.Sprintf("%.2f", totalCur)
-		report.TotalOverdue = fmt.Sprintf("%.2f", totalAll-totalCur)
-		report.TotalOutstanding = fmt.Sprintf("%.2f", totalAll)
+		report.TotalCurrent = totalCur.StringFixed(2)
+		report.TotalOverdue = totalAll.Sub(totalCur).StringFixed(2)
+		report.TotalOutstanding = totalAll.StringFixed(2)
 		return nil
 	})
 	return report, err
@@ -2294,7 +2044,7 @@ func queryDailyCashMetrics(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, c
         JOIN chart_of_accounts c ON c.id=a.chart_account_id AND c.tenant_id=a.tenant_id
         WHERE j.tenant_id=$1 AND j.state='posted' AND j.entry_date=$2::date
           AND NOT EXISTS(SELECT 1 FROM daily_cash_openings d WHERE d.tenant_id=j.tenant_id AND d.open_date=$2::date AND d.status<>'rejected' AND d.funding_journal_id=j.id)
-          AND c.type='asset' AND lower(a.name) LIKE '%cash%' AND lower(a.name) NOT LIKE '%petty%' AND lower(a.name) NOT LIKE '%bank%'`, tenantID, closeDate).Scan(&inflows, &outflows)
+          AND c.type='asset' AND a.book_purpose='cash'`, tenantID, closeDate).Scan(&inflows, &outflows)
 	if err != nil {
 		return opening, inflows, outflows, tolerance, unposted, err
 	}
@@ -2304,7 +2054,7 @@ func queryDailyCashMetrics(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, c
         AND EXISTS (SELECT 1 FROM journal_line_items l JOIN accounts a ON a.id=l.account_id AND a.tenant_id=l.tenant_id
             JOIN chart_of_accounts c ON c.id=a.chart_account_id AND c.tenant_id=a.tenant_id
             WHERE l.journal_entry_id=j.id AND l.tenant_id=j.tenant_id AND c.type='asset'
-            AND lower(a.name) LIKE '%cash%' AND lower(a.name) NOT LIKE '%petty%' AND lower(a.name) NOT LIKE '%bank%')`, tenantID, closeDate).Scan(&unposted)
+            AND a.book_purpose='cash')`, tenantID, closeDate).Scan(&unposted)
 	return
 }
 
@@ -2348,7 +2098,7 @@ func (r *WorkspaceRepository) GetDailyCloseSummary(ctx context.Context, tenantID
 				WHERE j.tenant_id = $1 AND j.state = 'posted'
 				  AND j.entry_date = $2::date
                   AND NOT EXISTS(SELECT 1 FROM daily_cash_openings d WHERE d.tenant_id=j.tenant_id AND d.open_date=$2::date AND d.status<>'rejected' AND d.funding_journal_id=j.id) AND c.type = 'asset'
-				  AND LOWER(a.name) LIKE '%cash%' AND LOWER(a.name) NOT LIKE '%petty%' AND LOWER(a.name) NOT LIKE '%bank%'
+				  AND a.book_purpose='cash'
 				GROUP BY j.id
 			)
 			SELECT COALESCE(SUM(movement), 0)::text,
@@ -2365,7 +2115,7 @@ func (r *WorkspaceRepository) GetDailyCloseSummary(ctx context.Context, tenantID
 				SELECT a.id, a.opening_balance
 				FROM accounts a
 			JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
-			WHERE a.tenant_id = $1 AND c.type = 'asset' AND LOWER(a.name) LIKE '%petty%'
+			WHERE a.tenant_id = $1 AND c.type = 'asset' AND a.book_purpose='petty_cash'
 			), opening AS (
 				SELECT COALESCE(SUM(opening_balance), 0) AS amount FROM petty_accounts
 			), movement AS (

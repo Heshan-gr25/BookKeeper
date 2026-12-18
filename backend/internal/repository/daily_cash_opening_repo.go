@@ -30,7 +30,7 @@ func cashOpeningSummary(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, date
   SELECT a.id, a.opening_balance FROM accounts a
   JOIN chart_of_accounts c ON c.id=a.chart_account_id AND c.tenant_id=a.tenant_id
   WHERE a.tenant_id=$1 AND c.type='asset'
-    AND lower(a.name) LIKE '%cash%' AND lower(a.name) NOT LIKE '%petty%' AND lower(a.name) NOT LIKE '%bank%'
+    AND a.book_purpose='cash'
  ), movements AS (
   SELECT j.entry_date, l.amount, l.debit_credit
   FROM journal_entries j
@@ -190,8 +190,8 @@ func createOpeningFunding(ctx context.Context, tx pgx.Tx, tenantID, actorID uuid
  JOIN accounts source ON source.tenant_id=cash.tenant_id AND source.id=$3
  JOIN chart_of_accounts sc ON sc.id=source.chart_account_id AND sc.tenant_id=source.tenant_id
  WHERE cash.tenant_id=$1 AND cash.id=$2 AND cash.is_active AND source.is_active
- AND cash.id<>source.id AND cc.type='asset' AND lower(cash.name) LIKE '%cash%' AND lower(cash.name) NOT LIKE '%petty%' AND lower(cash.name) NOT LIKE '%bank%'
- AND (($4='opening' AND sc.type='equity') OR ($4='transfer' AND sc.type='asset' AND (lower(source.name) LIKE '%cash%' OR lower(source.name) LIKE '%bank%')))
+ AND cash.id<>source.id AND cc.type='asset' AND cash.book_purpose='cash'
+ AND (($4='opening' AND sc.type='equity') OR ($4='transfer' AND sc.type='asset' AND source.book_purpose IN ('cash','bank','petty_cash')))
  )`, tenantID, in.CashAccountID, in.SourceAccountID, in.Source).Scan(&valid)
 	if err != nil {
 		return err

@@ -310,6 +310,7 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 							Get("/bills", deps.WorkspaceHandler.ListBills)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite, models.PermInvoicesPayment, models.PermCashBookWrite)).
 							Get("/invoices", deps.WorkspaceHandler.ListInvoices)
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite, models.PermInvoicesPayment, models.PermCashBookWrite)).Get("/financial-overview", deps.WorkspaceHandler.FinancialOverview)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite, models.PermInvoicesPayment, models.PermCashBookWrite)).
 							Get("/invoices/{id}/payments", deps.WorkspaceHandler.ListInvoiceCollections)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite, models.PermInvoicesPayment, models.PermCashBookWrite)).
