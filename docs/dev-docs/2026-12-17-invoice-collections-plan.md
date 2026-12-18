@@ -47,6 +47,7 @@
 - Pending collections are reservations, not confirmed receipt of money or payment toward credit exposure. Posting is authoritative.
 - Historical legacy records are displayed as recorded; this task does not retroactively repair prior premature settlement.
 - Card/cheque are recorded against the existing bank control account. Clearing/reconciliation and bank feeds remain outside this collection scope.
+- Card collections capture card network, last 4 digits and POS/approval code in the dialog and compose them into the receipt reference (`Card · <network> •••• <last4> · Auth <code>`), matching `/transactions/new`. No card is processed and no full card number is stored; the composed reference is capped at the existing 100-character limit.
 - Local migration connection is already direct/session-affine; keep secrets out of commits and logs.
 
 ## Implemented user flow and API contract

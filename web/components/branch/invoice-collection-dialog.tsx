@@ -36,6 +36,9 @@ export function InvoiceCollectionDialog({ invoice, pending, canCollect, onClose,
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState<InvoiceCollectionResult | null>(null);
+  const [cardNetwork, setCardNetwork] = useState("Visa");
+  const [cardLast4, setCardLast4] = useState("");
+  const [cardAuthCode, setCardAuthCode] = useState("");
   const requestID = useRef<string | null>(null);
   const submitting = useRef(false);
   const history = useInvoiceCollections(accessToken, tenant?.id, invoice.id, offset);
@@ -54,9 +57,12 @@ export function InvoiceCollectionDialog({ invoice, pending, canCollect, onClose,
       return;
     }
     if (compareAmounts(parsed.data.amount, available) > 0) { setFieldError("amount", { message: "Amount exceeds the balance available after pending receipts" }); return; }
+    const cardSummary = `Card · ${cardNetwork}${cardLast4.trim() ? ` •••• ${cardLast4.trim()}` : ""}${cardAuthCode.trim() ? ` · Auth ${cardAuthCode.trim()}` : ""}`;
+    const reference = parsed.data.payment_method === "card" ? [cardSummary, parsed.data.reference.trim()].filter(Boolean).join(" · ") : parsed.data.reference;
+    if (reference.length > 100) { setFieldError("reference", { message: "Reference is too long once the card details are added" }); return; }
     submitting.current = true;
     requestID.current ??= crypto.randomUUID();
-    try { setSaved(await onSubmit({ ...parsed.data, request_id: requestID.current })); } catch (failure) { setError(failure instanceof Error ? failure.message : "Could not submit collection"); } finally { submitting.current = false; }
+    try { setSaved(await onSubmit({ ...parsed.data, reference, request_id: requestID.current })); } catch (failure) { setError(failure instanceof Error ? failure.message : "Could not submit collection"); } finally { submitting.current = false; }
   });
   return (
     <BranchDialog open onClose={pending ? () => undefined : onClose} title={`Payments · ${invoice.invoice_number}`} subtitle="Collect against this invoice. Recording a separate sale would duplicate the sale." maxWidthClassName="md:max-w-3xl">
@@ -76,6 +82,13 @@ export function InvoiceCollectionDialog({ invoice, pending, canCollect, onClose,
               <div className="space-y-1 text-sm"><span>Payment method</span><CustomSelect ariaLabel="Payment method" variant="form" value={watch("payment_method")} onChange={(value) => setValue("payment_method", value as InvoiceCollectionPayload["payment_method"])} options={[{ value: "cash", label: "Cash" }, { value: "bank_transfer", label: "Bank transfer" }, { value: "card", label: "Card" }]} /></div>
               <label className="space-y-1 text-sm" htmlFor="collection-reference">Bank / receipt reference<Input id="collection-reference" {...register("reference")} /></label>
             </div>
+            {watch("payment_method") === "card" && (
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="space-y-1 text-sm"><span>Card network</span><CustomSelect ariaLabel="Card network" variant="form" value={cardNetwork} onChange={setCardNetwork} options={[{ value: "Visa", label: "Visa" }, { value: "Mastercard", label: "Mastercard" }, { value: "Amex", label: "American Express" }, { value: "Debit", label: "Local Debit" }]} /></div>
+                <label className="space-y-1 text-sm" htmlFor="collection-card-last4">Last 4 digits<Input id="collection-card-last4" inputMode="numeric" maxLength={4} className="font-mono" value={cardLast4} onChange={(event) => setCardLast4(event.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="4242" /></label>
+                <label className="space-y-1 text-sm" htmlFor="collection-card-auth">POS / approval code<Input id="collection-card-auth" className="font-mono" value={cardAuthCode} onChange={(event) => setCardAuthCode(event.target.value)} placeholder="e.g. AUTH-8821" /></label>
+              </div>
+            )}
             <label className="block space-y-1 text-sm" htmlFor="collection-notes">Notes (optional)<Input id="collection-notes" {...register("notes")} /></label>
             {Object.entries(errors).map(([field, detail]) => <p role="alert" className="text-xs text-red-700" key={field}>{detail.message}</p>)}
             {error && <p role="alert" className="text-sm text-red-700">{error}</p>}

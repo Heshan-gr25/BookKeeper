@@ -153,14 +153,21 @@ func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := h.authService.RequestPasswordReset(r.Context(), body.TenantDomain, body.Email)
+	manualToken, err := h.authService.RequestPasswordReset(r.Context(), body.TenantDomain, body.Email)
 	if err != nil {
 		HandleServiceError(w, err)
 		return
 	}
 
 	resp := map[string]string{"message": "if the account exists, a password reset link has been sent"}
+	if manualToken != "" {
+		// Development-only fallback: delivery failed and APP_ENV=development, so hand the token back
+		// so the flow can be completed without email. Never reachable in production.
+		resp["delivery"] = "manual"
+		resp["token"] = manualToken
+	}
 
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, resp)
 }
 

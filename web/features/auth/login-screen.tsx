@@ -26,6 +26,7 @@ export function LoginScreen({
   const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState("");
   const [resetMessage, setResetMessage] = useState("");
+  const [resetToken, setResetToken] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   async function submitLogin(event: FormEvent<HTMLFormElement>) {
@@ -64,6 +65,7 @@ export function LoginScreen({
     event.preventDefault();
     setAuthError("");
     setResetMessage("");
+    setResetToken("");
     if (!tenantDomain.trim() || !email.trim()) {
       setAuthError("Enter your firm domain and email address.");
       return;
@@ -72,6 +74,7 @@ export function LoginScreen({
     try {
       const res = await requestPasswordReset(tenantDomain.trim().toLowerCase(), email.trim());
       setResetMessage(res.message);
+      setResetToken(res.delivery === "manual" && res.token ? res.token : "");
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Could not request password reset.");
     } finally {
@@ -147,10 +150,16 @@ export function LoginScreen({
               </label>
               {authError && <p className="form-error" role="alert">{authError}</p>}
               {resetMessage && <p className="auth-api-note" role="status">{resetMessage}</p>}
+              {resetToken && (
+                <p className="auth-api-note" role="status">
+                  Email delivery is unavailable here, so use this one-time link:{" "}
+                  <a href={`/reset-password#token=${encodeURIComponent(resetToken)}`}>set a new password</a>
+                </p>
+              )}
               <button type="submit" className="button button-primary auth-signin" disabled={submitting}>
                 {submitting ? "Requesting..." : "Request reset"}
               </button>
-              <button type="button" className="button button-secondary auth-signin" onClick={() => { setMode("login"); setAuthError(""); setResetMessage(""); }}>
+              <button type="button" className="button button-secondary auth-signin" onClick={() => { setMode("login"); setAuthError(""); setResetMessage(""); setResetToken(""); }}>
                 Back to sign in
               </button>
             </form>
