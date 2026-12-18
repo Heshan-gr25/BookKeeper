@@ -25,6 +25,25 @@ var (
 
 func NewInvoiceRepository(db *database.DB) *InvoiceRepository { return &InvoiceRepository{db: db} }
 
+// hasCashTender reports whether any receipt leg settles into the cash book, which
+// requires the cash day to be locked and the receipt dated no earlier than other cash activity.
+func hasCashTender(tenders []models.InvoicePaymentTender) bool {
+	for _, tender := range tenders {
+		if tender.Method == "cash" {
+			return true
+		}
+	}
+	return false
+}
+
+// requestHasCashTenderTx reports whether a stored receipt reserves any cash leg;
+// the tenders table is authoritative once a request no longer carries its legs.
+func requestHasCashTenderTx(ctx context.Context, tx pgx.Tx, tenantID, requestID uuid.UUID) (bool, error) {
+	var hasCash bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM invoice_payment_tenders WHERE tenant_id=$1 AND payment_request_id=$2 AND method='cash')`, tenantID, requestID).Scan(&hasCash)
+	return hasCash, err
+}
+
 // CreateDraft persists an invoice and its lines in one transaction; totals are derived from supplied line values.
 func (r *InvoiceRepository) CreateDraft(ctx context.Context, invoice *models.Invoice) error {
 	if invoice == nil {
@@ -148,12 +167,17 @@ func (r *InvoiceRepository) CreatePaymentRequest(ctx context.Context, payment *m
 	if payment.ID == uuid.Nil {
 		payment.ID = uuid.New()
 	}
+	// Direct callers may supply one method without an explicit tender list; build
+	// the single leg here so the journal and tender writes below share one source.
+	if len(payment.Tenders) == 0 {
+		payment.Tenders = []models.InvoicePaymentTender{{Method: payment.PaymentMethod, Amount: payment.Amount, Reference: payment.Reference}}
+	}
 	return r.db.WithTenantTx(ctx, payment.TenantID, func(tx pgx.Tx) error {
 		var total, paid decimal.Decimal
 		var invoiceStatus string
 		var customerID uuid.UUID
 		var invoiceNumber string
-		if payment.PaymentMethod == "cash" {
+		if hasCashTender(payment.Tenders) {
 			if err := lockCashDay(ctx, tx, payment.TenantID); err != nil {
 				return err
 			}
@@ -167,7 +191,7 @@ func (r *InvoiceRepository) CreatePaymentRequest(ctx context.Context, payment *m
 		if replay, err := receiptReplayTx(ctx, tx, payment); err != nil || replay {
 			return err
 		}
-		if err := checkReceiptDateTx(ctx, tx, payment.TenantID, payment.PaymentDate.Format("2006-01-02"), payment.PaymentMethod == "cash"); err != nil {
+		if err := checkReceiptDateTx(ctx, tx, payment.TenantID, payment.PaymentDate.Format("2006-01-02"), hasCashTender(payment.Tenders)); err != nil {
 			return err
 		}
 		if invoiceStatus != "sent" && invoiceStatus != "partial" && invoiceStatus != "overdue" {
@@ -181,17 +205,25 @@ func (r *InvoiceRepository) CreatePaymentRequest(ctx context.Context, payment *m
 			return ErrPaymentExceedsBalance
 		}
 
-		bookType, accountCode := "cash", "1000"
-		if payment.PaymentMethod != "cash" {
-			bookType, accountCode = "bank", "1010"
+		bookType := "bank"
+		if hasCashTender(payment.Tenders) {
+			bookType = "cash"
 		}
-		var bookID, debitAccountID, receivableAccountID uuid.UUID
+		var bookID uuid.UUID
 		if err := tx.QueryRow(ctx, `SELECT id FROM accounting_books WHERE tenant_id=$1 AND book_type=$2 AND is_active`, payment.TenantID, bookType).Scan(&bookID); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `SELECT a.id FROM accounts a JOIN chart_of_accounts c ON c.id=a.chart_account_id AND c.tenant_id=a.tenant_id WHERE a.tenant_id=$1 AND a.account_code=$2 AND a.is_active AND c.type='asset'`, payment.TenantID, accountCode).Scan(&debitAccountID); err != nil {
-			return errors.New("active receipt account is not configured")
+		debitAccountIDs := make([]uuid.UUID, len(payment.Tenders))
+		for i, tg := range payment.Tenders {
+			accountCode := "1010"
+			if tg.Method == "cash" {
+				accountCode = "1000"
+			}
+			if err := tx.QueryRow(ctx, `SELECT a.id FROM accounts a JOIN chart_of_accounts c ON c.id=a.chart_account_id AND c.tenant_id=a.tenant_id WHERE a.tenant_id=$1 AND a.account_code=$2 AND a.is_active AND c.type='asset'`, payment.TenantID, accountCode).Scan(&debitAccountIDs[i]); err != nil {
+				return errors.New("active receipt account is not configured")
+			}
 		}
+		var receivableAccountID uuid.UUID
 		if err := tx.QueryRow(ctx, `SELECT COALESCE(customer_ar.id, default_ar.id, '00000000-0000-0000-0000-000000000000'::uuid)
 			FROM customer_branches cb
 			LEFT JOIN accounts customer_ar ON customer_ar.tenant_id=cb.tenant_id AND customer_ar.id=cb.receivable_account_id AND customer_ar.is_active
@@ -199,8 +231,13 @@ func (r *InvoiceRepository) CreatePaymentRequest(ctx context.Context, payment *m
 			WHERE cb.tenant_id=$1 AND cb.customer_id=$2`, payment.TenantID, customerID).Scan(&receivableAccountID); err != nil {
 			return err
 		}
-		if receivableAccountID == uuid.Nil || receivableAccountID == debitAccountID {
+		if receivableAccountID == uuid.Nil {
 			return errors.New("customer receivable account is not configured")
+		}
+		for _, debitAccountID := range debitAccountIDs {
+			if receivableAccountID == debitAccountID {
+				return errors.New("customer receivable account is not configured")
+			}
 		}
 		var validReceivable bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM accounts a JOIN chart_of_accounts c ON c.id=a.chart_account_id AND c.tenant_id=a.tenant_id WHERE a.tenant_id=$1 AND a.id=$2 AND a.is_active AND c.type='asset')`, payment.TenantID, receivableAccountID).Scan(&validReceivable); err != nil {
@@ -218,13 +255,13 @@ func (r *InvoiceRepository) CreatePaymentRequest(ctx context.Context, payment *m
 		if _, err := tx.Exec(ctx, `INSERT INTO journal_entries(id,tenant_id,book_id,entry_date,reference,description,state,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, journalID, payment.TenantID, bookID, payment.PaymentDate, internalReference, description, state, payment.CreatedBy); err != nil {
 			return err
 		}
-		for i, line := range []struct {
-			accountID uuid.UUID
-			side      string
-		}{{debitAccountID, "debit"}, {receivableAccountID, "credit"}} {
-			if _, err := tx.Exec(ctx, `INSERT INTO journal_line_items(tenant_id,journal_entry_id,account_id,amount,debit_credit,description,sort_order) VALUES($1,$2,$3,$4,$5,$6,$7)`, payment.TenantID, journalID, line.accountID, payment.Amount, line.side, description, i); err != nil {
+		for i, tg := range payment.Tenders {
+			if _, err := tx.Exec(ctx, `INSERT INTO journal_line_items(tenant_id,journal_entry_id,account_id,amount,debit_credit,description,sort_order) VALUES($1,$2,$3,$4,'debit',$5,$6)`, payment.TenantID, journalID, debitAccountIDs[i], tg.Amount, description, i); err != nil {
 				return err
 			}
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO journal_line_items(tenant_id,journal_entry_id,account_id,amount,debit_credit,description,sort_order) VALUES($1,$2,$3,$4,'credit',$5,$6)`, payment.TenantID, journalID, receivableAccountID, payment.Amount, description, len(payment.Tenders)); err != nil {
+			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO transactions (tenant_id,journal_entry_id,transaction_date,batch_number,reference,description) VALUES ($1,$2,$3,$4,$4,$5)`, payment.TenantID, journalID, payment.PaymentDate, internalReference, description); err != nil {
 			return err
@@ -232,6 +269,11 @@ func (r *InvoiceRepository) CreatePaymentRequest(ctx context.Context, payment *m
 		payment.JournalEntryID, payment.JournalState = journalID, state
 		if err := tx.QueryRow(ctx, `INSERT INTO invoice_payment_requests(id,tenant_id,invoice_id,journal_entry_id,payment_date,amount,payment_method,reference,notes,created_by,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending') RETURNING created_at`, payment.ID, payment.TenantID, payment.InvoiceID, payment.JournalEntryID, payment.PaymentDate, payment.Amount, payment.PaymentMethod, payment.Reference, payment.Notes, payment.CreatedBy).Scan(&payment.CreatedAt); err != nil {
 			return err
+		}
+		for i, tg := range payment.Tenders {
+			if _, err := tx.Exec(ctx, `INSERT INTO invoice_payment_tenders(tenant_id,payment_request_id,method,amount,reference,sort_order) VALUES($1,$2,$3,$4,$5,$6)`, payment.TenantID, payment.ID, tg.Method, tg.Amount, tg.Reference, i); err != nil {
+				return err
+			}
 		}
 		if autoSubmit {
 			submitAudit := &models.AuditLog{
@@ -436,7 +478,11 @@ func settleReceiptJournalTx(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UU
 	if !dr.Equal(payment.Amount) || !cr.Equal(payment.Amount) {
 		return chequeError("receipt journal amount must match its reserved invoice payment")
 	}
-	if err := checkReceiptDateTx(ctx, tx, tenantID, payment.PaymentDate.Format("2006-01-02"), payment.PaymentMethod == "cash"); err != nil {
+	hasCashLeg, err := requestHasCashTenderTx(ctx, tx, tenantID, payment.ID)
+	if err != nil {
+		return err
+	}
+	if err := checkReceiptDateTx(ctx, tx, tenantID, payment.PaymentDate.Format("2006-01-02"), hasCashLeg); err != nil {
 		return err
 	}
 	tag, err := tx.Exec(ctx, `UPDATE invoices SET paid_amount=paid_amount+$3,status=CASE WHEN paid_amount+$3=total_amount THEN 'paid' ELSE 'partial' END,updated_at=NOW() WHERE tenant_id=$1 AND id=$2 AND status IN ('sent','partial','overdue') AND paid_amount+$3<=total_amount`, tenantID, payment.InvoiceID, payment.Amount)
