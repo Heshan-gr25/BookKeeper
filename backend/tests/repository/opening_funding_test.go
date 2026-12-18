@@ -79,7 +79,7 @@ func TestPartialOpeningTransferUsesExplicitAmountAndDate(t *testing.T) {
 	if _, err := db.Pool.Exec(ctx, `UPDATE accounts SET name='Cash on hand',opening_balance=1000 WHERE id=$1`, cash); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Pool.Exec(ctx, `UPDATE accounts SET name='Business bank',opening_balance=10000 WHERE id=$1`, bank); err != nil {
+	if _, err := db.Pool.Exec(ctx, `UPDATE accounts SET name='Business bank',book_purpose='bank',opening_balance=10000 WHERE id=$1`, bank); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Pool.Exec(ctx, `UPDATE chart_of_accounts SET type='asset' WHERE id=(SELECT chart_account_id FROM accounts WHERE id=$1)`, bank); err != nil {

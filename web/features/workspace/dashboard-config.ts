@@ -27,9 +27,9 @@ export type ActivityItem = {
   category: string;
   date: string;
   amount: number;
-  direction: "in" | "out";
+  direction: "in" | "out" | "neutral";
   status: string;
-  kind: "Invoice" | "Payment" | "Expense" | "Transfer";
+  kind: "Invoice" | "Payment" | "Expense" | "Transfer" | "Journal";
 };
 
 export type ActionKind = "invoice" | "sale" | "expense";

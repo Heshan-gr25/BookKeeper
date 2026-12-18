@@ -147,7 +147,7 @@ export default function NewJournalPage() {
     <div className="@container/journal mx-auto min-w-0 max-w-5xl [overflow-wrap:anywhere] [&_.bk-select-menu]:min-w-full! [&_.bk-select-menu]:w-full! [&_.bk-select-option-label]:whitespace-normal! [&_.bk-select-option-label]:[overflow-wrap:anywhere] [&_.bk-select]:min-w-0! [&_.bk-select-trigger]:min-w-0! [&_.bk-select-trigger]:min-h-11! [&_input]:min-h-11 [&_input]:min-w-0 [&_input]:scroll-mb-24 space-y-5 pb-24 md:pb-8">
       <PageHeader
         title="New journal entry"
-        subtitle="Record a balanced multi-line double-entry journal draft."
+        subtitle="Record a balanced journal. Branch settings determine whether it stays a draft, posts, or needs approval."
         backHref="/journals"
         backLabel="Back to Journal Entries"
       />
@@ -485,7 +485,7 @@ export default function NewJournalPage() {
               type="submit"
               disabled={!isBalanced || createMutation.isPending}
             >
-              {createMutation.isPending ? "Saving..." : "Save draft"}
+              {createMutation.isPending ? "Saving..." : "Save journal"}
             </Button>
           </div>
         </Card>
@@ -502,7 +502,7 @@ export default function NewJournalPage() {
             disabled={!isBalanced || createMutation.isPending}
             className="h-11 flex-1"
           >
-            {createMutation.isPending ? "Saving..." : "Save draft"}
+            {createMutation.isPending ? "Saving..." : "Save journal"}
           </Button>
         </div>
       </form>

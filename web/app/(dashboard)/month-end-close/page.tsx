@@ -1,4 +1,5 @@
 "use client";
+import { colomboBusinessDate } from "@/lib/cash-opening";
 
 import Link from "next/link";
 import {
@@ -31,8 +32,8 @@ export default function MonthEndClosePage() {
     user?.role === "business_owner";
 
   const [lockDate, setLockDate] = useState(() => {
-    const d = new Date();
-    const lastDayPrevMonth = new Date(d.getFullYear(), d.getMonth(), 0);
+    const d = new Date(`${colomboBusinessDate()}T00:00:00Z`);
+    const lastDayPrevMonth = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 0));
     return lastDayPrevMonth.toISOString().slice(0, 10);
   });
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);

@@ -4,7 +4,7 @@ import type { Book } from "./branch-books";
 export function transactionDefaultAccounts(
   bookType: Book,
   flowDirection: "in" | "out",
-  activeAccounts: { id: string; name: string; type?: string }[],
+  activeAccounts: { id: string; name: string; type?: string; book_purpose?: string }[],
 ) {
   const defaults: { debit_account_id?: string; credit_account_id?: string } = {};
   const normType = (a: { type?: string }) => (a.type ?? "").toLowerCase();
@@ -15,6 +15,7 @@ export function transactionDefaultAccounts(
       a.name.toLowerCase().includes(needle),
   );
   const cashAcc =
+  activeAccounts.find(a=>a.book_purpose==="cash") ??
   activeAccounts.find(
     (a) =>
       normType(a) === "asset" &&
@@ -27,8 +28,8 @@ export function transactionDefaultAccounts(
       !a.name.toLowerCase().includes("petty") && !a.name.toLowerCase().includes("bank"),
   ) ??
   activeAccounts.find((a) => a.name.toLowerCase().includes("cash") && !a.name.toLowerCase().includes("petty") && !a.name.toLowerCase().includes("bank"));
-  const pettyAcc = byName("petty", "asset") ?? byName("petty");
-  const bankAcc = byName("bank", "asset") ?? byName("bank");
+  const pettyAcc = activeAccounts.find(a=>a.book_purpose==="petty_cash") ?? byName("petty", "asset") ?? byName("petty");
+  const bankAcc = activeAccounts.find(a=>a.book_purpose==="bank") ?? byName("bank", "asset") ?? byName("bank");
   const arAcc = byName("receivable", "asset") ?? byName("receivable");
   const salesAcc =
   byName("sales", "income") ??

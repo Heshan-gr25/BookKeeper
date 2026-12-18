@@ -545,7 +545,7 @@ func (h *WorkspaceHandler) RecordBillPayment(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
 		return
 	}
-	bill, err := h.workspaceService.RecordBillPayment(r.Context(), ac.TenantID, id, in)
+	bill, err := h.workspaceService.RecordBillPayment(r.Context(), ac.TenantID, id, ac.UserID, in)
 	if err != nil {
 		HandleServiceError(w, err)
 		return

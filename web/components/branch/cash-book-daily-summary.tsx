@@ -24,7 +24,6 @@ export function CashBookDailySummary() {
         <Link href="/daily-close" className="inline-flex items-center gap-1 text-xs font-semibold text-[#056b4b] hover:underline">Opening & closing<ArrowRight size={14} /></Link>
       </div>
     </div>
-    <CashLedgerReconciliation date={date} />
     {query.isError ? <LoadError resource="daily cash balance" retry={() => void query.refetch()} /> : query.isPending ? <div role="status" aria-label="Loading daily cash balance" className="grid grid-cols-2 gap-3 motion-safe:animate-pulse sm:grid-cols-4">{[0, 1, 2, 3].map((item) => <div key={item} className="h-16 rounded-lg bg-[#edf2ef]" />)}</div> : data ? <>
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
@@ -34,7 +33,8 @@ export function CashBookDailySummary() {
           { label: data.opening_source === "closed_snapshot" ? "Expected at closing" : "Expected cash", amount: data.expected_cash, featured: true },
         ].map(({ label, amount, featured }) => <div key={label} className={`min-w-0 rounded-lg px-4 py-3 ${featured ? "bg-[#edf7f1] text-[#056b4b]" : "bg-[#f8faf9]"}`}><dt className="text-xs text-[#61756a]">{label}</dt><dd className="mt-2 break-words text-lg font-semibold tabular-nums">{financialValue(amount)}</dd></div>)}
       </dl>
-      <p className="text-xs leading-5 text-[#61756a]">{data.opening_source === "closed_snapshot" ? "Saved closing figures for this date." : data.opening_source === "drawer" ? "Uses the saved opening cash for this date. The opening is a count, not a new receipt." : "No drawer opening is saved for this date; the accounting opening is used."} The transaction list below is separate from this daily balance and follows its own filters.</p>
+      <p className="text-xs leading-5 text-[#61756a]">{data.opening_source === "closed_snapshot" ? "Saved closing figures for this date." : data.opening_source === "drawer" ? "Uses the saved opening cash for this date. The opening is a count, not a new receipt." : "No drawer opening is saved for this date; the accounting opening is used."} Posted movements for the selected day.</p>
+      <CashLedgerReconciliation date={date} />
     </> : null}
   </Card>;
 }

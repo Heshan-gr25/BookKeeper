@@ -58,8 +58,7 @@ export function DailyCashOpeningPanel({ date }: { date: string }) {
   const cashAccounts = active.filter(
     (account) =>
       account.type === "asset" &&
-      /cash/i.test(account.name) &&
-      !/petty|bank/i.test(account.name),
+      (account.book_purpose === "cash" || (!account.book_purpose && /cash/i.test(account.name) && !/petty|bank/i.test(account.name))),
   );
   const cashID =
     cashAccount || (cashAccounts.length === 1 ? cashAccounts[0].id : "");

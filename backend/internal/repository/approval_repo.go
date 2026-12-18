@@ -31,15 +31,16 @@ func (r *ApprovalRepository) GetBranchWorkflowSettings(
 	tenantID uuid.UUID,
 ) (models.BranchWorkflowSettings, error) {
 	settings := models.BranchWorkflowSettings{
+		KeepManualJournalDrafts:      true,
 		RequireJournalApproval:       false,
 		AllowBranchAdminSelfApproval: false,
 	}
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `
-			SELECT require_journal_approval, allow_branch_admin_self_approval
+			SELECT require_journal_approval, allow_branch_admin_self_approval, keep_manual_journal_drafts, keep_transaction_drafts
 			FROM branch_workflow_settings
 			WHERE tenant_id = $1`, tenantID).
-			Scan(&settings.RequireJournalApproval, &settings.AllowBranchAdminSelfApproval)
+			Scan(&settings.RequireJournalApproval, &settings.AllowBranchAdminSelfApproval, &settings.KeepManualJournalDrafts, &settings.KeepTransactionDrafts)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}

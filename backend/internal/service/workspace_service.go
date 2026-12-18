@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"time"
 
@@ -136,7 +137,7 @@ func (s *WorkspaceService) CreateTransaction(
 		return nil, ErrInvalidInput
 	}
 	amt, err := decimal.NewFromString(in.Amount)
-	if err != nil || !amt.IsPositive() {
+	if err != nil || !amt.IsPositive() || !amt.Round(2).Equal(amt) {
 		return nil, ErrInvalidInput
 	}
 	in.Amount = amt.StringFixed(2)
@@ -667,12 +668,16 @@ func (s *WorkspaceService) CreateBill(ctx context.Context, tenantID, actorID uui
 	return s.repo.CreateBill(ctx, tenantID, actorID, in)
 }
 
-func (s *WorkspaceService) RecordBillPayment(ctx context.Context, tenantID, billID uuid.UUID, in models.RecordBillPaymentInput) (*models.WorkspaceBill, error) {
-	amt, err := decimal.NewFromString(strings.TrimSpace(in.Amount))
-	if err != nil || !amt.IsPositive() {
+func (s *WorkspaceService) RecordBillPayment(ctx context.Context, tenantID, billID, actorID uuid.UUID, in models.RecordBillPaymentInput) (*models.WorkspaceBill, error) {
+	rawAmount := strings.TrimSpace(in.Amount)
+	if !regexp.MustCompile(`^[0-9]+(\.[0-9]{1,2})?$`).MatchString(rawAmount) {
 		return nil, ErrInvalidInput
 	}
-	return s.repo.RecordBillPayment(ctx, tenantID, billID, amt.StringFixed(2))
+	amt, err := decimal.NewFromString(rawAmount)
+	if err != nil || !amt.IsPositive() || !amt.Round(2).Equal(amt) {
+		return nil, ErrInvalidInput
+	}
+	return s.repo.RecordBillPayment(ctx, tenantID, billID, actorID, amt.StringFixed(2), in.RequestID)
 }
 
 func (s *WorkspaceService) GetGovernancePolicy(ctx context.Context, tenantID uuid.UUID) (*models.GovernancePolicy, error) {
@@ -784,7 +789,15 @@ func (s *WorkspaceService) CreateBankStatementLines(
 		if in.Direction == "" {
 			in.Direction = "credit"
 		}
-		amt, err := decimal.NewFromString(strings.TrimSpace(in.Amount))
+		day, dateErr := time.Parse("2006-01-02", in.StatementDate)
+		if dateErr != nil || day.Format("2006-01-02") != in.StatementDate {
+			return nil, ErrInvalidInput
+		}
+		rawAmount := strings.TrimSpace(in.Amount)
+		if !regexp.MustCompile(`^[0-9]+(\.[0-9]{1,2})?$`).MatchString(rawAmount) {
+			return nil, ErrInvalidInput
+		}
+		amt, err := decimal.NewFromString(rawAmount)
 		if err != nil || !amt.IsPositive() || in.StatementDate == "" || in.Description == "" || (in.Direction != "credit" && in.Direction != "debit") {
 			return nil, ErrInvalidInput
 		}
@@ -852,4 +865,8 @@ func (s *WorkspaceService) RejectDailyClose(ctx context.Context, tenantID, close
 		return nil, ErrInvalidInput
 	}
 	return s.repo.RejectDailyClose(ctx, tenantID, closeID, actorID)
+}
+
+func (s *WorkspaceService) FinancialOverview(ctx context.Context, tenantID uuid.UUID) (*models.FinancialOverview, error) {
+	return s.repo.FinancialOverview(ctx, tenantID)
 }

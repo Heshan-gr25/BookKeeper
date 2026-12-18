@@ -388,6 +388,9 @@ func (r *InvoiceRepository) FindByID(ctx context.Context, tenantID, id uuid.UUID
 // settleReceiptJournalTx applies or releases a linked payment reservation on the
 // only approved journal transition path. Ordinary journals have no linked request.
 func settleReceiptJournalTx(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, to models.JournalState) error {
+	if err := billPaymentSettlementTx(ctx, tx, tenantID, id, to); err != nil {
+		return err
+	}
 	if to == models.JournalStateCancelled {
 		_, err := tx.Exec(ctx, `UPDATE invoice_payment_requests SET status='cancelled' WHERE tenant_id=$1 AND journal_entry_id=$2 AND status='pending'`, tenantID, id)
 		return err
@@ -399,7 +402,7 @@ func settleReceiptJournalTx(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UU
 	err := tx.QueryRow(ctx, `SELECT id,invoice_id,payment_date,amount,payment_method,reference,created_by FROM invoice_payment_requests WHERE tenant_id=$1 AND journal_entry_id=$2 AND status='pending' FOR UPDATE`, tenantID, id).
 		Scan(&payment.ID, &payment.InvoiceID, &payment.PaymentDate, &payment.Amount, &payment.PaymentMethod, &payment.Reference, &payment.CreatedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return settleReceiptReversalTx(ctx, tx, tenantID, id)
 	}
 	if err != nil {
 		return err
@@ -418,5 +421,40 @@ func settleReceiptJournalTx(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UU
 		return err
 	}
 	_, err = tx.Exec(ctx, `UPDATE invoice_payment_requests SET status='applied' WHERE tenant_id=$1 AND id=$2 AND status='pending'`, tenantID, payment.ID)
+	return err
+}
+
+// settleReceiptReversalTx runs within the posting transaction, preserving the
+// receipt subsidiary ledger alongside the reversing general ledger entry.
+func settleReceiptReversalTx(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID) error {
+	var paymentID, invoiceID, actorID uuid.UUID
+	var amount, paid, reversed decimal.Decimal
+	var date time.Time
+	var reason string
+	err := tx.QueryRow(ctx, `SELECT p.id,p.invoice_id,p.amount,i.paid_amount,j.created_by,j.entry_date,j.description,
+ COALESCE((SELECT SUM(r.amount) FROM invoice_payment_reversals r WHERE r.tenant_id=p.tenant_id AND r.invoice_payment_id=p.id),0)
+ FROM journal_entries j JOIN invoice_payments p ON p.tenant_id=j.tenant_id AND p.journal_entry_id=j.reversal_of
+ JOIN invoices i ON i.tenant_id=p.tenant_id AND i.id=p.invoice_id
+ WHERE j.tenant_id=$1 AND j.id=$2 AND j.state='posted' FOR UPDATE OF i`, tenantID, id).Scan(&paymentID, &invoiceID, &amount, &paid, &actorID, &date, &reason, &reversed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM invoice_payment_reversals WHERE tenant_id=$1 AND journal_entry_id=$2)`, tenantID, id).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+	if amount.GreaterThan(paid) || reversed.IsPositive() {
+		return errors.New("receipt reversal exceeds unreversed settlement")
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO invoice_payment_reversals(tenant_id,invoice_payment_id,journal_entry_id,reversal_date,amount,reason,created_by) VALUES($1,$2,$3,$4,$5,$6,$7)`, tenantID, paymentID, id, date, amount, reason, actorID); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE invoices SET paid_amount=paid_amount-$3,status=CASE WHEN paid_amount=$3 THEN 'sent' ELSE 'partial' END,updated_at=NOW() WHERE tenant_id=$1 AND id=$2`, tenantID, invoiceID, amount)
 	return err
 }

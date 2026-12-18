@@ -20,7 +20,7 @@ func checkCashJournalDateTx(ctx context.Context, tx pgx.Tx, tenantID, journalID 
      SELECT 1 FROM journal_line_items l JOIN accounts a ON a.id=l.account_id AND a.tenant_id=l.tenant_id
      JOIN chart_of_accounts c ON c.id=a.chart_account_id AND c.tenant_id=a.tenant_id
      WHERE l.journal_entry_id=j.id AND l.tenant_id=j.tenant_id AND c.type='asset'
-       AND lower(a.name) LIKE '%cash%' AND lower(a.name) NOT LIKE '%petty%' AND lower(a.name) NOT LIKE '%bank%')
+       AND a.book_purpose='cash')
      FROM journal_entries j WHERE j.tenant_id=$1 AND j.id=$2`, tenantID, journalID).Scan(&date, &cash); err != nil {
 		return err
 	}
@@ -56,7 +56,7 @@ func cancelUnsubmittedReceiptTx(ctx context.Context, tx pgx.Tx, tenantID, entryI
 	if audit == nil {
 		return nil, errors.New("receipt cancellation requires audit")
 	}
-	tag, err := tx.Exec(ctx, `UPDATE journal_entries j SET state='cancelled',updated_at=NOW() WHERE j.tenant_id=$1 AND j.id=$2 AND j.state='draft' AND EXISTS(SELECT 1 FROM invoice_payment_requests p WHERE p.tenant_id=j.tenant_id AND p.journal_entry_id=j.id AND p.status='pending')`, tenantID, entryID)
+	tag, err := tx.Exec(ctx, `UPDATE journal_entries j SET state='cancelled',updated_at=NOW() WHERE j.tenant_id=$1 AND j.id=$2 AND j.state='draft' AND (EXISTS(SELECT 1 FROM invoice_payment_requests p WHERE p.tenant_id=j.tenant_id AND p.journal_entry_id=j.id AND p.status='pending') OR EXISTS(SELECT 1 FROM bill_payment_requests p WHERE p.tenant_id=j.tenant_id AND p.journal_entry_id=j.id AND p.status='pending'))`, tenantID, entryID)
 	if err != nil {
 		return nil, err
 	}

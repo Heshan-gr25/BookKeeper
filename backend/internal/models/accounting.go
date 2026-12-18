@@ -114,24 +114,25 @@ type JournalLineItem struct {
 }
 
 type JournalEntry struct {
-	ID           uuid.UUID         `json:"id"`
-	TenantID     uuid.UUID         `json:"tenant_id"`
-	BookID       uuid.UUID         `json:"book_id"`
-	Date         time.Time         `json:"date"`
-	Reference    string            `json:"reference,omitempty"`
-	Description  string            `json:"description"`
-	State        JournalState      `json:"state"`
-	TotalDebits  decimal.Decimal   `json:"total_debits"`
-	TotalCredits decimal.Decimal   `json:"total_credits"`
-	LineItems    []JournalLineItem `json:"line_items"`
-	CreatedBy    uuid.UUID         `json:"created_by"`
-	ApprovedBy   *uuid.UUID        `json:"approved_by,omitempty"`
-	PostedBy     *uuid.UUID        `json:"posted_by,omitempty"`
-	ReversalOf   *uuid.UUID        `json:"reversal_of,omitempty"`
-	CreatedAt    time.Time         `json:"created_at"`
-	UpdatedAt    time.Time         `json:"updated_at"`
-	ApprovedAt   *time.Time        `json:"approved_at,omitempty"`
-	PostedAt     *time.Time        `json:"posted_at,omitempty"`
+	CanPostOnCreate bool              `json:"-"`
+	ID              uuid.UUID         `json:"id"`
+	TenantID        uuid.UUID         `json:"tenant_id"`
+	BookID          uuid.UUID         `json:"book_id"`
+	Date            time.Time         `json:"date"`
+	Reference       string            `json:"reference,omitempty"`
+	Description     string            `json:"description"`
+	State           JournalState      `json:"state"`
+	TotalDebits     decimal.Decimal   `json:"total_debits"`
+	TotalCredits    decimal.Decimal   `json:"total_credits"`
+	LineItems       []JournalLineItem `json:"line_items"`
+	CreatedBy       uuid.UUID         `json:"created_by"`
+	ApprovedBy      *uuid.UUID        `json:"approved_by,omitempty"`
+	PostedBy        *uuid.UUID        `json:"posted_by,omitempty"`
+	ReversalOf      *uuid.UUID        `json:"reversal_of,omitempty"`
+	CreatedAt       time.Time         `json:"created_at"`
+	UpdatedAt       time.Time         `json:"updated_at"`
+	ApprovedAt      *time.Time        `json:"approved_at,omitempty"`
+	PostedAt        *time.Time        `json:"posted_at,omitempty"`
 }
 
 var ErrInvalidJournalEntry = errors.New("invalid journal entry")

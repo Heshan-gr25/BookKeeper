@@ -4,6 +4,7 @@ import { colomboBusinessDate } from "@/lib/cash-opening";
 
 import {
   Activity,
+  ArrowLeftRight,
   AlertTriangle,
   ArrowDownLeft,
   ArrowDownRight,
@@ -258,11 +259,9 @@ export default function AppDashboard() {
 
         setActivity(
           liveTx.map((tx) => {
-            const text = `${tx.description ?? ""} ${tx.reference ?? ""}`;
-            const isInflow =
-              tx.book_type === "sales" ||
-              (tx.book_type !== "petty_cash" &&
-                /\b(sale|receipt|income|deposit|rcpt|payment received|inflow)\b/i.test(text));
+            const movement=tx.movement_kind;
+            const isInflow=movement==="income" || movement==="receipt";
+            const neutral=movement==="transfer" || movement==="journal" || !movement;
             return {
               id: tx.reference || tx.id.slice(0, 8),
               title: tx.description || "Transaction",
@@ -270,9 +269,9 @@ export default function AppDashboard() {
               category: tx.book_type.replace(/_/g, " "),
               date: tx.transaction_date,
               amount: Number(tx.amount) || 0,
-              direction: isInflow ? "in" : "out",
+              direction: neutral ? "neutral" : isInflow ? "in" : "out",
               status: tx.state.replace(/_/g, " "),
-              kind: isInflow ? "Invoice" : tx.book_type === "bank" ? "Transfer" : "Payment",
+              kind: movement==="transfer" ? "Transfer" : movement==="expense" ? "Expense" : neutral ? "Journal" : isInflow ? "Invoice" : "Payment",
             };
           }),
         );
@@ -1478,15 +1477,15 @@ export default function AppDashboard() {
                   </>
                 ) : isSalesperson ? (
                   <>
-                    <MetricCard label="Sales total" amount={money(salesTotal)} change={`${invoiceCount} invoices issued`} icon={ShoppingBag} iconTone="mint" comparison={{ currentValue: salesTotal }} />
-                    <MetricCard label="Outstanding invoices" amount={money(outstandingTotal)} change="Open receivables" icon={FileText} iconTone="lavender" />
-                    <MetricCard label="Payments received" amount={money(Math.max(0, salesTotal - outstandingTotal))} change="Collected from invoices" icon={ArrowDownLeft} iconTone="peach" />
-                    <MetricCard label="Invoices" amount={String(invoiceCount)} change="Issued invoices" icon={Activity} iconTone="rose" />
+                    <MetricCard label="Sales total" amount={financialValue(ledgerDashboard.overview.data?.total_billed)} change={`${ledgerDashboard.overview.data?.invoice_count ?? 0} invoices issued`} icon={ShoppingBag} iconTone="mint" comparison={{ currentValue: salesTotal }} />
+                    <MetricCard label="Outstanding invoices" amount={financialValue(ledgerDashboard.overview.data?.outstanding)} change="Open receivables" icon={FileText} iconTone="lavender" />
+                    <MetricCard label="Payments received" amount={financialValue(ledgerDashboard.overview.data?.total_paid)} change="Collected from invoices" icon={ArrowDownLeft} iconTone="peach" />
+                    <MetricCard label="Invoices" amount={String(ledgerDashboard.overview.data?.invoice_count ?? 0)} change="Issued invoices" icon={Activity} iconTone="rose" />
                   </>
                 ) : (
                   <>
                       <MetricCard label="Cash drawer" amount={!canReadDrawer ? "Unavailable" : cashierSummaryQuery.isPending ? "Loading..." : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data?.expected_cash)} change={cashierSummaryQuery.isPending ? "Loading today's cash balance" : cashierSummaryQuery.isError ? "Open Cash Book to retry" : cashierSummaryQuery.data?.opening_source === "drawer" ? "Today: opening + receipts - payments" : cashierSummaryQuery.data?.opening_source === "closed_snapshot" ? "Saved daily closing balance" : "Accounting opening + posted movements"} icon={Wallet} iconTone="mint" />
-                      <MetricCard label="Outstanding invoices" amount={money(outstandingTotal)} change={`${invoiceCount} total invoices`} icon={FileText} iconTone="lavender" />
+                      <MetricCard label="Outstanding invoices" amount={ledgerDashboard.overview.isPending ? "Loading..." : ledgerDashboard.overview.isError ? "Unavailable" : financialValue(ledgerDashboard.overview.data?.outstanding)} change={`${ledgerDashboard.overview.data?.invoice_count ?? 0} issued invoices`} icon={FileText} iconTone="lavender" />
                       <MetricCard label="Posted income" amount={ledgerAmount(ledgerDashboard.income)} change={period} icon={CreditCard} iconTone="peach" />
                       <MetricCard label="Petty cash" amount={cashierSummaryQuery.isPending ? "Loading..." : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data?.petty_cash_balance)} change="Posted balance across all books" icon={Activity} iconTone="rose" />
                   </>
@@ -1603,7 +1602,7 @@ export default function AppDashboard() {
                     netCashTotal={isCashier && cashierSummaryQuery.data
                       ? financialValue(cashierSummaryQuery.data?.net_cash_movement)
                       : money(receiptsNum - paymentsNum)}
-                    salesTotal={money(salesTotal)}
+                    salesTotal={financialValue(ledgerDashboard.overview.data?.total_billed)}
                     totalInvoicesCount={activity.filter((a) => a.amount > 0).length}
                   />
                 );
@@ -2536,7 +2535,7 @@ function ActivityTable({ items }: { items: ActivityItem[] }) {
               <td>
                 <div className="activity-name">
                   <span className={`activity-kind ${item.direction}`}>
-                    {item.direction === "in" ? <ArrowDownLeft size={16} /> : <ArrowUpRight size={16} />}
+                    {item.direction === "neutral" ? <ArrowLeftRight size={16} /> : item.direction === "in" ? <ArrowDownLeft size={16} /> : <ArrowUpRight size={16} />}
                   </span>
                   <span><strong>{item.title}</strong><small>{item.detail}</small></span>
                 </div>

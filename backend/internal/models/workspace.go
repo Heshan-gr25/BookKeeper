@@ -4,6 +4,7 @@ import "github.com/google/uuid"
 
 // WorkspaceAccount is a read projection of an account plus its chart type.
 type WorkspaceAccount struct {
+	BookPurpose    string    `json:"book_purpose"`
 	ID             uuid.UUID `json:"id"`
 	Code           string    `json:"code"`
 	Name           string    `json:"name"`
@@ -38,6 +39,7 @@ type WorkspaceCustomer struct {
 
 // WorkspaceInvoice is a branch invoice with its derived outstanding balance.
 type WorkspaceInvoice struct {
+	CustomerID         uuid.UUID `json:"customer_id"`
 	InvoiceType        string    `json:"invoice_type"`
 	PendingAmount      string    `json:"pending_amount"`
 	AvailableToCollect string    `json:"available_to_collect"`
@@ -54,6 +56,7 @@ type WorkspaceInvoice struct {
 
 // WorkspaceTransaction is a branch transaction batch linked to its journal state and book.
 type WorkspaceTransaction struct {
+	MovementKind    string    `json:"movement_kind"`
 	BookDebits      string    `json:"book_debits,omitempty"`
 	BookCredits     string    `json:"book_credits,omitempty"`
 	ID              uuid.UUID `json:"id"`
@@ -214,6 +217,8 @@ type CashFlowReport struct {
 
 // BranchWorkflowSettings controls practical branch-level approval rules.
 type BranchWorkflowSettings struct {
+	KeepManualJournalDrafts      bool `json:"keep_manual_journal_drafts"`
+	KeepTransactionDrafts        bool `json:"keep_transaction_drafts"`
 	RequireJournalApproval       bool `json:"require_journal_approval"`
 	AllowBranchAdminSelfApproval bool `json:"allow_branch_admin_self_approval"`
 }
@@ -260,16 +265,20 @@ type UpdateSupplierInput struct {
 
 // WorkspaceBill is a branch AP bill with derived outstanding balance.
 type WorkspaceBill struct {
-	ID           uuid.UUID `json:"id"`
-	BillNumber   string    `json:"bill_number"`
-	SupplierName string    `json:"supplier_name"`
-	BillDate     string    `json:"bill_date"`
-	DueDate      string    `json:"due_date"`
-	Description  string    `json:"description"`
-	Status       string    `json:"status"`
-	TotalAmount  string    `json:"total_amount"`
-	PaidAmount   string    `json:"paid_amount"`
-	Outstanding  string    `json:"outstanding"`
+	JournalState   string    `json:"journal_state"`
+	PendingAmount  string    `json:"pending_amount"`
+	AvailableToPay string    `json:"available_to_pay"`
+	SupplierID     uuid.UUID `json:"supplier_id"`
+	ID             uuid.UUID `json:"id"`
+	BillNumber     string    `json:"bill_number"`
+	SupplierName   string    `json:"supplier_name"`
+	BillDate       string    `json:"bill_date"`
+	DueDate        string    `json:"due_date"`
+	Description    string    `json:"description"`
+	Status         string    `json:"status"`
+	TotalAmount    string    `json:"total_amount"`
+	PaidAmount     string    `json:"paid_amount"`
+	Outstanding    string    `json:"outstanding"`
 }
 
 // CreateBillInput creates an open branch supplier bill.
@@ -284,7 +293,8 @@ type CreateBillInput struct {
 
 // RecordBillPaymentInput records a payment against an open/partial bill.
 type RecordBillPaymentInput struct {
-	Amount string `json:"amount"`
+	RequestID uuid.UUID `json:"request_id,omitempty"`
+	Amount    string    `json:"amount"`
 }
 
 // GovernancePolicy holds effective financial control thresholds for a tenant (Firm -> Business -> Branch).
