@@ -4,6 +4,14 @@ import type { CreateTransactionPayload, WorkspaceBookItem } from "@/lib/api/work
 import { formatLKR } from "../../components/admin/admin-types";
 
 export type Book = CreateTransactionPayload["book_type"];
+export type CashierPaymentMethod = "cash" | "transfer" | "card" | "cheque";
+
+export function bookForPaymentMethod(method: CashierPaymentMethod, direction: "in" | "out"): Book {
+  if (method === "cash") return "cash";
+  if (method === "cheque" && direction === "in") return "sales";
+  return "bank";
+}
+
 export const books = [
   { value: "cash", label: "Cash Book", permission: "cashbook:write", refPrefix: "CSH" },
   { value: "sales", label: "Sales Book", permission: "sales:write", refPrefix: "SLS" },

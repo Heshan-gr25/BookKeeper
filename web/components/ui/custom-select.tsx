@@ -131,7 +131,7 @@ export function CustomSelect({
       >
         {icon && <span className="bk-select-icon">{icon}</span>}
         <span className={`bk-select-value${!selectedItem && placeholder ? " is-placeholder" : ""}`}>
-          {selectedItem?.label ?? (value || placeholder || "")}
+          {selectedItem?.label ?? (placeholder || "")}
         </span>
         <ChevronDown
           size={14}

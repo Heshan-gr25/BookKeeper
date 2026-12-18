@@ -42,7 +42,7 @@ func (r *WorkspaceRepository) ListAccounts(
 		query := `SELECT a.id, a.account_code, a.name, COALESCE(c.type, ''), a.opening_balance::text, a.is_active
 			FROM accounts a
 			LEFT JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id` +
-			filter + paginateClause(len(args))
+			filter + " ORDER BY a.is_active DESC, a.account_code, a.id" + paginateClause(len(args))
 
 		rows, err := tx.Query(ctx, query, paginateArgs(args, params)...)
 		if err != nil {
@@ -470,6 +470,26 @@ func (r *WorkspaceRepository) CreateTransaction(
 		).Scan(&bookID); err != nil {
 			return errors.New("accounting book is missing or inactive")
 		}
+		if in.BookType == "bank" {
+			var includesBankAccount bool
+			if err := tx.QueryRow(ctx, `
+				SELECT EXISTS (
+					SELECT 1
+					FROM accounts a
+					JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
+					WHERE a.tenant_id = $1
+					  AND a.id IN ($2, $3)
+					  AND a.is_active = TRUE
+					  AND c.is_active = TRUE
+					  AND c.type = 'asset'
+					  AND LOWER(a.name) LIKE '%bank%'
+				)`, tenantID, in.DebitAccountID, in.CreditAccountID).Scan(&includesBankAccount); err != nil {
+				return err
+			}
+			if !includesBankAccount {
+				return fmt.Errorf("%w: bank book transactions must include a bank asset account", models.ErrInvalidTransaction)
+			}
+		}
 
 		// Enforce hierarchical period lock date, petty cash cap, and governance approval threshold.
 		var lockDate string
@@ -495,7 +515,20 @@ func (r *WorkspaceRepository) CreateTransaction(
 			&lockDate, &pettyCashCap, &approvalThreshold, &outgoingThreshold, &requireCheque, &requireOutgoing,
 		)
 		if lockDate != "" && in.TransactionDate <= lockDate {
-			return fmt.Errorf("period is locked through %s; backdated transactions are not allowed", lockDate)
+			return fmt.Errorf("%w: period is locked through %s; backdated transactions are not allowed", ErrReceiptPeriodLocked, lockDate)
+		}
+		if in.Reference != "" {
+			var referenceInUse bool
+			if err := tx.QueryRow(ctx, `
+				SELECT EXISTS (
+					SELECT 1 FROM journal_entries
+					WHERE tenant_id = $1 AND reference = $2 AND state <> 'cancelled'
+				)`, tenantID, in.Reference).Scan(&referenceInUse); err != nil {
+				return err
+			}
+			if referenceInUse {
+				return fmt.Errorf("%w: reference is already used; enter a different reference", ErrConflict)
+			}
 		}
 		if in.BookType == "cash" {
 			var isClosed bool
@@ -505,7 +538,7 @@ func (r *WorkspaceRepository) CreateTransaction(
 					WHERE tenant_id = $1 AND close_date = $2::date AND status = 'closed'
 				)`, tenantID, in.TransactionDate).Scan(&isClosed)
 			if isClosed {
-				return fmt.Errorf("cash book for %s is already closed; cannot record new cash transactions", in.TransactionDate)
+				return fmt.Errorf("%w: cash book for %s is already closed; cannot record new cash transactions", ErrReceiptDayLocked, in.TransactionDate)
 			}
 		}
 		var amt float64
@@ -520,7 +553,7 @@ func (r *WorkspaceRepository) CreateTransaction(
 					WHERE id = $1 AND tenant_id = $2 AND LOWER(name) LIKE '%petty%'
 				)`, in.DebitAccountID, tenantID).Scan(&isReplenishment)
 			if !isReplenishment && amt > pettyCashCap {
-				return fmt.Errorf("petty cash voucher exceeds branch cap of LKR %.2f", pettyCashCap)
+				return fmt.Errorf("%w: petty cash voucher exceeds branch cap of LKR %.2f", models.ErrInvalidTransaction, pettyCashCap)
 			}
 		}
 
@@ -599,7 +632,7 @@ func (r *WorkspaceRepository) CreateTransaction(
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, mapPGError(err)
 	}
 	created.BookType = in.BookType
 	created.Amount = in.Amount

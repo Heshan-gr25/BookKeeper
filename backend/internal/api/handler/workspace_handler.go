@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -187,6 +188,7 @@ func (h *WorkspaceHandler) CreateTransaction(w http.ResponseWriter, r *http.Requ
 
 	txn, err := h.workspaceService.CreateTransaction(r.Context(), ac.TenantID, ac.UserID, ac.Role, in)
 	if err != nil {
+		slog.Error("failed to create workspace transaction", "error", err)
 		HandleServiceError(w, err)
 		return
 	}

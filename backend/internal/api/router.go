@@ -322,7 +322,7 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 							Get("/reports/profit-and-loss", deps.WorkspaceHandler.GetProfitAndLoss)
 						r.With(middleware.RequirePermission(models.PermReportsView)).
 							Get("/reports/balance-sheet", deps.WorkspaceHandler.GetBalanceSheet)
-						r.With(middleware.RequirePermission(models.PermReportsView)).
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermCashBookWrite, models.PermBankReconcile)).
 							Get("/reports/cash-flow", deps.WorkspaceHandler.GetCashFlow)
 						r.With(middleware.RequirePermission(models.PermReportsView)).
 							Get("/reports/ar-aging", deps.WorkspaceHandler.GetARAgingReport)

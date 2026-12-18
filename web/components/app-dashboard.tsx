@@ -49,6 +49,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useDashboardLedger } from "@/hooks/use-dashboard-ledger";
 import { useDailyCloseSummary } from "@/hooks/use-daily-close-queries";
+import { usePostedBookFlow } from "@/hooks/use-workspace-queries";
 import { createWorkspaceTenant, submitBranchPayment, setWorkspaceTenantStatus } from "@/lib/api/workspace";
 import { signOutAfterRevocation } from "@/lib/api/auth";
 import {
@@ -493,7 +494,14 @@ export default function AppDashboard() {
   const isSalesperson = role === "Salesperson";
   const drawerDate = colomboBusinessDate();
   const canReadDrawer = authUser?.permissions?.some((permission) => ["cashbook:write", "reports:view", "journal:write"].includes(permission)) ?? false;
+  const canReadBankBook = authUser?.permissions?.some((permission) => ["cashbook:write", "reports:view", "journal:write", "bank:reconcile"].includes(permission)) ?? false;
   const cashierSummaryQuery = useDailyCloseSummary(accessToken, authTenant?.id ?? authUser?.tenant_id, drawerDate, !isPlatformRole && canReadDrawer);
+  const bankBookBalanceQuery = usePostedBookFlow(
+    isCashier && canReadBankBook ? accessToken : null,
+    authTenant?.id ?? authUser?.tenant_id ?? "",
+    "",
+    drawerDate,
+  );
   const workspaceAccessState = getWorkspaceAccessState(
     liveSubscription,
     liveSubscriptionError,
@@ -1469,10 +1477,10 @@ export default function AppDashboard() {
                       iconTone="peach"
                     />
                     <MetricCard
-                      label="Cash closing"
-                      amount={cashierSummaryQuery.isPending ? "Loading…" : cashierSummaryQuery.isError ? "Unavailable" : cashierSummaryQuery.data.current_close?.status === "closed" ? "Closed" : cashierSummaryQuery.data.current_close?.status === "pending_approval" ? "Pending review" : "Open"}
-                      change="Today’s cash register"
-                      icon={Check}
+                      label="Bank Book"
+                      amount={bankBookBalanceQuery.isPending ? "Loading…" : bankBookBalanceQuery.isError ? "Unavailable" : financialValue(bankBookBalanceQuery.data?.books.find((book) => book.book_type === "bank")?.closing_balance)}
+                      change="Posted bank balance"
+                      icon={Building2}
                       iconTone="rose"
                     />
                   </>

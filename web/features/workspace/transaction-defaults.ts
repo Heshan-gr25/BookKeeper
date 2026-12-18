@@ -28,7 +28,10 @@ export function transactionDefaultAccounts(
   ) ??
   activeAccounts.find((a) => a.name.toLowerCase().includes("cash") && !a.name.toLowerCase().includes("petty") && !a.name.toLowerCase().includes("bank"));
   const pettyAcc = byName("petty", "asset") ?? byName("petty");
-  const bankAcc = byName("bank", "asset") ?? byName("bank");
+  // A Bank Book posting must always hit a real asset account. Falling back to
+  // a liability or another account named "bank" only postpones failure until
+  // the backend validates the journal.
+  const bankAcc = byName("bank", "asset");
   const arAcc = byName("receivable", "asset") ?? byName("receivable");
   const salesAcc =
   byName("sales", "income") ??
