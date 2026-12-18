@@ -219,7 +219,7 @@ func (s *JournalService) ReverseJournalEntry(
 
 	// Use today's open-period date when reversing an older (potentially locked-period) entry.
 	revDate := orig.Date
-	today := time.Now().UTC().Truncate(24 * time.Hour)
+	today, _ := time.Parse("2006-01-02", models.ColomboBusinessDate(time.Now()))
 	if today.After(orig.Date) {
 		revDate = today
 	}

@@ -93,14 +93,14 @@ export default function DailyClosePage() {
                 </> : <p className="max-w-lg text-xs leading-5 text-[#61756a]">Count the physical cash in the drawer and compare it with the expected amount.</p>}
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[#edf2ef] pt-3">
-                {state.action && canEnter && access.canWrite && <Button variant="primary" className="!rounded-lg" onClick={() => setCounting(true)}><Wallet size={16} />{state.action}</Button>}
+                {state.action && canEnter && access.canWrite && <Button variant="primary" className="!rounded-lg" disabled={data.unposted_count > 0} onClick={() => setCounting(true)}><Wallet size={16} />{state.action}</Button>}
                 {current?.status === "pending_approval" && canReview && access.canWrite && current.closed_by !== user?.id && <div className="flex flex-wrap gap-2"><Button variant="primary" disabled={review.isPending} onClick={() => reviewCount("approve")}><Check size={16} />Approve & close</Button><Button disabled={review.isPending} onClick={() => reviewCount("reject")}>Request recount</Button></div>}
                 {!current && <p className="text-xs leading-relaxed text-[#61756a]">Review required for differences over {financialValue(data.tolerance_lkr)}.</p>}
                 {review.error && <p role="alert" className="text-xs text-red-700">{review.error.message}</p>}
               </div>
             </Card>
           </div>
-          {data.unposted_count > 0 && <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><span className="flex items-start gap-2"><AlertTriangle size={17} className="mt-0.5 shrink-0" /><span>{data.unposted_count} cash {data.unposted_count === 1 ? "entry is" : "entries are"} not posted yet. Check these before closing; they aren't included in the drawer total.</span></span><Link className="text-xs font-semibold underline underline-offset-4" href="/transactions?book=cash">View cash entries</Link></div>}
+          {data.unposted_count > 0 && <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><span className="flex items-start gap-2"><AlertTriangle size={17} className="mt-0.5 shrink-0" /><span>{data.unposted_count} cash {data.unposted_count === 1 ? "entry is" : "entries are"} not posted yet. Post or cancel these before closing; they aren't included in the drawer total.</span></span><Link className="text-xs font-semibold underline underline-offset-4" href="/transactions?book=cash">View cash entries</Link></div>}
           <CashLedgerReconciliation date={date} />
           <DailyCloseHistory rows={data.history} onSelectDate={chooseDate} />
           {counting && <DailyCloseDialog key={date} summary={data} pending={submit.isPending} onClose={() => setCounting(false)} onSave={async (values) => {

@@ -35,6 +35,10 @@ func (h *WorkspaceHandler) SubmitDailyCashOpening(w http.ResponseWriter, r *http
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
 		return
 	}
+	if (in.Source == "opening" || in.Source == "transfer") && !ac.HasPermission("journal:write") {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Journal access is required to record new opening funds."})
+		return
+	}
 	audit := &models.AuditLog{ActorEmail: ac.Email, ActorRole: ac.Role}
 	out, err := h.workspaceService.SubmitDailyCashOpening(r.Context(), ac.TenantID, ac.UserID, in, audit)
 	if errors.Is(err, repository.ErrCashOpeningNoteRequired) {

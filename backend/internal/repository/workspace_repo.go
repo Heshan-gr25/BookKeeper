@@ -217,28 +217,59 @@ func (r *WorkspaceRepository) ListTransactions(
 ) ([]models.WorkspaceTransaction, models.PageMeta, error) {
 	base, values := "t.tenant_id = $1", []any{tenantID}
 	if params.BookScope != "" {
-		base += " AND EXISTS (SELECT 1 FROM accounting_books scoped WHERE scoped.tenant_id=j.tenant_id AND scoped.id=j.book_id AND scoped.book_type=$2)"
+		base += ` AND EXISTS (SELECT 1 FROM journal_line_items scoped_l
+            JOIN accounts scoped_a ON scoped_a.id=scoped_l.account_id AND scoped_a.tenant_id=scoped_l.tenant_id
+            JOIN chart_of_accounts scoped_c ON scoped_c.id=scoped_a.chart_account_id AND scoped_c.tenant_id=scoped_a.tenant_id
+            WHERE scoped_l.journal_entry_id=j.id AND scoped_l.tenant_id=j.tenant_id AND (
+                ($2='sales' AND scoped_c.type='income') OR
+                (scoped_c.type='asset' AND CASE WHEN lower(scoped_a.name) LIKE '%petty%' THEN 'petty_cash'
+                    WHEN lower(scoped_a.name) LIKE '%bank%' THEN 'bank'
+                    WHEN lower(scoped_a.name) LIKE '%cash%' THEN 'cash' END=$2)))`
 		values = append(values, params.BookScope)
 	}
+	// One register row per journal, including journals created without a transaction wrapper.
+	registerCTE := `WITH registers AS (
+        SELECT DISTINCT ON (j.id) COALESCE(t.id,j.id) AS id,j.id AS journal_entry_id,j.tenant_id,
+            COALESCE(t.reference,j.reference) AS reference,COALESCE(t.description,j.description) AS description,
+            COALESCE(t.batch_number,'') AS batch_number,j.entry_date AS transaction_date,
+            COALESCE(t.created_at,j.created_at) AS created_at
+        FROM journal_entries j LEFT JOIN transactions t ON t.journal_entry_id=j.id AND t.tenant_id=j.tenant_id
+        WHERE j.tenant_id=$1 ORDER BY j.id,t.created_at,t.id
+    ) `
 	filter, args := buildListFilter(base, values, []string{"t.description", "t.reference", "t.batch_number"}, "j.state", "", params)
 	items := make([]models.WorkspaceTransaction, 0, params.Limit)
 	var total int
 
+	scopePredicate := "TRUE"
+	if params.BookScope != "" {
+		scopePredicate = `(($2='sales' AND c.type='income') OR (c.type='asset' AND CASE
+          WHEN lower(a.name) LIKE '%petty%' THEN 'petty_cash' WHEN lower(a.name) LIKE '%bank%' THEN 'bank'
+          WHEN lower(a.name) LIKE '%cash%' THEN 'cash' END=$2))`
+	}
+	debitExpr := "COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit='debit' AND " + scopePredicate + "),0)"
+	creditExpr := "COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit='credit' AND " + scopePredicate + "),0)"
+	scopedDebits, scopedCredits := "''", "''"
+	if params.BookScope != "" {
+		scopedDebits, scopedCredits = debitExpr+"::text", creditExpr+"::text"
+	}
+
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		countQuery := `SELECT COUNT(*) FROM transactions t
-			JOIN journal_entries j ON j.id = t.journal_entry_id AND j.tenant_id = t.tenant_id` + filter
+		countQuery := registerCTE + `SELECT COUNT(*) FROM registers t
+            JOIN journal_entries j ON j.id=t.journal_entry_id AND j.tenant_id=t.tenant_id` + filter
 		if err := tx.QueryRow(ctx, countQuery, args...).Scan(&total); err != nil {
 			return err
 		}
 
-		query := `SELECT t.id, t.journal_entry_id, t.reference, t.description, to_char(t.transaction_date, 'YYYY-MM-DD'),
+		query := registerCTE + `SELECT t.id, t.journal_entry_id, t.reference, t.description, to_char(t.transaction_date, 'YYYY-MM-DD'),
 				b.book_type, j.state,
-				COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit = 'debit'), 0)::text,
-				to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
-			FROM transactions t
+				GREATEST(` + debitExpr + `,` + creditExpr + `)::text,
+				to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),` + scopedDebits + `,` + scopedCredits + `
+			FROM registers t
 			JOIN journal_entries j ON j.id = t.journal_entry_id AND j.tenant_id = t.tenant_id
 			JOIN accounting_books b ON b.id = j.book_id AND b.tenant_id = j.tenant_id
-			LEFT JOIN journal_line_items l ON l.journal_entry_id = j.id AND l.tenant_id = j.tenant_id` +
+			LEFT JOIN journal_line_items l ON l.journal_entry_id = j.id AND l.tenant_id = j.tenant_id
+            LEFT JOIN accounts a ON a.id=l.account_id AND a.tenant_id=j.tenant_id
+            LEFT JOIN chart_of_accounts c ON c.id=a.chart_account_id AND c.tenant_id=j.tenant_id` +
 			filter + ` GROUP BY t.id, t.journal_entry_id, t.reference, t.description, t.transaction_date, b.book_type, j.state, t.created_at
 			ORDER BY t.transaction_date DESC, t.created_at DESC` + paginateClause(len(args))
 
@@ -252,7 +283,7 @@ func (r *WorkspaceRepository) ListTransactions(
 			var item models.WorkspaceTransaction
 			if err := rows.Scan(
 				&item.ID, &item.JournalEntryID, &item.Reference, &item.Description, &item.TransactionDate,
-				&item.BookType, &item.State, &item.Amount, &item.CreatedAt,
+				&item.BookType, &item.State, &item.Amount, &item.CreatedAt, &item.BookDebits, &item.BookCredits,
 			); err != nil {
 				return err
 			}
@@ -509,6 +540,10 @@ func (r *WorkspaceRepository) CreateTransaction(
 			       ($1, $2, $6, $4::numeric(15,2), 'credit', $5, 1)`,
 			tenantID, journalID, in.DebitAccountID, in.Amount, in.Description, in.CreditAccountID,
 		); err != nil {
+			return err
+		}
+
+		if err := checkCashJournalDateTx(ctx, tx, tenantID, journalID); err != nil {
 			return err
 		}
 
@@ -1068,37 +1103,41 @@ func (r *WorkspaceRepository) QueryPostedCashFlow(
 	books := make([]models.CashFlowBookLine, 0, 3)
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT b.book_type, b.name,
-			       COALESCE(SUM(l.amount) FILTER (
-			           WHERE j.id IS NOT NULL AND c.type = 'asset'
-			             AND (LOWER(a.name) LIKE '%cash%' OR LOWER(a.name) LIKE '%bank%' OR LOWER(a.name) LIKE '%petty%')
-			             AND l.debit_credit = 'debit'
-			       ), 0)::text AS inflows,
-			       COALESCE(SUM(l.amount) FILTER (
-			           WHERE j.id IS NOT NULL AND c.type = 'asset'
-			             AND (LOWER(a.name) LIKE '%cash%' OR LOWER(a.name) LIKE '%bank%' OR LOWER(a.name) LIKE '%petty%')
-			             AND l.debit_credit = 'credit'
-			       ), 0)::text AS outflows
-			FROM accounting_books b
-			LEFT JOIN journal_entries j ON j.book_id = b.id AND j.tenant_id = b.tenant_id
-			       AND j.state = 'posted'
-			       AND ($2 = '' OR j.entry_date >= $2::date)
-			       AND ($3 = '' OR j.entry_date <= $3::date)
-			LEFT JOIN journal_line_items l ON l.journal_entry_id = j.id AND l.tenant_id = b.tenant_id
-			LEFT JOIN accounts a ON a.id = l.account_id AND a.tenant_id = b.tenant_id
-			LEFT JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = b.tenant_id
-			WHERE b.tenant_id = $1 AND b.book_type IN ('cash', 'petty_cash', 'bank')
-			GROUP BY b.book_type, b.name
-			ORDER BY b.book_type ASC`,
-			tenantID, fromDate, toDate,
-		)
+            WITH scoped_accounts AS (
+                SELECT a.id, a.opening_balance,
+                    CASE WHEN lower(a.name) LIKE '%petty%' THEN 'petty_cash'
+                         WHEN lower(a.name) LIKE '%bank%' THEN 'bank'
+                         WHEN lower(a.name) LIKE '%cash%' THEN 'cash' END AS book_type
+                FROM accounts a JOIN chart_of_accounts c ON c.id=a.chart_account_id AND c.tenant_id=a.tenant_id
+                WHERE a.tenant_id=$1 AND c.type='asset'
+            ), openings AS (
+                SELECT book_type, SUM(opening_balance) AS amount FROM scoped_accounts GROUP BY book_type
+            ), movements AS (
+                SELECT a.book_type,
+                    COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit='debit' AND ($2='' OR j.entry_date >= NULLIF($2,'')::date)),0) AS inflows,
+                    COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit='credit' AND ($2='' OR j.entry_date >= NULLIF($2,'')::date)),0) AS outflows,
+                    COALESCE(SUM(CASE WHEN l.debit_credit='debit' THEN l.amount ELSE -l.amount END) FILTER (WHERE $2<>'' AND j.entry_date < NULLIF($2,'')::date),0) AS prior
+                FROM scoped_accounts a
+                JOIN journal_line_items l ON l.account_id=a.id AND l.tenant_id=$1
+                JOIN journal_entries j ON j.id=l.journal_entry_id AND j.tenant_id=$1
+                WHERE j.state='posted' AND ($3='' OR j.entry_date <= NULLIF($3,'')::date)
+                GROUP BY a.book_type
+            )
+            SELECT b.book_type,b.name,COALESCE(m.inflows,0)::text,COALESCE(m.outflows,0)::text,
+                   (COALESCE(o.amount,0)+COALESCE(m.prior,0))::text,
+                   (COALESCE(o.amount,0)+COALESCE(m.prior,0)+COALESCE(m.inflows,0)-COALESCE(m.outflows,0))::text
+            FROM accounting_books b
+            LEFT JOIN openings o ON o.book_type=b.book_type
+            LEFT JOIN movements m ON m.book_type=b.book_type
+            WHERE b.tenant_id=$1 AND b.book_type IN ('cash','petty_cash','bank')
+            ORDER BY b.book_type`, tenantID, fromDate, toDate)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var b models.CashFlowBookLine
-			if err := rows.Scan(&b.BookType, &b.BookName, &b.Inflows, &b.Outflows); err != nil {
+			if err := rows.Scan(&b.BookType, &b.BookName, &b.Inflows, &b.Outflows, &b.OpeningBalance, &b.ClosingBalance); err != nil {
 				return err
 			}
 			books = append(books, b)
@@ -2254,12 +2293,18 @@ func queryDailyCashMetrics(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, c
         JOIN accounts a ON a.id=l.account_id AND a.tenant_id=j.tenant_id
         JOIN chart_of_accounts c ON c.id=a.chart_account_id AND c.tenant_id=a.tenant_id
         WHERE j.tenant_id=$1 AND j.state='posted' AND j.entry_date=$2::date
-          AND c.type='asset' AND lower(a.name) LIKE '%cash%' AND lower(a.name) NOT LIKE '%petty%'`, tenantID, closeDate).Scan(&inflows, &outflows)
+          AND NOT EXISTS(SELECT 1 FROM daily_cash_openings d WHERE d.tenant_id=j.tenant_id AND d.open_date=$2::date AND d.status<>'rejected' AND d.funding_journal_id=j.id)
+          AND c.type='asset' AND lower(a.name) LIKE '%cash%' AND lower(a.name) NOT LIKE '%petty%' AND lower(a.name) NOT LIKE '%bank%'`, tenantID, closeDate).Scan(&inflows, &outflows)
 	if err != nil {
 		return opening, inflows, outflows, tolerance, unposted, err
 	}
-	err = tx.QueryRow(ctx, `SELECT COUNT(*) FROM journal_entries j JOIN accounting_books b ON b.id=j.book_id AND b.tenant_id=j.tenant_id
-        WHERE j.tenant_id=$1 AND b.book_type='cash' AND j.state IN ('draft','pending_approval','approved') AND j.entry_date=$2::date`, tenantID, closeDate).Scan(&unposted)
+	err = tx.QueryRow(ctx, `SELECT COUNT(*) FROM journal_entries j
+        WHERE j.tenant_id=$1 AND j.state IN ('draft','pending_approval','approved')
+        AND (j.entry_date=$2::date OR EXISTS(SELECT 1 FROM daily_cash_openings d WHERE d.tenant_id=j.tenant_id AND d.open_date=$2::date AND d.funding_journal_id=j.id AND d.status<>'rejected'))
+        AND EXISTS (SELECT 1 FROM journal_line_items l JOIN accounts a ON a.id=l.account_id AND a.tenant_id=l.tenant_id
+            JOIN chart_of_accounts c ON c.id=a.chart_account_id AND c.tenant_id=a.tenant_id
+            WHERE l.journal_entry_id=j.id AND l.tenant_id=j.tenant_id AND c.type='asset'
+            AND lower(a.name) LIKE '%cash%' AND lower(a.name) NOT LIKE '%petty%' AND lower(a.name) NOT LIKE '%bank%')`, tenantID, closeDate).Scan(&unposted)
 	return
 }
 
@@ -2301,8 +2346,9 @@ func (r *WorkspaceRepository) GetDailyCloseSummary(ctx context.Context, tenantID
 				JOIN accounts a ON a.id = l.account_id AND a.tenant_id = j.tenant_id
 				JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = j.tenant_id
 				WHERE j.tenant_id = $1 AND j.state = 'posted'
-				  AND j.entry_date = $2::date AND c.type = 'asset'
-				  AND LOWER(a.name) LIKE '%cash%' AND LOWER(a.name) NOT LIKE '%petty%'
+				  AND j.entry_date = $2::date
+                  AND NOT EXISTS(SELECT 1 FROM daily_cash_openings d WHERE d.tenant_id=j.tenant_id AND d.open_date=$2::date AND d.status<>'rejected' AND d.funding_journal_id=j.id) AND c.type = 'asset'
+				  AND LOWER(a.name) LIKE '%cash%' AND LOWER(a.name) NOT LIKE '%petty%' AND LOWER(a.name) NOT LIKE '%bank%'
 				GROUP BY j.id
 			)
 			SELECT COALESCE(SUM(movement), 0)::text,
@@ -2343,9 +2389,8 @@ func (r *WorkspaceRepository) GetDailyCloseSummary(ctx context.Context, tenantID
 			       COALESCE(u.email, ''), d.approved_by, to_char(d.created_at,'YYYY-MM-DD HH24:MI')
 			FROM daily_cash_closes d
 			LEFT JOIN users u ON u.id = d.closed_by
-			WHERE d.tenant_id = $1
-			ORDER BY d.close_date DESC
-			LIMIT 14`, tenantID)
+			WHERE d.tenant_id = $1 AND (d.close_date=$2::date OR d.id IN (SELECT recent.id FROM daily_cash_closes recent WHERE recent.tenant_id=$1 ORDER BY recent.close_date DESC LIMIT 14))
+			ORDER BY d.close_date DESC`, tenantID, closeDate)
 		if err != nil {
 			return err
 		}
@@ -2361,7 +2406,9 @@ func (r *WorkspaceRepository) GetDailyCloseSummary(ctx context.Context, tenantID
 			); err != nil {
 				return err
 			}
-			summary.History = append(summary.History, item)
+			if len(summary.History) < 14 {
+				summary.History = append(summary.History, item)
+			}
 			if item.CloseDate == closeDate {
 				copyItem := item
 				summary.CurrentClose = &copyItem
@@ -2398,9 +2445,12 @@ func (r *WorkspaceRepository) SubmitDailyClose(
 		if pendingReceipts {
 			return ErrReceiptDayLocked
 		}
-		opening, inflows, outflows, tolerance, _, err := queryDailyCashMetrics(ctx, tx, tenantID, in.CloseDate)
+		opening, inflows, outflows, tolerance, unposted, err := queryDailyCashMetrics(ctx, tx, tenantID, in.CloseDate)
 		if err != nil {
 			return err
+		}
+		if unposted > 0 {
+			return ErrCashEntriesUnposted
 		}
 		expected := opening.Add(inflows).Sub(outflows)
 		counted, err := decimal.NewFromString(in.CountedCash)

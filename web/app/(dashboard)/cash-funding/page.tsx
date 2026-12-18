@@ -28,7 +28,7 @@ export default function CashFundingPage() {
   const source = form.watch("source");
   const opening = useDailyCashOpening(accessToken, tenant?.id, form.watch("entry_date"));
   const active = (accounts.data?.accounts ?? []).filter((item) => item.is_active);
-  const destinations = active.filter((item) => item.type === "asset" && /cash/i.test(item.name) && !/petty/i.test(item.name));
+  const destinations = active.filter((item) => item.type === "asset" && /cash/i.test(item.name) && !/petty|bank/i.test(item.name));
   const sources = active.filter((item) => source === "opening" ? item.type === "equity" : item.type === "asset" && /cash|bank/i.test(item.name));
   const options = (items: typeof active) => items.map((item) => ({ value: item.id, label: `${item.code} - ${item.name}` }));
   const canWrite = user?.permissions?.includes("journal:write") && access.canWrite;

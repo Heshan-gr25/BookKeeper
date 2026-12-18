@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { CustomSelect } from "@/components/ui/custom-select";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
@@ -7,13 +8,13 @@ import type { WorkspaceTransactionItem as Entry } from "@/lib/api/types";
 import type { ReactNode } from "react";
 
 const reference = (entry: Entry) => entry.reference || entry.id.slice(0, 8);
-const amount = (entry: Entry) => <strong className="tabular-nums">{financialValue(entry.amount)}</strong>;
+const amount = (entry: Entry) => entry.book_debits !== undefined ? <div className="space-y-1 text-xs tabular-nums">{entry.book_debits && !/^0(?:\.0+)?$/.test(entry.book_debits) && <p className="text-[#056b4b]">Dr {financialValue(entry.book_debits)}</p>}{entry.book_credits && !/^0(?:\.0+)?$/.test(entry.book_credits) && <p>Cr {financialValue(entry.book_credits)}</p>}</div> : <strong className="tabular-nums">{financialValue(entry.amount)}</strong>;
 
 function formatRecordedTime(iso?: string): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Colombo" });
 }
 
 const columns: DataTableColumn<Entry & { amountRank: number }>[] = [
@@ -38,7 +39,7 @@ const columns: DataTableColumn<Entry & { amountRank: number }>[] = [
     },
   },
   { accessorKey: "description", header: "Description" },
-  { accessorKey: "book_type", header: "Book", cell: ({ row }) => bookLabel(row.original.book_type) },
+  { accessorKey: "book_type", header: "Recorded in", cell: ({ row }) => bookLabel(row.original.book_type) },
   {
     accessorKey: "amountRank",
     header: "Amount",
@@ -51,10 +52,13 @@ const columns: DataTableColumn<Entry & { amountRank: number }>[] = [
 export function TransactionRecords({
   entries,
   action,
+  canViewJournal = false,
 }: {
   entries: Entry[];
+  canViewJournal?: boolean;
   action?: (entry: Entry) => ReactNode;
 }) {
+  const linkedColumns = columns.map((column) => column.accessorKey === "reference" && canViewJournal ? { ...column, cell: ({ row }: { row: { original: Entry } }) => <Link href={`/journals?search=${encodeURIComponent(row.original.journal_entry_id ?? row.original.id)}`} className="font-semibold text-[#056b4b] hover:underline">{reference(row.original)}</Link> } : column);
   const [order, setOrder] = useState("Default order");
   const ranked = useMemo(() => {
     const sorted = [...new Set(entries.map((entry) => entry.amount))].sort(compareAmounts);
@@ -75,14 +79,14 @@ export function TransactionRecords({
           columns={
             action
               ? [
-                  ...columns,
+                  ...linkedColumns,
                   {
                     id: "actions",
                     header: "Actions",
                     cell: ({ row }) => action(row.original),
                   },
                 ]
-              : columns
+              : linkedColumns
           }
           data={ranked}
           pageSize={entries.length}
@@ -104,7 +108,7 @@ export function TransactionRecords({
         {mobile.map((entry) => (
           <li key={entry.id} className="space-y-2 py-4 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <strong>{reference(entry)}</strong>
+              <strong>{canViewJournal ? <Link href={`/journals?search=${encodeURIComponent(entry.journal_entry_id ?? entry.id)}`} className="text-[#056b4b] hover:underline">{reference(entry)}</Link> : reference(entry)}</strong>
               <time dateTime={entry.transaction_date}>{entry.transaction_date}</time>
             </div>
             <p>{entry.description}</p>

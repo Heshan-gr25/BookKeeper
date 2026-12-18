@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDownLeft, ArrowUpRight, Plus, Search, Wallet } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -58,63 +58,18 @@ function BookSummary({ book }: { book: Book }) {
   const totals = report.data?.books?.find((item) => item.book_type === book);
   if (report.isError) return <LoadError resource="posted book totals" retry={() => void report.refetch()} variant="workspace" />;
 
-  const inflows = totals ? financialValue(totals.inflows) : "LKR 0.00";
-  const outflows = totals ? financialValue(totals.outflows) : "LKR 0.00";
-  const net = totals ? financialValue(totals.net_flow) : "LKR 0.00";
+  const metrics = [
+    { label: "Period opening", value: totals?.opening_balance },
+    { label: "Money received", value: totals?.inflows },
+    { label: "Money paid out", value: totals?.outflows },
+    { label: "Accounting balance", value: totals?.closing_balance },
+  ];
+  return <Card className="space-y-3 !rounded-xl">
+    <div className="flex flex-wrap justify-between gap-2"><h2 className="text-sm font-semibold">{bookLabel(book)} ledger</h2><span className="text-xs text-[#61756a]">{from} to {to}</span></div>
+    <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">{metrics.map((metric) => <div key={metric.label} className="min-w-0 rounded-lg bg-[#f6f9f7] px-4 py-3"><dt className="text-xs text-[#61756a]">{metric.label}</dt><dd className="mt-2 break-words text-lg font-semibold tabular-nums">{report.isPending ? "Loading..." : financialValue(metric.value)}</dd></div>)}</dl>
+    <p className="text-xs text-[#61756a]">Posted account movements from every book, including transfers and journal entries. Drafts do not change balances.</p>
+  </Card>;
 
-  return (
-    <section
-      aria-label={`${bookLabel(book)} posted summary`}
-      className="grid grid-cols-1 gap-4 sm:grid-cols-3"
-    >
-      <Card className="flex items-start justify-between gap-3 p-4">
-        <div className="space-y-1">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">
-            Debits / Inflows
-          </p>
-          <p className="font-mono text-lg font-bold tabular-nums text-[#16261e]">
-            {report.isPending ? "Loading…" : inflows}
-          </p>
-          <p className="text-[11px] text-[#7c8982]">{bookLabel(book)} · Posted</p>
-        </div>
-        <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#eaf6ef] text-[#07865e]">
-          <ArrowDownLeft className="h-4 w-4" />
-        </div>
-      </Card>
-
-      <Card className="flex items-start justify-between gap-3 p-4">
-        <div className="space-y-1">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">
-            Credits / Outflows
-          </p>
-          <p className="font-mono text-lg font-bold tabular-nums text-[#16261e]">
-            {report.isPending ? "Loading…" : outflows}
-          </p>
-          <p className="text-[11px] text-[#7c8982]">{bookLabel(book)} · Posted</p>
-        </div>
-        <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#fef3c7] text-[#d97706]">
-          <ArrowUpRight className="h-4 w-4" />
-        </div>
-      </Card>
-
-      <Card className="flex items-start justify-between gap-3 p-4">
-        <div className="space-y-1">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-[#6b7d73]">
-            Net movement
-          </p>
-          <p className="font-mono text-lg font-bold tabular-nums text-[#056b4b]">
-            {report.isPending ? "Loading…" : net}
-          </p>
-          <p className="text-[11px] text-[#7c8982]">
-            {from} – {to}
-          </p>
-        </div>
-        <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#e9f0ec] text-[#16261e]">
-          <Wallet className="h-4 w-4" />
-        </div>
-      </Card>
-    </section>
-  );
 }
 
 function Register({
@@ -260,7 +215,8 @@ function Register({
           ))}
         </div>
       )}
-      {book === "cash" ? <CashBookDailySummary /> : book && book !== "sales" && user?.permissions?.includes("reports:view") ? <BookSummary book={book} /> : null}
+      {book === "cash" && <CashBookDailySummary />}
+      {book && book !== "sales" && user?.permissions?.includes("reports:view") && <BookSummary book={book} />}
       <Card className="min-w-0 space-y-4">
         <div className="grid min-w-0 items-end gap-3 @2xl/register:grid-cols-[minmax(0,1fr)_12rem_auto]">
           <label className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#4a5c53]">
@@ -337,6 +293,7 @@ function Register({
               {meta ? meta.total + (filtered ? " matching" : "") + " transactions" : "Latest transactions"}
             </h2>
             <TransactionRecords
+              canViewJournal={Boolean(user?.permissions?.some((permission) => ["journal:write", "journal:approve", "reports:view"].includes(permission)))}
               entries={entries}
               action={
                 showActions

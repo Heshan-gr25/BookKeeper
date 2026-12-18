@@ -47,6 +47,7 @@ import {
 } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useDashboardLedger } from "@/hooks/use-dashboard-ledger";
 import { useDailyCloseSummary } from "@/hooks/use-daily-close-queries";
 import { createWorkspaceTenant, submitBranchPayment, setWorkspaceTenantStatus } from "@/lib/api/workspace";
 import { signOutAfterRevocation } from "@/lib/api/auth";
@@ -510,73 +511,9 @@ export default function AppDashboard() {
   }, [activityStatusFilter, filteredActivity, role]);
 
   const activeTitle = activePage === "Dashboard" ? "Overview" : activePage;
-  const { chartData, chartMax, totalIncome, totalExpenses, liveCashNet, livePettyNet } = useMemo(() => {
-    const now = new Date();
-    const buckets: Array<{ key: string; label: string; incomeRaw: number; expenseRaw: number }> = [];
-
-    if (period === "This month") {
-      for (let w = 1; w <= 4; w += 1) {
-        buckets.push({ key: `W${w}`, label: `Week ${w}`, incomeRaw: 0, expenseRaw: 0 });
-      }
-      for (const item of activity) {
-        const d = new Date(item.date);
-        if (Number.isNaN(d.getTime())) continue;
-        if (d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()) {
-          const weekIdx = Math.min(Math.floor((d.getDate() - 1) / 7), 3);
-          if (item.direction === "in") buckets[weekIdx].incomeRaw += item.amount;
-          else buckets[weekIdx].expenseRaw += item.amount;
-        }
-      }
-    } else {
-      const monthCount = period === "This year" ? 12 : 6;
-      for (let i = monthCount - 1; i >= 0; i -= 1) {
-        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-        const label = d.toLocaleDateString("en-US", { month: "short" });
-        buckets.push({ key, label, incomeRaw: 0, expenseRaw: 0 });
-      }
-      for (const item of activity) {
-        const d = new Date(item.date);
-        if (Number.isNaN(d.getTime())) continue;
-        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-        const bucket = buckets.find((b) => b.key === key);
-        if (bucket) {
-          if (item.direction === "in") bucket.incomeRaw += item.amount;
-          else bucket.expenseRaw += item.amount;
-        }
-      }
-    }
-
-    const incSum = activity
-      .filter((item) => item.direction === "in")
-      .reduce((sum, item) => sum + item.amount, 0);
-    const expSum = activity
-      .filter((item) => item.direction === "out")
-      .reduce((sum, item) => sum + item.amount, 0);
-    const cashNet = activity
-      .filter((item) => item.category === "cash" && item.status === "posted")
-      .reduce((sum, item) => sum + (item.direction === "in" ? item.amount : -item.amount), 0);
-    const pettyNet = activity
-      .filter((item) => item.category === "petty cash" && item.status === "posted")
-      .reduce((sum, item) => sum + (item.direction === "in" ? item.amount : -item.amount), 0);
-    const maxRaw = Math.max(
-      1,
-      ...buckets.map((b) => Math.max(b.incomeRaw, b.expenseRaw)),
-    );
-    const normalized = buckets.map((b) => ({
-      label: b.label,
-      income: Math.round((b.incomeRaw / maxRaw) * 100),
-      expenses: Math.round((b.expenseRaw / maxRaw) * 100),
-    }));
-    return {
-      chartData: normalized,
-      chartMax: maxRaw,
-      totalIncome: incSum,
-      totalExpenses: expSum,
-      liveCashNet: cashNet,
-      livePettyNet: pettyNet,
-    };
-  }, [activity, period]);
+  const ledgerDashboard = useDashboardLedger(accessToken, authTenant?.id ?? authUser?.tenant_id, drawerDate, period, !isPlatformRole && Boolean(authUser?.permissions?.includes("reports:view")));
+  const { chartData, chartMax } = ledgerDashboard;
+  const ledgerAmount = (value: string) => !ledgerDashboard.available ? "Unavailable" : ledgerDashboard.pending ? "Loading..." : ledgerDashboard.error ? "Unavailable" : financialValue(value);
 
   const formatAxisTick = (value: number) => {
     if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}m`;
@@ -1550,8 +1487,8 @@ export default function AppDashboard() {
                   <>
                       <MetricCard label="Cash drawer" amount={!canReadDrawer ? "Unavailable" : cashierSummaryQuery.isPending ? "Loading..." : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data?.expected_cash)} change={cashierSummaryQuery.isPending ? "Loading today's cash balance" : cashierSummaryQuery.isError ? "Open Cash Book to retry" : cashierSummaryQuery.data?.opening_source === "drawer" ? "Today: opening + receipts - payments" : cashierSummaryQuery.data?.opening_source === "closed_snapshot" ? "Saved daily closing balance" : "Accounting opening + posted movements"} icon={Wallet} iconTone="mint" />
                       <MetricCard label="Outstanding invoices" amount={money(outstandingTotal)} change={`${invoiceCount} total invoices`} icon={FileText} iconTone="lavender" />
-                      <MetricCard label="Sales total" amount={money(Math.max(salesTotal, totalIncome))} change="Billed & counter sales" icon={CreditCard} iconTone="peach" />
-                      <MetricCard label="Petty cash" amount={money(pettyCashBalance + livePettyNet)} change="Branch petty fund" icon={Activity} iconTone="rose" />
+                      <MetricCard label="Posted income" amount={ledgerAmount(ledgerDashboard.income)} change={period} icon={CreditCard} iconTone="peach" />
+                      <MetricCard label="Petty cash" amount={cashierSummaryQuery.isPending ? "Loading..." : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data?.petty_cash_balance)} change="Posted balance across all books" icon={Activity} iconTone="rose" />
                   </>
                 )}
               </section>
@@ -1695,13 +1632,13 @@ export default function AppDashboard() {
                   <div className="chart-summary">
                     <div>
                       <span className="summary-label">Income</span>
-                      <strong>{money(Math.max(salesTotal, totalIncome))}</strong>
+                      <strong>{ledgerAmount(ledgerDashboard.income)}</strong>
                       <span className="neutral-change"><span>{period}</span></span>
                     </div>
                     <div>
                       <span className="summary-label">Expenses</span>
-                      <strong>{money(totalExpenses)}</strong>
-                      <span className="neutral-change"><span>{activity.length} recorded transactions</span></span>
+                      <strong>{ledgerAmount(ledgerDashboard.expenses)}</strong>
+                      <span className="neutral-change"><span>Posted income and expenses</span></span>
                     </div>
                     <div className="chart-legend">
                       <span><i className="legend-income" /> Income</span>
@@ -1737,7 +1674,7 @@ export default function AppDashboard() {
                   <div className="card-heading">
                     <div>
                       <span className="section-kicker">YOUR MONEY</span>
-                      <h2>Accounting opening balances</h2>
+                      <h2>Posted account balances</h2>
                     </div>
                     <button className="icon-button subtle-button" type="button" aria-label="Open chart of accounts" onClick={() => showPage("Chart of accounts")}>
                       <MoreHorizontal size={19} />
@@ -1758,7 +1695,7 @@ export default function AppDashboard() {
                     </div>
                   ) : accounts.length > 0 ? (
                     <div className="account-list">
-                      {accounts.map(({ name, number, balance, tone, icon: Icon }) => (
+                      {accounts.map(({ name, number, tone, icon: Icon }) => (
                         <div className={`account-item ${tone}`} key={`${number}-${name}`}>
                           <div className="account-icon"><Icon size={18} /></div>
                           <div className="account-copy">
@@ -1766,8 +1703,8 @@ export default function AppDashboard() {
                             <span>{number}</span>
                           </div>
                           <div className="account-balance">
-                            <strong>{money(balance)}</strong>
-                            <span>Account opening balance</span>
+                            <strong>{!ledgerDashboard.available ? "Unavailable" : ledgerDashboard.accounts.isPending ? "Loading..." : ledgerDashboard.accounts.isError ? "Unavailable" : financialValue(ledgerDashboard.accounts.data?.lines.find((line) => line.code === number)?.balance)}</strong>
+                            <span>Posted ledger balance</span>
                           </div>
                           <button className="account-menu" type="button" aria-label={`Open ${name} details`} onClick={() => showPage(name.toLowerCase().includes("petty") ? "Petty cash" : name.toLowerCase().includes("cash") ? "Cash book" : "Bank book")}>
                             <MoreHorizontal size={16} />
