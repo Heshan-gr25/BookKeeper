@@ -406,13 +406,20 @@ export function cancelWorkspaceInvoice(accessToken: string, invoiceId: string) {
   return postWorkspaceMutation(accessToken, `/api/v1/invoices/${encodeURIComponent(invoiceId)}/cancel`);
 }
 
+export type InvoiceCollectionTender = {
+  payment_method: "cash" | "bank_transfer" | "card";
+  amount: string;
+  reference: string;
+};
+
 export type InvoiceCollectionPayload = {
   request_id?: string;
   amount: string;
   payment_date: string;
-  payment_method: "cash" | "bank_transfer" | "card";
+  payment_method?: "cash" | "bank_transfer" | "card";
   reference: string;
   notes: string;
+  tenders?: InvoiceCollectionTender[];
 };
 
 export interface InvoiceCollectionResult {
@@ -433,6 +440,7 @@ export interface InvoiceCollectionItem {
   notes: string;
   status: string;
   journal_state: string;
+  tenders?: { payment_method: string; amount: string; reference: string }[];
 }
 
 export function listInvoiceCollections(token: string, invoiceId: string, params?: PageQuery) {

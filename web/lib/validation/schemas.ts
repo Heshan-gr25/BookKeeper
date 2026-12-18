@@ -16,15 +16,39 @@ export const optionalCreditLimitSchema = z.string().trim().refine(
   "Leave blank for no limit, or enter a nonnegative amount with up to two decimal places",
 );
 
+export const invoiceCollectionTenderSchema = z.object({
+  payment_method: z.enum(["cash", "bank_transfer", "card"]),
+  amount: z.string().trim(),
+  reference: z.string().trim().max(100),
+});
+
 export const invoiceCollectionSchema = z.object({
   amount: z.string().trim().regex(/^\d{1,13}(\.\d{1,2})?$/, "Enter an amount with up to two decimal places").refine((value) => /[1-9]/.test(value), "Amount must be greater than zero"),
   payment_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((date) => {
     const parsed = new Date(`${date}T00:00:00Z`);
     return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date && date <= colomboBusinessDate();
   }, "Choose a valid payment date no later than today"),
-  payment_method: z.enum(["cash", "bank_transfer", "card"]),
+  payment_method: z.enum(["cash", "bank_transfer", "card"]).optional(),
   reference: z.string().trim().max(100),
   notes: z.string().trim().max(500),
+  tenders: z.array(invoiceCollectionTenderSchema).max(5).optional(),
+}).superRefine((value, ctx) => {
+  const amountPattern = /^\d{1,13}(\.\d{1,2})?$/;
+  if (value.tenders && value.tenders.length > 0) {
+    let sum = 0;
+    value.tenders.forEach((tender, index) => {
+      if (!amountPattern.test(tender.amount) || !/[1-9]/.test(tender.amount)) {
+        ctx.addIssue({ code: "custom", message: "Each tender needs a positive amount with up to two decimals.", path: ["tenders", index, "amount"] });
+        return;
+      }
+      sum += Number(tender.amount);
+    });
+    if (Math.abs(sum - Number(value.amount)) > 0.0001) {
+      ctx.addIssue({ code: "custom", message: "Tender amounts must add up to the collection amount.", path: ["tenders"] });
+    }
+  } else if (!value.payment_method) {
+    ctx.addIssue({ code: "custom", message: "Choose a payment method.", path: ["payment_method"] });
+  }
 });
 
 export const dailyCashOpeningSchema = z.object({
