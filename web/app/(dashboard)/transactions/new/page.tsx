@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { colomboBusinessDate } from "@/lib/cash-opening";
 import { transactionDefaultAccounts } from "@/features/workspace/transaction-defaults";
 import { useForm } from "react-hook-form";
 import { useQueryClient } from "@tanstack/react-query";
@@ -69,7 +70,7 @@ export default function NewTransactionPage() {
   const [cardLast4, setCardLast4] = useState("");
   const [cardAuthCode, setCardAuthCode] = useState("");
   const [chequeNumber, setChequeNumber] = useState("");
-  const [chequeDate, setChequeDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [chequeDate, setChequeDate] = useState(() => colomboBusinessDate());
   const [bankName, setBankName] = useState("");
   const [payeeName, setPayeeName] = useState("");
   const [error, setError] = useState("");
@@ -81,7 +82,7 @@ export default function NewTransactionPage() {
     handleSubmit: submitForm,
   } = useForm({
     defaultValues: {
-      transaction_date: new Date().toISOString().slice(0, 10),
+      transaction_date: colomboBusinessDate(),
       reference: "",
       description: "",
       debit_account_id: "",

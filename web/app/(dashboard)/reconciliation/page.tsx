@@ -1,4 +1,5 @@
 "use client";
+import { colomboBusinessDate } from "@/lib/cash-opening";
 
 import {
   ArrowDownLeft,
@@ -69,7 +70,7 @@ export default function BankReconciliationPage() {
   const [csvPreviewRows, setCsvPreviewRows] = useState<ParsedStatementRow[]>([]);
   const [csvError, setCsvError] = useState<string | null>(null);
 
-  const [stmtDate, setStmtDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [stmtDate, setStmtDate] = useState(() => colomboBusinessDate());
   const [description, setDescription] = useState("");
   const [reference, setReference] = useState("");
   const [direction, setDirection] = useState<"credit" | "debit">("credit");

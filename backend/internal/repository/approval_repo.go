@@ -268,6 +268,9 @@ func transitionJournalApprovalTx(
 		approvedBy = &actorID
 	}
 	if newState == models.ApprovalStatePosted {
+		if err := checkCashJournalDateTx(ctx, tx, tenantID, req.EntityID); err != nil {
+			return nil, err
+		}
 		var lockDate, entryDate string
 		_ = tx.QueryRow(ctx, `
 			WITH RECURSIVE chain AS (

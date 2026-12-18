@@ -24,9 +24,9 @@ export function transactionDefaultAccounts(
     (a) =>
       normType(a) === "asset" &&
       a.name.toLowerCase().includes("cash") &&
-      !a.name.toLowerCase().includes("petty"),
+      !a.name.toLowerCase().includes("petty") && !a.name.toLowerCase().includes("bank"),
   ) ??
-  activeAccounts.find((a) => a.name.toLowerCase().includes("cash") && !a.name.toLowerCase().includes("petty"));
+  activeAccounts.find((a) => a.name.toLowerCase().includes("cash") && !a.name.toLowerCase().includes("petty") && !a.name.toLowerCase().includes("bank"));
   const pettyAcc = byName("petty", "asset") ?? byName("petty");
   const bankAcc = byName("bank", "asset") ?? byName("bank");
   const arAcc = byName("receivable", "asset") ?? byName("receivable");

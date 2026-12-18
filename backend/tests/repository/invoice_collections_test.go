@@ -245,6 +245,10 @@ func TestInvoiceCollectionsReserveSettleAndCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("100.00", "0", "0.00")
+	// The fixture's unrelated initial journal is still a draft; resolve it before closing cash.
+	if _, err := db.Pool.Exec(ctx, `UPDATE journal_entries SET state='cancelled' WHERE tenant_id=$1 AND id=$2 AND state='draft'`, f.tenantID, f.entry.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := workspace.SubmitDailyClose(ctx, f.tenantID, f.creatorID, models.SubmitDailyCloseInput{CloseDate: invoice.InvoiceDate, CountedCash: "60.00"}); err != nil {
 		t.Fatal(err)
 	}

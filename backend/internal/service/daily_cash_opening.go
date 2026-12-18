@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/middleware"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
 	"github.com/google/uuid"
 	"time"
@@ -23,6 +24,12 @@ func (s *WorkspaceService) SubmitDailyCashOpening(ctx context.Context, tenantID,
 	if err := in.Normalize(time.Now()); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidInput, err)
 	}
+	// Posting capability is resolved from trusted identity, never from JSON.
+	role := ""
+	if audit != nil {
+		role = audit.ActorRole
+	}
+	in.CanPostFunding = middleware.ContextHasPermission(ctx, role, models.PermJournalPost)
 	return s.repo.SubmitDailyCashOpening(ctx, tenantID, actorID, in, audit)
 }
 

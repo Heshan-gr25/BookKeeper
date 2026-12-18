@@ -10,6 +10,22 @@ import (
 
 var ErrReceiptDayLocked = errors.New("cash day is closed or has pending receipts; resolve receipts before closing")
 var ErrReceiptPeriodLocked = errors.New("receipt date is in a locked accounting period")
+var ErrCashEntriesUnposted = errors.New("post or cancel the day's pending cash entries before closing")
+
+// Apply the same date controls to cash legs, regardless of the originating book.
+func checkCashJournalDateTx(ctx context.Context, tx pgx.Tx, tenantID, journalID uuid.UUID) error {
+	var date string
+	var cash bool
+	if err := tx.QueryRow(ctx, `SELECT to_char(j.entry_date,'YYYY-MM-DD'), EXISTS (
+     SELECT 1 FROM journal_line_items l JOIN accounts a ON a.id=l.account_id AND a.tenant_id=l.tenant_id
+     JOIN chart_of_accounts c ON c.id=a.chart_account_id AND c.tenant_id=a.tenant_id
+     WHERE l.journal_entry_id=j.id AND l.tenant_id=j.tenant_id AND c.type='asset'
+       AND lower(a.name) LIKE '%cash%' AND lower(a.name) NOT LIKE '%petty%' AND lower(a.name) NOT LIKE '%bank%')
+     FROM journal_entries j WHERE j.tenant_id=$1 AND j.id=$2`, tenantID, journalID).Scan(&date, &cash); err != nil {
+		return err
+	}
+	return checkReceiptDateTx(ctx, tx, tenantID, date, cash)
+}
 
 func checkReceiptDateTx(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, date string, cash bool) error {
 	if cash {

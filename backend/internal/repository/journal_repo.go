@@ -3,6 +3,8 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
+	"github.com/shopspring/decimal"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -42,30 +44,36 @@ func (r *JournalRepository) create(ctx context.Context, entry *models.JournalEnt
 	entry.State = models.JournalStateDraft
 
 	return r.db.WithTenantTx(ctx, entry.TenantID, func(tx pgx.Tx) error {
-		var activeBook bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (
+		return createJournalWithAuditTx(ctx, tx, entry, audit)
+	})
+}
+
+// Shared by journal creation and atomic drawer opening with funding.
+func createJournalWithAuditTx(ctx context.Context, tx pgx.Tx, entry *models.JournalEntry, audit *models.AuditLog) error {
+	var activeBook bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (
 			SELECT 1 FROM accounting_books WHERE id = $1 AND tenant_id = $2 AND is_active
 		)`, entry.BookID, entry.TenantID).Scan(&activeBook); err != nil {
-			return err
-		}
-		if !activeBook {
-			return errors.New("book is missing, inactive, or belongs to another tenant")
-		}
+		return err
+	}
+	if !activeBook {
+		return errors.New("book is missing, inactive, or belongs to another tenant")
+	}
 
-		var activeAccountCount int
-		if err := tx.QueryRow(ctx, `
+	var activeAccountCount int
+	if err := tx.QueryRow(ctx, `
 			SELECT COUNT(DISTINCT id) FROM accounts
 			WHERE tenant_id = $1 AND is_active AND id = ANY($2)
 		`, entry.TenantID, accountIDs(entry.LineItems)).Scan(&activeAccountCount); err != nil {
-			return err
-		}
-		if activeAccountCount != len(uniqueAccountIDs(entry.LineItems)) {
-			return errors.New("one or more accounts are missing, inactive, or belong to another tenant")
-		}
+		return err
+	}
+	if activeAccountCount != len(uniqueAccountIDs(entry.LineItems)) {
+		return errors.New("one or more accounts are missing, inactive, or belong to another tenant")
+	}
 
-		// Enforce Period Lock Date (Branch -> Business -> Firm).
-		var lockDate string
-		_ = tx.QueryRow(ctx, `
+	// Enforce Period Lock Date (Branch -> Business -> Firm).
+	var lockDate string
+	_ = tx.QueryRow(ctx, `
 			WITH RECURSIVE chain AS (
 				SELECT id, parent_id, 0 AS depth FROM tenants WHERE id = $1
 				UNION ALL
@@ -75,20 +83,22 @@ func (r *JournalRepository) create(ctx context.Context, entry *models.JournalEnt
 			FROM chain c JOIN governance_policies gp ON gp.tenant_id = c.id
 			WHERE gp.period_lock_date IS NOT NULL
 			ORDER BY c.depth ASC LIMIT 1`, entry.TenantID).Scan(&lockDate)
-		if lockDate != "" && entry.Date.Format("2006-01-02") <= lockDate {
-			return errors.New("accounting period is locked on or before " + lockDate)
-		}
+	if lockDate != "" && entry.Date.Format("2006-01-02") <= lockDate {
+		return errors.New("accounting period is locked on or before " + lockDate)
+	}
 
-		if err := createJournalEntry(ctx, tx, entry); err != nil {
-			return err
-		}
-		if audit == nil {
-			return nil
-		}
-		audit.TenantID = entry.TenantID
-		audit.ResourceID = entry.ID.String()
-		return appendAuditTx(ctx, tx, audit)
-	})
+	if err := createJournalEntry(ctx, tx, entry); err != nil {
+		return err
+	}
+	if err := checkCashJournalDateTx(ctx, tx, entry.TenantID, entry.ID); err != nil {
+		return err
+	}
+	if audit == nil {
+		return nil
+	}
+	audit.TenantID = entry.TenantID
+	audit.ResourceID = entry.ID.String()
+	return appendAuditTx(ctx, tx, audit)
 }
 
 func createJournalEntry(ctx context.Context, tx pgx.Tx, entry *models.JournalEntry) error {
@@ -198,45 +208,54 @@ func (r *JournalRepository) DirectPostDraftIfAllowed(
 ) (bool, error) {
 	var posted bool
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		var requireApproval bool = false
-		err := tx.QueryRow(ctx, `
-			SELECT require_journal_approval FROM branch_workflow_settings WHERE tenant_id = $1`,
-			tenantID,
-		).Scan(&requireApproval)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		if requireApproval {
-			return nil
-		}
+		return directPostDraftTx(ctx, tx, tenantID, entryID, actorID, audit, &posted)
+	})
+	return posted, err
+}
 
-		// Resolve effective governance policy (Branch -> Business -> Firm -> Default LKR 1,000,000).
-		var threshold float64 = 1000000.00
-		var outgoingThreshold float64 = 100000.00
-		var pettyCashCap float64 = 10000.00
-		var requireCheque bool = true
-		var requireOutgoing bool = true
-		var lockDate string
-		_ = tx.QueryRow(ctx, `
+var ErrJournalApprovalRequired = errors.New("journal approval required")
+
+// Reuse direct-post controls inside an existing atomic tenant transaction.
+func directPostDraftTx(ctx context.Context, tx pgx.Tx, tenantID, entryID, actorID uuid.UUID, audit *models.AuditLog, posted *bool) error {
+	var requireApproval bool = false
+	err := tx.QueryRow(ctx, `
+			SELECT require_journal_approval FROM branch_workflow_settings WHERE tenant_id = $1`,
+		tenantID,
+	).Scan(&requireApproval)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if requireApproval {
+		return nil
+	}
+
+	// Resolve effective governance policy (Branch -> Business -> Firm -> Default LKR 1,000,000).
+	threshold := decimal.NewFromInt(1000000)
+	outgoingThreshold := decimal.NewFromInt(100000)
+	pettyCashCap := decimal.NewFromInt(10000)
+	var requireCheque bool = true
+	var requireOutgoing bool = true
+	var lockDate string
+	_ = tx.QueryRow(ctx, `
 			WITH RECURSIVE chain AS (
 				SELECT id, parent_id, 0 AS depth FROM tenants WHERE id = $1
 				UNION ALL
 				SELECT t.id, t.parent_id, c.depth + 1 FROM tenants t INNER JOIN chain c ON t.id = c.parent_id
 			)
-			SELECT gp.approval_threshold_lkr::float8, gp.outgoing_threshold_lkr::float8,
-			       gp.petty_cash_voucher_cap_lkr::float8, gp.require_cheque_approval,
+			SELECT gp.approval_threshold_lkr::text, gp.outgoing_threshold_lkr::text,
+			       gp.petty_cash_voucher_cap_lkr::text, gp.require_cheque_approval,
 			       gp.require_outgoing_approval, COALESCE(to_char(gp.period_lock_date, 'YYYY-MM-DD'), '')
 			FROM chain c
 			JOIN governance_policies gp ON gp.tenant_id = c.id
 			ORDER BY c.depth ASC
 			LIMIT 1`, tenantID).Scan(&threshold, &outgoingThreshold, &pettyCashCap, &requireCheque, &requireOutgoing, &lockDate)
 
-		// Check entry total, date, book type, cheque keywords, and outgoing/expense lines.
-		var totalDebits float64
-		var refDesc, entryDate, bookType string
-		var hasOutgoing bool
-		if err := tx.QueryRow(ctx, `
-			SELECT COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit = 'debit'), 0)::float8,
+	// Check entry total, date, book type, cheque keywords, and outgoing/expense lines.
+	var totalDebits decimal.Decimal
+	var refDesc, entryDate, bookType string
+	var hasOutgoing bool
+	if err := tx.QueryRow(ctx, `
+			SELECT COALESCE(SUM(l.amount) FILTER (WHERE l.debit_credit = 'debit'), 0)::text,
 			       LOWER(COALESCE(j.reference,'') || ' ' || COALESCE(j.description,'')),
 			       to_char(j.entry_date, 'YYYY-MM-DD'),
 			       b.book_type,
@@ -248,50 +267,52 @@ func (r *JournalRepository) DirectPostDraftIfAllowed(
 			LEFT JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
 			WHERE j.id = $1 AND j.tenant_id = $2
 			GROUP BY j.id, j.reference, j.description, j.entry_date, b.book_type`,
-			entryID, tenantID,
-		).Scan(&totalDebits, &refDesc, &entryDate, &bookType, &hasOutgoing); err != nil {
-			return err
-		}
+		entryID, tenantID,
+	).Scan(&totalDebits, &refDesc, &entryDate, &bookType, &hasOutgoing); err != nil {
+		return err
+	}
 
-		if lockDate != "" && entryDate <= lockDate {
-			return errors.New("accounting period is locked on or before " + lockDate)
-		}
-		if totalDebits >= threshold {
-			return errors.New("entries at or above the approval threshold (LKR 1,000,000+) must go through the approval workflow")
-		}
-		if bookType == "petty_cash" && totalDebits > pettyCashCap {
-			return errors.New("petty cash voucher exceeds the branch imprest cap and must go through the approval workflow")
-		}
-		if requireCheque && (containsAny(refDesc, "cheque", "chq", "check")) {
-			return errors.New("cheque entries must go through the approval workflow")
-		}
-		if requireOutgoing && hasOutgoing && totalDebits >= outgoingThreshold {
-			return errors.New("outgoing/expense entries at or above the outgoing threshold must go through the approval workflow")
-		}
+	if lockDate != "" && entryDate <= lockDate {
+		return errors.New("accounting period is locked on or before " + lockDate)
+	}
+	if totalDebits.GreaterThanOrEqual(threshold) {
+		return fmt.Errorf("%w: entries at or above the approval threshold (LKR 1,000,000+) must go through the approval workflow", ErrJournalApprovalRequired)
+	}
+	if bookType == "petty_cash" && totalDebits.GreaterThan(pettyCashCap) {
+		return fmt.Errorf("%w: petty cash voucher exceeds the branch imprest cap and must go through the approval workflow", ErrJournalApprovalRequired)
+	}
+	if requireCheque && (containsAny(refDesc, "cheque", "chq", "check")) {
+		return fmt.Errorf("%w: cheque entries must go through the approval workflow", ErrJournalApprovalRequired)
+	}
+	if requireOutgoing && hasOutgoing && totalDebits.GreaterThanOrEqual(outgoingThreshold) {
+		return fmt.Errorf("%w: outgoing/expense entries at or above the outgoing threshold must go through the approval workflow", ErrJournalApprovalRequired)
+	}
 
-		tag, err := tx.Exec(ctx, `
+	if err := checkCashJournalDateTx(ctx, tx, tenantID, entryID); err != nil {
+		return err
+	}
+
+	tag, err := tx.Exec(ctx, `
 			UPDATE journal_entries
 			SET state = 'posted', posted_by = $3, posted_at = NOW(), updated_at = NOW()
 			WHERE id = $1 AND tenant_id = $2 AND state = 'draft'`,
-			entryID, tenantID, actorID,
-		)
-		if err != nil {
+		entryID, tenantID, actorID,
+	)
+	if err != nil {
+		return err
+	}
+	*posted = tag.RowsAffected() > 0
+	if *posted {
+		if err := settleReceiptJournalTx(ctx, tx, tenantID, entryID, models.JournalStatePosted); err != nil {
 			return err
 		}
-		posted = tag.RowsAffected() > 0
-		if posted {
-			if err := settleReceiptJournalTx(ctx, tx, tenantID, entryID, models.JournalStatePosted); err != nil {
-				return err
-			}
+	}
+	if *posted && audit != nil {
+		if err := appendAuditTx(ctx, tx, audit); err != nil {
+			return err
 		}
-		if posted && audit != nil {
-			if err := appendAuditTx(ctx, tx, audit); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	return posted, err
+	}
+	return nil
 }
 
 func containsAny(s string, needles ...string) bool {

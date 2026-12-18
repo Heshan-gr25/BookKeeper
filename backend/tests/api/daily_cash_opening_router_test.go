@@ -10,6 +10,7 @@ import (
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/api"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/api/handler"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/config"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/middleware"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/service"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/utils"
@@ -48,5 +49,17 @@ func TestDailyCashOpeningRoutesEnforcePermissionsAndSubscription(t *testing.T) {
 				t.Fatalf("status=%d want=%d body=%s", response.Code, tc.want, response.Body)
 			}
 		})
+	}
+}
+
+func TestOpeningNewFundingRequiresJournalPermission(t *testing.T) {
+	for _, source := range []string{"opening", "transfer"} {
+		req := httptest.NewRequest("POST", "/api/v1/daily-opening", strings.NewReader(`{"source":"`+source+`","counted_cash":"5000"}`))
+		req = req.WithContext(middleware.WithAuthContext(req.Context(), &middleware.AuthContext{UserID: uuid.New(), TenantID: uuid.New(), Permissions: []string{"cashbook:write"}}))
+		response := httptest.NewRecorder()
+		handler.NewWorkspaceHandler(service.NewWorkspaceService(nil)).SubmitDailyCashOpening(response, req)
+		if response.Code != http.StatusForbidden {
+			t.Fatalf("funding without permission: %d %s", response.Code, response.Body)
+		}
 	}
 }

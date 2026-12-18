@@ -521,6 +521,8 @@ export type CashFlowReport = {
   books: {
     book_type: string;
     book_name: string;
+    opening_balance?: string;
+    closing_balance?: string;
     inflows: string;
     outflows: string;
     net_flow: string;
@@ -1174,6 +1176,8 @@ export function rejectDailyClose(
 }
 
 export interface DailyCashOpening {
+  funding_journal_state?: "draft" | "pending_approval" | "approved" | "posted" | "cancelled";
+  funding_journal_id?: string;
   id: string;
   tenant_id: string;
   open_date: string;
@@ -1189,6 +1193,7 @@ export interface DailyCashOpening {
 }
 
 export interface DailyCashOpeningSummary {
+  ledger_cash_balance?: string;
   open_date: string;
   expected_cash: string;
   current?: DailyCashOpening;
@@ -1197,6 +1202,11 @@ export interface DailyCashOpeningSummary {
 }
 
 export interface SubmitDailyCashOpeningPayload {
+  funding_amount?: string;
+  funding_date?: string;
+  source?: "recorded" | "opening" | "transfer";
+  cash_account_id?: string;
+  source_account_id?: string;
   open_date: string;
   counted_cash: string;
   notes: string;

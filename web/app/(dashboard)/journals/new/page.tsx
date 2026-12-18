@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { colomboBusinessDate } from "@/lib/cash-opening";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Plus, Scale, Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -44,7 +45,7 @@ export default function NewJournalPage() {
 
   const [bookId, setBookId] = useState("");
   const [entryDate, setEntryDate] = useState(() =>
-    new Date().toISOString().slice(0, 10),
+    colomboBusinessDate(),
   );
   const [reference, setReference] = useState("");
   const [description, setDescription] = useState("");

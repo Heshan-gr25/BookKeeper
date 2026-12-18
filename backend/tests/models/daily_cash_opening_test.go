@@ -2,6 +2,7 @@ package models_test
 
 import (
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
+	"github.com/google/uuid"
 	"testing"
 	"time"
 )
@@ -27,6 +28,31 @@ func TestDailyCashOpeningValidation(t *testing.T) {
 		in := models.SubmitDailyCashOpeningInput{OpenDate: date, CountedCash: "0"}
 		if err := in.Normalize(now); err == nil {
 			t.Errorf("accepted date %q", date)
+		}
+	}
+}
+
+func TestOpeningFundingRequiresValidSourceAndDistinctAccounts(t *testing.T) {
+	now := time.Now()
+	cash, source := uuid.New(), uuid.New()
+	for _, kind := range []string{"opening", "transfer", "recorded"} {
+		in := models.SubmitDailyCashOpeningInput{Source: kind, CountedCash: "10.01", CashAccountID: cash, SourceAccountID: source}
+		if err := in.Normalize(now); err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+	}
+	for _, in := range []models.SubmitDailyCashOpeningInput{
+		{Source: "income", CountedCash: "10"},
+		{Source: "opening", CountedCash: "10"},
+		{Source: "transfer", CountedCash: "10", CashAccountID: cash, SourceAccountID: cash},
+		{Source: "opening", CountedCash: "0", CashAccountID: cash, SourceAccountID: source},
+		{Source: "opening", CountedCash: "10", FundingAmount: "11", CashAccountID: cash, SourceAccountID: source},
+		{Source: "opening", CountedCash: "10", FundingAmount: "-1", CashAccountID: cash, SourceAccountID: source},
+		{Source: "opening", CountedCash: "10", FundingAmount: "1.001", CashAccountID: cash, SourceAccountID: source},
+		{Source: "opening", CountedCash: "10", OpenDate: "2026-01-02", FundingDate: "2026-01-03", CashAccountID: cash, SourceAccountID: source},
+	} {
+		if err := in.Normalize(now); err == nil {
+			t.Fatalf("accepted invalid funding: %+v", in)
 		}
 	}
 }

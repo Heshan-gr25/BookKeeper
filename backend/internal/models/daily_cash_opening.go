@@ -29,9 +29,15 @@ func NormalizeCashOpeningDate(date string, now time.Time) (string, error) {
 }
 
 type SubmitDailyCashOpeningInput struct {
-	OpenDate    string `json:"open_date"`
-	CountedCash string `json:"counted_cash"`
-	Notes       string `json:"notes"`
+	CanPostFunding  bool      `json:"-"`
+	FundingAmount   string    `json:"funding_amount,omitempty"`
+	FundingDate     string    `json:"funding_date,omitempty"`
+	OpenDate        string    `json:"open_date"`
+	Source          string    `json:"source,omitempty"`
+	CashAccountID   uuid.UUID `json:"cash_account_id,omitempty"`
+	SourceAccountID uuid.UUID `json:"source_account_id,omitempty"`
+	CountedCash     string    `json:"counted_cash"`
+	Notes           string    `json:"notes"`
 }
 
 func (in *SubmitDailyCashOpeningInput) Normalize(now time.Time) error {
@@ -47,6 +53,30 @@ func (in *SubmitDailyCashOpeningInput) Normalize(now time.Time) error {
 	if err != nil {
 		return err
 	}
+	if in.Source != "" && in.Source != "recorded" && in.Source != "opening" && in.Source != "transfer" {
+		return fmt.Errorf("choose a valid opening cash source")
+	}
+	if in.Source == "opening" || in.Source == "transfer" {
+		if in.FundingAmount == "" {
+			in.FundingAmount = amount
+		}
+		funded, fundingErr := decimal.NewFromString(in.FundingAmount)
+		if !cashOpeningAmount.MatchString(in.FundingAmount) || fundingErr != nil || !funded.IsPositive() || funded.GreaterThan(value) {
+			return fmt.Errorf("funding must be positive and no greater than the cash counted")
+		}
+		in.FundingAmount = funded.StringFixed(2)
+		if in.FundingDate == "" {
+			in.FundingDate = date
+		}
+		fundingDate, dateErr := NormalizeCashOpeningDate(in.FundingDate, now)
+		if dateErr != nil || fundingDate > date {
+			return fmt.Errorf("funding date must be on or before the opening date")
+		}
+		in.FundingDate = fundingDate
+		if !value.IsPositive() || in.CashAccountID == uuid.Nil || in.SourceAccountID == uuid.Nil || in.CashAccountID == in.SourceAccountID {
+			return fmt.Errorf("choose different receiving and source accounts and a positive amount")
+		}
+	}
 	in.OpenDate, in.CountedCash, in.Notes = date, value.StringFixed(2), strings.TrimSpace(in.Notes)
 	if len(in.Notes) > 1000 {
 		return fmt.Errorf("opening notes must not exceed 1000 bytes")
@@ -55,21 +85,24 @@ func (in *SubmitDailyCashOpeningInput) Normalize(now time.Time) error {
 }
 
 type DailyCashOpening struct {
-	ID           uuid.UUID  `json:"id"`
-	TenantID     uuid.UUID  `json:"tenant_id"`
-	OpenDate     string     `json:"open_date"`
-	ExpectedCash string     `json:"expected_cash"`
-	CountedCash  string     `json:"counted_cash"`
-	Variance     string     `json:"variance"`
-	Status       string     `json:"status"`
-	Notes        string     `json:"notes"`
-	OpenedBy     uuid.UUID  `json:"opened_by"`
-	ReviewedBy   *uuid.UUID `json:"reviewed_by,omitempty"`
-	CreatedAt    time.Time  `json:"created_at"`
-	ReviewedAt   *time.Time `json:"reviewed_at,omitempty"`
+	FundingJournalState string     `json:"funding_journal_state,omitempty"`
+	FundingJournalID    *uuid.UUID `json:"funding_journal_id,omitempty"`
+	ID                  uuid.UUID  `json:"id"`
+	TenantID            uuid.UUID  `json:"tenant_id"`
+	OpenDate            string     `json:"open_date"`
+	ExpectedCash        string     `json:"expected_cash"`
+	CountedCash         string     `json:"counted_cash"`
+	Variance            string     `json:"variance"`
+	Status              string     `json:"status"`
+	Notes               string     `json:"notes"`
+	OpenedBy            uuid.UUID  `json:"opened_by"`
+	ReviewedBy          *uuid.UUID `json:"reviewed_by,omitempty"`
+	CreatedAt           time.Time  `json:"created_at"`
+	ReviewedAt          *time.Time `json:"reviewed_at,omitempty"`
 }
 
 type DailyCashOpeningSummary struct {
+	LedgerCashBalance  string            `json:"ledger_cash_balance"`
 	OpenDate           string            `json:"open_date"`
 	ExpectedCash       string            `json:"expected_cash"`
 	Current            *DailyCashOpening `json:"current,omitempty"`

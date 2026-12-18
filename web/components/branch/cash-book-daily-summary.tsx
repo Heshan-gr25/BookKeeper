@@ -19,7 +19,7 @@ export function CashBookDailySummary() {
   return <Card className="space-y-4 !rounded-xl">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h2 className="text-sm font-semibold">Daily cash balance</h2><p className="mt-1 text-xs text-[#61756a]">Opening cash + posted receipts − posted payments.</p></div>
-      <div className="flex flex-wrap items-center gap-3">{user?.permissions?.includes("journal:write") && <Link href="/cash-funding" className="text-xs font-semibold text-[#056b4b] hover:underline">Record business cash</Link>}
+      <div className="flex flex-wrap items-center gap-3">{user?.permissions?.includes("journal:write") && <Link href="/daily-close#day-opening" className="text-xs font-semibold text-[#056b4b] hover:underline">Enter opening cash</Link>}
         <label className="flex items-center gap-2 text-xs text-[#61756a]" htmlFor="cash-book-balance-date">Balance date<Input id="cash-book-balance-date" type="date" value={date} max={today} className="w-40" onChange={(event) => { const next = event.target.value; if (/^\d{4}-\d{2}-\d{2}$/.test(next) && next <= today) setDate(next); }} /></label>
         <Link href="/daily-close" className="inline-flex items-center gap-1 text-xs font-semibold text-[#056b4b] hover:underline">Opening & closing<ArrowRight size={14} /></Link>
       </div>

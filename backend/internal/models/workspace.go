@@ -54,6 +54,8 @@ type WorkspaceInvoice struct {
 
 // WorkspaceTransaction is a branch transaction batch linked to its journal state and book.
 type WorkspaceTransaction struct {
+	BookDebits      string    `json:"book_debits,omitempty"`
+	BookCredits     string    `json:"book_credits,omitempty"`
 	ID              uuid.UUID `json:"id"`
 	JournalEntryID  uuid.UUID `json:"journal_entry_id"`
 	Reference       string    `json:"reference"`
@@ -191,11 +193,13 @@ type BalanceSheetReport struct {
 
 // CashFlowBookLine summarizes posted cash inflows and outflows for a cash/bank/petty_cash book.
 type CashFlowBookLine struct {
-	BookType string `json:"book_type"`
-	BookName string `json:"book_name"`
-	Inflows  string `json:"inflows"`
-	Outflows string `json:"outflows"`
-	NetFlow  string `json:"net_flow"`
+	OpeningBalance string `json:"opening_balance"`
+	ClosingBalance string `json:"closing_balance"`
+	BookType       string `json:"book_type"`
+	BookName       string `json:"book_name"`
+	Inflows        string `json:"inflows"`
+	Outflows       string `json:"outflows"`
+	NetFlow        string `json:"net_flow"`
 }
 
 // CashFlowReport summarizes posted cash movements over [From, To].

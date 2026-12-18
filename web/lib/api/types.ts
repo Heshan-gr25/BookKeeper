@@ -298,6 +298,8 @@ export interface WorkspaceInvoiceItem {
 }
 
 export interface WorkspaceTransactionItem {
+  book_debits?: string;
+  book_credits?: string;
   id: string;
   journal_entry_id?: string;
   reference: string;
