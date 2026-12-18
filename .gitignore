@@ -30,6 +30,7 @@ SahanDev/
 # Go / Backend
 backend/bin/
 backend/tmp/
+backend/bookkeeper-api-*
 *.exe
 *.test
 *.out
