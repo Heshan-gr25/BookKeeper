@@ -30,6 +30,7 @@ var (
 	ErrForbiddenRole      = errors.New("cannot assign a role equal to or higher than your own")
 	ErrForbiddenTenant    = errors.New("target tenant is outside your hierarchy")
 	ErrPasswordUnchanged  = errors.New("new password must be different from your current password")
+	ErrDiscountExceedsCap = errors.New("discount exceeds the maximum allowed for this business")
 )
 
 type OnboardBusinessInput struct {

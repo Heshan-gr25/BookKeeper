@@ -869,6 +869,7 @@ func HandleServiceError(w http.ResponseWriter, err error) {
 	case errors.Is(err, service.ErrUnsupportedApprovalEntity):
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 	case errors.Is(err, service.ErrInvalidInput),
+		errors.Is(err, service.ErrDiscountExceedsCap),
 		errors.Is(err, service.ErrPasswordUnchanged),
 		errors.Is(err, utils.ErrWeakPassword),
 		errors.Is(err, utils.ErrPasswordTooLong),
