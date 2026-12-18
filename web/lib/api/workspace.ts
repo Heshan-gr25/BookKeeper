@@ -381,11 +381,13 @@ export type CreateInvoicePayload = {
   invoice_number: string;
   invoice_date: string;
   due_date: string;
+  discount_percent?: string;
   lines: {
     description: string;
     quantity: string;
     unit_price: string;
     tax_rate?: string;
+    discount_percent?: string;
   }[];
 };
 

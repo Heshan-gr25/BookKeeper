@@ -20,15 +20,11 @@ import { Button, Card, Input, PageHeader } from "@/components/ui/primitives";
 import { CustomSelect } from "@/components/ui/custom-select";
 import {
   centsToDecimal,
-  decimalToCents,
-  draftAmount,
+  computeInvoiceTotalsCents,
   financialValue,
-  taxPercentToBasisPoints,
   normalizePaymentAmount,
   taxPercentDecimal,
   centsAdd,
-  centsMultiply,
-  centsForTax,
 } from "@/features/workspace/branch-books";
 import { getWorkspaceAccessMessage, getWorkspaceAccessState } from "@/lib/subscription-access";
 
@@ -38,6 +34,7 @@ type DraftInvoiceLine = {
   quantity: string;
   unit_price: string;
   tax_rate: string;
+  discount_percent: string;
 };
 
 export default function NewInvoicePage() {
@@ -74,8 +71,9 @@ export default function NewInvoicePage() {
   };
   const sequence = useRef(1);
   const [lines, setLines] = useState<DraftInvoiceLine[]>([
-    { key: 0, description: "", quantity: "1", unit_price: "", tax_rate: "0" },
+    { key: 0, description: "", quantity: "1", unit_price: "", tax_rate: "0", discount_percent: "0" },
   ]);
+  const [invoiceDiscountPercent, setInvoiceDiscountPercent] = useState("0");
   const [error, setError] = useState<string | null>(null);
 
   const customersQuery = useWorkspaceCustomers(accessToken, {
@@ -93,25 +91,15 @@ export default function NewInvoicePage() {
     (c) => c.is_active,
   );
 
-  const totals = lines.reduce(
-    (acc, line) => {
-      const quantity = /^\d+$/.test(line.quantity) ? line.quantity : "0";
-      const unit = draftAmount(line.unit_price);
-      const unitCents = decimalToCents(unit);
-      const subtotalCents = centsMultiply(unitCents, quantity);
-      const taxBasisPoints = taxPercentToBasisPoints(line.tax_rate);
-      const taxCents =
-        taxBasisPoints === null
-          ? "0"
-          : centsForTax(subtotalCents, taxBasisPoints);
-      return {
-        subtotalCents: centsAdd(acc.subtotalCents, subtotalCents),
-        taxCents: centsAdd(acc.taxCents, taxCents),
-      };
-    },
-    { subtotalCents: "0", taxCents: "0" },
+  const totals = computeInvoiceTotalsCents(
+    lines.map((line) => ({
+      quantity: line.quantity,
+      unit_price: line.unit_price,
+      tax_rate: line.tax_rate,
+      discount_percent: line.discount_percent,
+    })),
+    invoiceDiscountPercent,
   );
-  const totalCents = centsAdd(totals.subtotalCents, totals.taxCents);
 
   if (subscription.isPending) {
     return (
@@ -171,6 +159,30 @@ export default function NewInvoicePage() {
       );
       return;
     }
+    const invoiceDiscount = Number(invoiceDiscountPercent);
+    if (
+      invoiceDiscountPercent.trim() === "" ||
+      Number.isNaN(invoiceDiscount) ||
+      invoiceDiscount < 0 ||
+      invoiceDiscount > 100
+    ) {
+      setError("Invoice discount % must be a number between 0 and 100.");
+      return;
+    }
+    if (
+      normalizedLines.some((line) => {
+        const lineDiscount = Number(line.discount_percent);
+        return (
+          line.discount_percent.trim() === "" ||
+          Number.isNaN(lineDiscount) ||
+          lineDiscount < 0 ||
+          lineDiscount > 100
+        );
+      })
+    ) {
+      setError("Each line discount % must be a number between 0 and 100.");
+      return;
+    }
     try {
       await createMutation.mutateAsync({
         customer_id: customerId,
@@ -178,11 +190,13 @@ export default function NewInvoicePage() {
         invoice_number: "",
         invoice_date: todayIso,
         due_date: invoiceType === "cash" ? todayIso : dueDate,
+        discount_percent: invoiceDiscountPercent,
         lines: normalizedLines.map((l) => ({
           description: l.description.trim(),
           quantity: l.quantity,
           unit_price: l.unitPrice!,
           tax_rate: l.taxRate!,
+          discount_percent: l.discount_percent || "0",
         })),
       });
       router.push("/invoices");
@@ -359,6 +373,7 @@ export default function NewInvoicePage() {
                     quantity: "1",
                     unit_price: "",
                     tax_rate: "0",
+                    discount_percent: "0",
                   },
                 ]);
               }}
@@ -370,10 +385,11 @@ export default function NewInvoicePage() {
 
           {/* Desktop header */}
           <div className="hidden grid-cols-12 gap-3 border-b border-[#e8efeb] pb-2 text-[11px] font-semibold uppercase tracking-wide text-[#7c8982] @4xl/invoice:grid">
-            <div className="col-span-5">Item / Service</div>
+            <div className="col-span-4">Item / Service</div>
             <div className="col-span-2">Qty</div>
             <div className="col-span-2">Unit price (LKR)</div>
             <div className="col-span-2">Tax (%)</div>
+            <div className="col-span-1">Disc %</div>
             <div className="col-span-1 text-right">Remove</div>
           </div>
 
@@ -388,7 +404,7 @@ export default function NewInvoicePage() {
                 <strong className="@4xl/invoice:hidden text-xs">
                   Line {idx + 1}
                 </strong>
-                <div className="@4xl/invoice:col-span-5">
+                <div className="@4xl/invoice:col-span-4">
                   <label
                     className="mb-1 block text-[11px] font-semibold text-[#5c6f64] @4xl/invoice:hidden"
                     htmlFor={`description-${line.key}`}
@@ -410,7 +426,7 @@ export default function NewInvoicePage() {
                     }
                   />
                 </div>
-                <div className="grid grid-cols-1 @sm/invoice:grid-cols-3 gap-2.5 @4xl/invoice:col-span-6 @4xl/invoice:grid-cols-6">
+                <div className="grid grid-cols-1 @sm/invoice:grid-cols-2 gap-2.5 @4xl/invoice:col-span-7 @4xl/invoice:grid-cols-7">
                   <div className="@4xl/invoice:col-span-2">
                     <label
                       className="mb-1 block text-[11px] font-semibold text-[#5c6f64] @4xl/invoice:hidden"
@@ -487,6 +503,34 @@ export default function NewInvoicePage() {
                       }
                     />
                   </div>
+                  <div className="@4xl/invoice:col-span-1">
+                    <label
+                      className="mb-1 block text-[11px] font-semibold text-[#5c6f64] @4xl/invoice:hidden"
+                      htmlFor={`discount_percent-${line.key}`}
+                    >
+                      Disc %
+                    </label>
+                    <Input
+                      id={`discount_percent-${line.key}`}
+                      aria-label={`Disc % for line ${idx + 1}`}
+                      type="number"
+                      inputMode="decimal"
+                      step="0.01"
+                      min="0"
+                      max="100"
+                      placeholder="0"
+                      value={line.discount_percent}
+                      onChange={(e) =>
+                        setLines((prev) =>
+                          prev.map((l, i) =>
+                            i === idx
+                              ? { ...l, discount_percent: e.target.value }
+                              : l,
+                          ),
+                        )
+                      }
+                    />
+                  </div>
                 </div>
                 <div className="flex justify-end @4xl/invoice:col-span-1">
                   {lines.length > 1 && (
@@ -508,12 +552,46 @@ export default function NewInvoicePage() {
 
           <h3 className="text-sm font-semibold">Draft totals</h3>
           <div className="flex flex-col items-end gap-1.5 rounded-xl border border-[#e4ebe7] bg-[#f5f8f6] px-4 py-3 text-xs">
+            <div className="flex w-full max-w-[260px] items-center justify-between gap-3 text-[#5c6f64]">
+              <label htmlFor="invoice-discount-percent">Invoice discount %</label>
+              <Input
+                id="invoice-discount-percent"
+                aria-label="Invoice discount %"
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min="0"
+                max="100"
+                placeholder="0"
+                value={invoiceDiscountPercent}
+                onChange={(e) => setInvoiceDiscountPercent(e.target.value)}
+                className="w-24 text-right tabular-nums"
+              />
+            </div>
             <div className="flex flex-wrap gap-x-3 w-full max-w-[260px] tabular-nums justify-between text-[#5c6f64]">
               <span>Subtotal</span>
               <span className="font-mono font-semibold text-[#16261e]">
-                {financialValue(centsToDecimal(totals.subtotalCents))}
+                {financialValue(
+                  centsToDecimal(centsAdd(totals.subtotalCents, totals.discountCents)),
+                )}
               </span>
             </div>
+            {totals.discountCents !== "0" && (
+              <>
+                <div className="flex flex-wrap gap-x-3 w-full max-w-[260px] tabular-nums justify-between text-[#5c6f64]">
+                  <span>Discount</span>
+                  <span className="font-mono font-semibold text-[#a32035]">
+                    -{financialValue(centsToDecimal(totals.discountCents))}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-x-3 w-full max-w-[260px] tabular-nums justify-between text-[#5c6f64]">
+                  <span>Subtotal (after discount)</span>
+                  <span className="font-mono font-semibold text-[#16261e]">
+                    {financialValue(centsToDecimal(totals.subtotalCents))}
+                  </span>
+                </div>
+              </>
+            )}
             <div className="flex flex-wrap gap-x-3 w-full max-w-[260px] tabular-nums justify-between text-[#5c6f64]">
               <span>Tax</span>
               <span className="font-mono font-semibold text-[#16261e]">
@@ -526,7 +604,7 @@ export default function NewInvoicePage() {
                 Total
               </span>
               <span className="font-mono text-[#056b4b]">
-                {financialValue(centsToDecimal(totalCents))}
+                {financialValue(centsToDecimal(totals.totalCents))}
               </span>
             </div>
           </div>

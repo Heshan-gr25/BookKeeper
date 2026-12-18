@@ -89,6 +89,7 @@ export default function InvoicesPage() {
       { accessorKey: "invoice_type", header: "Terms", cell: ({ row }) => row.original.invoice_type === "cash" ? "Due now" : "Credit" },
       { accessorKey: "pending_amount", header: "Pending collections", align: "right", cell: ({ row }) => financialValue(row.original.pending_amount ?? "0") },
       {accessorKey:"pending_cheque_amount",header:"Cheques pending",align:"right",cell:({row})=>financialValue(row.original.pending_cheque_amount??"0")},
+      {accessorKey:"discount_amount",header:"Discount",align:"right",cell:({row})=>financialValue(row.original.discount_amount??"0")},
       { accessorKey: "invoice_date", header: "Invoice date" },
       {
         accessorKey: "due_date",

@@ -191,7 +191,7 @@ func (r *WorkspaceRepository) ListInvoices(
 		query := `WITH reserved AS (SELECT invoice_id,SUM(amount) AS amount FROM (SELECT invoice_id,amount FROM invoice_payment_requests WHERE tenant_id=$1 AND status='pending' UNION ALL SELECT invoice_id,amount FROM cheques WHERE tenant_id=$1 AND status IN ('received','deposited')) x GROUP BY invoice_id), pending_cheques AS(SELECT invoice_id,SUM(amount) amount FROM cheques WHERE tenant_id=$1 AND status IN ('received','deposited','clearing') GROUP BY invoice_id)
             SELECT i.id, i.customer_id, i.invoice_number, COALESCE(c.name, ''), to_char(i.invoice_date, 'YYYY-MM-DD'),
 				to_char(i.due_date, 'YYYY-MM-DD'), i.status, i.total_amount::text, i.paid_amount::text,
-				(i.total_amount - i.paid_amount)::text,i.invoice_type,COALESCE(r.amount,0)::text,GREATEST(i.total_amount-i.paid_amount-COALESCE(r.amount,0),0)::text,COALESCE(pc.amount,0)::text
+				(i.total_amount - i.paid_amount)::text,i.invoice_type,COALESCE(r.amount,0)::text,GREATEST(i.total_amount-i.paid_amount-COALESCE(r.amount,0),0)::text,COALESCE(pc.amount,0)::text, i.discount_amount::text
             FROM invoices i LEFT JOIN pending_cheques pc ON pc.invoice_id=i.id
  LEFT JOIN reserved r ON r.invoice_id=i.id
 			LEFT JOIN customer_branches cb ON cb.tenant_id = i.tenant_id AND cb.customer_id = i.customer_id
@@ -208,7 +208,7 @@ func (r *WorkspaceRepository) ListInvoices(
 			var item models.WorkspaceInvoice
 			if err := rows.Scan(
 				&item.ID, &item.CustomerID, &item.InvoiceNumber, &item.CustomerName, &item.InvoiceDate, &item.DueDate,
-				&item.Status, &item.TotalAmount, &item.PaidAmount, &item.Outstanding, &item.InvoiceType, &item.PendingAmount, &item.AvailableToCollect, &item.PendingChequeAmount,
+				&item.Status, &item.TotalAmount, &item.PaidAmount, &item.Outstanding, &item.InvoiceType, &item.PendingAmount, &item.AvailableToCollect, &item.PendingChequeAmount, &item.DiscountAmount,
 			); err != nil {
 				return err
 			}
@@ -783,13 +783,12 @@ func (r *WorkspaceRepository) CreateInvoice(
 	ctx context.Context,
 	tenantID, actorID uuid.UUID,
 	in models.CreateInvoiceInput,
-	subtotal, taxAmount, totalAmount string,
-	lineTotals, lineTaxes []string,
+	totals models.InvoiceTotals,
 ) (*models.WorkspaceInvoice, error) {
 	var created models.WorkspaceInvoice
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		invID := uuid.New()
-		total, err := decimal.NewFromString(totalAmount)
+		total, err := decimal.NewFromString(totals.TotalAmount)
 		if err != nil {
 			return err
 		}
@@ -810,13 +809,14 @@ func (r *WorkspaceRepository) CreateInvoice(
 		}
 
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO invoices (id, tenant_id, invoice_number, customer_id, invoice_date, due_date, status, subtotal, tax_amount, total_amount, paid_amount, created_by, invoice_type)
-			VALUES ($1, $2, $3, $4, $5::date, $6::date, 'draft', $7::numeric(15,2), $8::numeric(15,2), $9::numeric(15,2), 0, $10, $11)
-			RETURNING id, invoice_number, to_char(invoice_date,'YYYY-MM-DD'), to_char(due_date,'YYYY-MM-DD'), status, total_amount::text, paid_amount::text`,
-			invID, tenantID, invoiceNumber, in.CustomerID, in.InvoiceDate, in.DueDate, subtotal, taxAmount, totalAmount, actorID, in.InvoiceType,
-		).Scan(&created.ID, &created.InvoiceNumber, &created.InvoiceDate, &created.DueDate, &created.Status, &created.TotalAmount, &created.PaidAmount); err != nil {
+			INSERT INTO invoices (id, tenant_id, invoice_number, customer_id, invoice_date, due_date, status, subtotal, tax_amount, total_amount, discount_percent, discount_amount, paid_amount, created_by, invoice_type)
+			VALUES ($1, $2, $3, $4, $5::date, $6::date, 'draft', $7::numeric(15,2), $8::numeric(15,2), $9::numeric(15,2), $10::numeric(5,2), $11::numeric(15,2), 0, $12, $13)
+			RETURNING id, invoice_number, to_char(invoice_date,'YYYY-MM-DD'), to_char(due_date,'YYYY-MM-DD'), status, total_amount::text, paid_amount::text, discount_amount::text`,
+			invID, tenantID, invoiceNumber, in.CustomerID, in.InvoiceDate, in.DueDate, totals.Subtotal, totals.TaxAmount, totals.TotalAmount, totals.DiscountPercent, totals.DiscountAmount, actorID, in.InvoiceType,
+		).Scan(&created.ID, &created.InvoiceNumber, &created.InvoiceDate, &created.DueDate, &created.Status, &created.TotalAmount, &created.PaidAmount, &created.DiscountAmount); err != nil {
 			return err
 		}
+		created.DiscountPercent = totals.DiscountPercent
 
 		for i, line := range in.Lines {
 			taxRate := line.TaxRate
@@ -824,9 +824,9 @@ func (r *WorkspaceRepository) CreateInvoice(
 				taxRate = "0.00"
 			}
 			if _, err := tx.Exec(ctx, `
-				INSERT INTO invoice_line_items (id, tenant_id, invoice_id, item_description, quantity, unit_price, discount_amount, line_total, tax_rate, tax_amount, sort_order)
-				VALUES ($1, $2, $3, $4, $5::numeric(15,2), $6::numeric(15,2), 0, $7::numeric(15,2), $8::numeric(5,2), $9::numeric(15,2), $10)`,
-				uuid.New(), tenantID, invID, line.Description, line.Quantity, line.UnitPrice, lineTotals[i], taxRate, lineTaxes[i], i,
+				INSERT INTO invoice_line_items (id, tenant_id, invoice_id, item_description, quantity, unit_price, discount_percent, discount_amount, line_total, tax_rate, tax_amount, sort_order)
+				VALUES ($1, $2, $3, $4, $5::numeric(15,2), $6::numeric(15,2), $7::numeric(5,2), $8::numeric(15,2), $9::numeric(15,2), $10::numeric(5,2), $11::numeric(15,2), $12)`,
+				uuid.New(), tenantID, invID, line.Description, line.Quantity, line.UnitPrice, totals.LineDiscountPercents[i], totals.LineDiscounts[i], totals.LineTotals[i], taxRate, totals.LineTaxes[i], i,
 			); err != nil {
 				return err
 			}
@@ -1086,13 +1086,13 @@ func (r *WorkspaceRepository) GetInvoicePDFData(
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `
 			SELECT i.id, i.invoice_number, c.name, to_char(i.invoice_date,'YYYY-MM-DD'), to_char(i.due_date,'YYYY-MM-DD'),
-			       i.status, i.subtotal::text, i.tax_amount::text, i.total_amount::text, i.paid_amount::text, (i.total_amount - i.paid_amount)::text
+			       i.status, i.subtotal::text, i.tax_amount::text, i.total_amount::text, i.paid_amount::text, (i.total_amount - i.paid_amount)::text, i.discount_amount::text
 			FROM invoices i
 			JOIN customers c ON c.id = i.customer_id
 			WHERE i.id = $1 AND i.tenant_id = $2`,
 			invoiceID, tenantID,
 		).Scan(&inv.ID, &inv.InvoiceNumber, &inv.CustomerName, &inv.InvoiceDate, &inv.DueDate,
-			&inv.Status, &subtotal, &taxAmount, &inv.TotalAmount, &inv.PaidAmount, &inv.Outstanding); err != nil {
+			&inv.Status, &subtotal, &taxAmount, &inv.TotalAmount, &inv.PaidAmount, &inv.Outstanding, &inv.DiscountAmount); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrNotFound
 			}

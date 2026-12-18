@@ -246,43 +246,21 @@ func (s *WorkspaceService) CreateInvoice(
 		return nil, ErrInvalidInput
 	}
 
-	hundred := decimal.NewFromInt(100)
-	subtotal := decimal.Zero
-	taxTotal := decimal.Zero
-	lineTotals := make([]string, len(in.Lines))
-	lineTaxes := make([]string, len(in.Lines))
-
-	for i, line := range in.Lines {
-		if strings.TrimSpace(line.Description) == "" {
-			return nil, ErrInvalidInput
-		}
-		qty, err := decimal.NewFromString(strings.TrimSpace(line.Quantity))
-		if err != nil || !qty.IsPositive() {
-			return nil, ErrInvalidInput
-		}
-		price, err := decimal.NewFromString(strings.TrimSpace(line.UnitPrice))
-		if err != nil || price.IsNegative() {
-			return nil, ErrInvalidInput
-		}
-		taxRate := decimal.Zero
-		if strings.TrimSpace(line.TaxRate) != "" {
-			taxRate, err = decimal.NewFromString(strings.TrimSpace(line.TaxRate))
-			if err != nil || taxRate.IsNegative() {
-				return nil, ErrInvalidInput
-			}
-		}
-		lt := qty.Mul(price).Round(2)
-		tx := lt.Mul(taxRate).Div(hundred).Round(2)
-		subtotal = subtotal.Add(lt)
-		taxTotal = taxTotal.Add(tx)
-		lineTotals[i] = lt.StringFixed(2)
-		lineTaxes[i] = tx.StringFixed(2)
+	policy, err := s.repo.GetEffectiveGovernancePolicy(ctx, tenantID)
+	if err != nil {
+		return nil, err
 	}
-	total := subtotal.Add(taxTotal).Round(2)
-	if !total.IsPositive() {
-		return nil, ErrInvalidInput
+	maxDiscount := decimal.NewFromInt(5)
+	if policy != nil && strings.TrimSpace(policy.MaxDiscountPercent) != "" {
+		if parsed, parseErr := decimal.NewFromString(strings.TrimSpace(policy.MaxDiscountPercent)); parseErr == nil {
+			maxDiscount = parsed
+		}
 	}
-	return s.repo.CreateInvoice(ctx, tenantID, actorID, in, subtotal.StringFixed(2), taxTotal.StringFixed(2), total.StringFixed(2), lineTotals, lineTaxes)
+	totals, err := ComputeInvoiceTotals(in, maxDiscount)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.CreateInvoice(ctx, tenantID, actorID, in, totals)
 }
 
 func (s *WorkspaceService) SendInvoice(ctx context.Context, tenantID, invoiceID uuid.UUID) (*models.WorkspaceInvoice, error) {
@@ -311,17 +289,18 @@ func (s *WorkspaceService) GenerateInvoicePDF(
 		})
 	}
 	pdf := utils.BuildInvoicePDF(utils.InvoicePDFData{
-		InvoiceNumber: inv.InvoiceNumber,
-		CustomerName:  inv.CustomerName,
-		InvoiceDate:   inv.InvoiceDate,
-		DueDate:       inv.DueDate,
-		Status:        inv.Status,
-		Subtotal:      subtotal,
-		TaxAmount:     taxAmount,
-		TotalAmount:   inv.TotalAmount,
-		PaidAmount:    inv.PaidAmount,
-		Outstanding:   inv.Outstanding,
-		Lines:         pdfLines,
+		InvoiceNumber:  inv.InvoiceNumber,
+		CustomerName:   inv.CustomerName,
+		InvoiceDate:    inv.InvoiceDate,
+		DueDate:        inv.DueDate,
+		Status:         inv.Status,
+		Subtotal:       subtotal,
+		DiscountAmount: inv.DiscountAmount,
+		TaxAmount:      taxAmount,
+		TotalAmount:    inv.TotalAmount,
+		PaidAmount:     inv.PaidAmount,
+		Outstanding:    inv.Outstanding,
+		Lines:          pdfLines,
 	})
 	filename := "invoice-" + strings.ReplaceAll(inv.InvoiceNumber, " ", "_") + ".pdf"
 	return pdf, filename, nil

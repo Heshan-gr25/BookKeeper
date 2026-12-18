@@ -191,6 +191,93 @@ export function taxPercentDecimal(value: string): string | null {
   return `${basisPoints.slice(0, -2)}.${basisPoints.slice(-2)}`;
 }
 
+export type InvoiceLineTotalsInput = {
+  quantity: string;
+  unit_price: string;
+  tax_rate: string;
+  discount_percent: string;
+};
+
+export type InvoiceTotalsResult = {
+  subtotalCents: string;
+  discountCents: string;
+  taxCents: string;
+  totalCents: string;
+  lineDiscountCents: string[];
+};
+
+// Integer long division rounded half-up, matching decimal.Div(...).Round(2) in cents.
+export function centsDivideRound(numerator: string, denominator: string): string {
+  const divisor = stripLeadingZeros(denominator);
+  if (divisor === "0") return "0";
+  const dividend = stripLeadingZeros(numerator);
+  let quotient = "";
+  let remainder = "0";
+  for (let i = 0; i < dividend.length; i++) {
+    const combined = stripLeadingZeros(remainder + dividend[i]);
+    let digit = 0;
+    let candidate = combined;
+    while (compareDecimalStrings(candidate, divisor) >= 0) {
+      candidate = centsSubtract(candidate, divisor);
+      digit++;
+    }
+    quotient += String(digit);
+    remainder = candidate;
+  }
+  quotient = stripLeadingZeros(quotient);
+  if (compareDecimalStrings(centsMultiply(remainder, "2"), divisor) >= 0) {
+    quotient = centsAdd(quotient, "1");
+  }
+  return quotient;
+}
+
+// Mirror of service.ComputeInvoiceTotals in integer cents: gross -> line discount ->
+// netAfterLine -> S -> invoice discount -> proportional distribution (last line
+// absorbs the residue) -> finalNet -> tax on the discounted net.
+export function computeInvoiceTotalsCents(
+  lines: InvoiceLineTotalsInput[],
+  invoiceDiscountPercent: string,
+): InvoiceTotalsResult {
+  const gross = lines.map((l) => centsMultiply(decimalToCents(l.unit_price), /^\d+$/.test(l.quantity) ? l.quantity : "0"));
+  const lineBp = lines.map((l) => taxPercentToBasisPoints(l.discount_percent) ?? "0");
+  const net = gross.map((g, i) => centsSubtract(g, centsForTax(g, lineBp[i])));
+  const sum = net.reduce((acc, n) => centsAdd(acc, n), "0");
+  const invoiceBp = taxPercentToBasisPoints(invoiceDiscountPercent) ?? "0";
+  const invoiceDisc = centsCompare(sum, "0") > 0 ? centsForTax(sum, invoiceBp) : "0";
+  const shares = net.map(() => "0");
+  if (centsCompare(invoiceDisc, "0") > 0 && centsCompare(sum, "0") > 0) {
+    let assigned = "0";
+    for (let i = 0; i < net.length; i++) {
+      if (i === net.length - 1) {
+        shares[i] = centsSubtract(invoiceDisc, assigned);
+        break;
+      }
+      let share = centsDivideRound(centsMultiply(net[i], invoiceDisc), sum);
+      if (centsCompare(share, net[i]) > 0) share = net[i];
+      shares[i] = share;
+      assigned = centsAdd(assigned, share);
+    }
+  }
+  let subtotal = "0";
+  let tax = "0";
+  let discount = "0";
+  const lineDiscount = lines.map((_, i) => {
+    const finalNet = centsSubtract(net[i], shares[i]);
+    const rateBp = taxPercentToBasisPoints(lines[i].tax_rate) ?? "0";
+    subtotal = centsAdd(subtotal, finalNet);
+    tax = centsAdd(tax, centsForTax(finalNet, rateBp));
+    discount = centsAdd(discount, centsSubtract(gross[i], finalNet));
+    return centsSubtract(gross[i], finalNet);
+  });
+  return {
+    subtotalCents: subtotal,
+    discountCents: discount,
+    taxCents: tax,
+    totalCents: centsAdd(subtotal, tax),
+    lineDiscountCents: lineDiscount,
+  };
+}
+
 // Rank the loaded decimal strings so DataTable's text comparator never orders money.
 export function compareAmounts(a: string, b: string) {
   const parts = (s: string) => /^(-?)(\d+)(?:\.(\d+))?$/.exec(s);

@@ -51,6 +51,8 @@ type WorkspaceInvoice struct {
 	DueDate             string    `json:"due_date"`
 	Status              string    `json:"status"`
 	TotalAmount         string    `json:"total_amount"`
+	DiscountAmount      string    `json:"discount_amount"`
+	DiscountPercent     string    `json:"discount_percent"`
 	PaidAmount          string    `json:"paid_amount"`
 	Outstanding         string    `json:"outstanding"`
 }
@@ -125,20 +127,35 @@ type UpdateCustomerInput struct {
 
 // CreateInvoiceLineInput is a single line item on a new invoice.
 type CreateInvoiceLineInput struct {
-	Description string `json:"description"`
-	Quantity    string `json:"quantity"`
-	UnitPrice   string `json:"unit_price"`
-	TaxRate     string `json:"tax_rate"`
+	Description     string `json:"description"`
+	Quantity        string `json:"quantity"`
+	UnitPrice       string `json:"unit_price"`
+	TaxRate         string `json:"tax_rate"`
+	DiscountPercent string `json:"discount_percent"`
 }
 
 // CreateInvoiceInput creates a draft branch invoice with line items.
 type CreateInvoiceInput struct {
-	InvoiceType   string                   `json:"invoice_type"`
-	CustomerID    uuid.UUID                `json:"customer_id"`
-	InvoiceNumber string                   `json:"invoice_number"`
-	InvoiceDate   string                   `json:"invoice_date"`
-	DueDate       string                   `json:"due_date"`
-	Lines         []CreateInvoiceLineInput `json:"lines"`
+	InvoiceType     string                   `json:"invoice_type"`
+	CustomerID      uuid.UUID                `json:"customer_id"`
+	InvoiceNumber   string                   `json:"invoice_number"`
+	InvoiceDate     string                   `json:"invoice_date"`
+	DueDate         string                   `json:"due_date"`
+	DiscountPercent string                   `json:"discount_percent"`
+	Lines           []CreateInvoiceLineInput `json:"lines"`
+}
+
+// InvoiceTotals is the server-computed money for a new invoice, as 2dp strings.
+type InvoiceTotals struct {
+	Subtotal             string   `json:"subtotal"`
+	TaxAmount            string   `json:"tax_amount"`
+	TotalAmount          string   `json:"total_amount"`
+	DiscountAmount       string   `json:"discount_amount"`
+	DiscountPercent      string   `json:"discount_percent"`
+	LineTotals           []string `json:"line_totals"`
+	LineTaxes            []string `json:"line_taxes"`
+	LineDiscounts        []string `json:"line_discounts"`
+	LineDiscountPercents []string `json:"line_discount_percents"`
 }
 
 // RecordInvoicePaymentInput records a payment against a sent/partial invoice.
