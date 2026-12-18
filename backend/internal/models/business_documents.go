@@ -143,18 +143,26 @@ type InvoicePayment struct {
 // InvoicePaymentRequest reserves an invoice balance while its receipt journal
 // follows the accounting approval and posting workflow.
 type InvoicePaymentRequest struct {
-	ID             uuid.UUID       `json:"id"`
-	TenantID       uuid.UUID       `json:"tenant_id"`
-	InvoiceID      uuid.UUID       `json:"invoice_id"`
-	JournalEntryID uuid.UUID       `json:"journal_entry_id"`
-	PaymentDate    time.Time       `json:"payment_date"`
-	Amount         decimal.Decimal `json:"amount"`
-	PaymentMethod  string          `json:"payment_method"`
-	Reference      string          `json:"reference,omitempty"`
-	Notes          string          `json:"notes,omitempty"`
-	CreatedBy      uuid.UUID       `json:"created_by"`
-	JournalState   JournalState    `json:"journal_state"`
-	CreatedAt      time.Time       `json:"created_at"`
+	ID             uuid.UUID              `json:"id"`
+	TenantID       uuid.UUID              `json:"tenant_id"`
+	InvoiceID      uuid.UUID              `json:"invoice_id"`
+	JournalEntryID uuid.UUID              `json:"journal_entry_id"`
+	PaymentDate    time.Time              `json:"payment_date"`
+	Amount         decimal.Decimal        `json:"amount"`
+	PaymentMethod  string                 `json:"payment_method"`
+	Reference      string                 `json:"reference,omitempty"`
+	Notes          string                 `json:"notes,omitempty"`
+	CreatedBy      uuid.UUID              `json:"created_by"`
+	JournalState   JournalState           `json:"journal_state"`
+	CreatedAt      time.Time              `json:"created_at"`
+	Tenders        []InvoicePaymentTender `json:"tenders,omitempty"`
+}
+
+// InvoicePaymentTender is one method+amount leg of a (possibly split) collection.
+type InvoicePaymentTender struct {
+	Method    string          `json:"payment_method"`
+	Amount    decimal.Decimal `json:"amount"`
+	Reference string          `json:"reference,omitempty"`
 }
 
 type InvoicePaymentReversal struct {
