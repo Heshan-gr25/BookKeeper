@@ -14,7 +14,8 @@ import (
 func TestCreateInvoicePersistsInvoiceLevelDiscount(t *testing.T) {
 	db, f, customer := collectionFixture(t)
 	ctx := context.Background()
-	svc := service.NewWorkspaceService(repository.NewWorkspaceRepository(db))
+	repo := repository.NewWorkspaceRepository(db)
+	svc := service.NewWorkspaceService(repo)
 	in := models.CreateInvoiceInput{
 		CustomerID: customer.ID, InvoiceType: "credit", DiscountPercent: "5",
 		DueDate: models.ColomboBusinessDate(time.Now()),
@@ -43,6 +44,24 @@ func TestCreateInvoicePersistsInvoiceLevelDiscount(t *testing.T) {
 	}
 	if lineDisc != "5.00" {
 		t.Fatalf("line discount %s", lineDisc)
+	}
+
+	invoices, _, err := repo.ListInvoices(ctx, f.tenantID, models.PageParams{Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed *models.WorkspaceInvoice
+	for i := range invoices {
+		if invoices[i].ID == inv.ID {
+			listed = &invoices[i]
+			break
+		}
+	}
+	if listed == nil {
+		t.Fatal("created invoice not found in ListInvoices")
+	}
+	if listed.DiscountAmount != "5.00" {
+		t.Fatalf("list discount amount %q, want 5.00", listed.DiscountAmount)
 	}
 }
 

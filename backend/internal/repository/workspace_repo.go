@@ -191,7 +191,7 @@ func (r *WorkspaceRepository) ListInvoices(
 		query := `WITH reserved AS (SELECT invoice_id,SUM(amount) AS amount FROM (SELECT invoice_id,amount FROM invoice_payment_requests WHERE tenant_id=$1 AND status='pending' UNION ALL SELECT invoice_id,amount FROM cheques WHERE tenant_id=$1 AND status IN ('received','deposited')) x GROUP BY invoice_id), pending_cheques AS(SELECT invoice_id,SUM(amount) amount FROM cheques WHERE tenant_id=$1 AND status IN ('received','deposited','clearing') GROUP BY invoice_id)
             SELECT i.id, i.customer_id, i.invoice_number, COALESCE(c.name, ''), to_char(i.invoice_date, 'YYYY-MM-DD'),
 				to_char(i.due_date, 'YYYY-MM-DD'), i.status, i.total_amount::text, i.paid_amount::text,
-				(i.total_amount - i.paid_amount)::text,i.invoice_type,COALESCE(r.amount,0)::text,GREATEST(i.total_amount-i.paid_amount-COALESCE(r.amount,0),0)::text,COALESCE(pc.amount,0)::text
+				(i.total_amount - i.paid_amount)::text,i.invoice_type,COALESCE(r.amount,0)::text,GREATEST(i.total_amount-i.paid_amount-COALESCE(r.amount,0),0)::text,COALESCE(pc.amount,0)::text, i.discount_amount::text
             FROM invoices i LEFT JOIN pending_cheques pc ON pc.invoice_id=i.id
  LEFT JOIN reserved r ON r.invoice_id=i.id
 			LEFT JOIN customer_branches cb ON cb.tenant_id = i.tenant_id AND cb.customer_id = i.customer_id
@@ -208,7 +208,7 @@ func (r *WorkspaceRepository) ListInvoices(
 			var item models.WorkspaceInvoice
 			if err := rows.Scan(
 				&item.ID, &item.CustomerID, &item.InvoiceNumber, &item.CustomerName, &item.InvoiceDate, &item.DueDate,
-				&item.Status, &item.TotalAmount, &item.PaidAmount, &item.Outstanding, &item.InvoiceType, &item.PendingAmount, &item.AvailableToCollect, &item.PendingChequeAmount,
+				&item.Status, &item.TotalAmount, &item.PaidAmount, &item.Outstanding, &item.InvoiceType, &item.PendingAmount, &item.AvailableToCollect, &item.PendingChequeAmount, &item.DiscountAmount,
 			); err != nil {
 				return err
 			}
@@ -1086,13 +1086,13 @@ func (r *WorkspaceRepository) GetInvoicePDFData(
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `
 			SELECT i.id, i.invoice_number, c.name, to_char(i.invoice_date,'YYYY-MM-DD'), to_char(i.due_date,'YYYY-MM-DD'),
-			       i.status, i.subtotal::text, i.tax_amount::text, i.total_amount::text, i.paid_amount::text, (i.total_amount - i.paid_amount)::text
+			       i.status, i.subtotal::text, i.tax_amount::text, i.total_amount::text, i.paid_amount::text, (i.total_amount - i.paid_amount)::text, i.discount_amount::text
 			FROM invoices i
 			JOIN customers c ON c.id = i.customer_id
 			WHERE i.id = $1 AND i.tenant_id = $2`,
 			invoiceID, tenantID,
 		).Scan(&inv.ID, &inv.InvoiceNumber, &inv.CustomerName, &inv.InvoiceDate, &inv.DueDate,
-			&inv.Status, &subtotal, &taxAmount, &inv.TotalAmount, &inv.PaidAmount, &inv.Outstanding); err != nil {
+			&inv.Status, &subtotal, &taxAmount, &inv.TotalAmount, &inv.PaidAmount, &inv.Outstanding, &inv.DiscountAmount); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrNotFound
 			}

@@ -289,17 +289,18 @@ func (s *WorkspaceService) GenerateInvoicePDF(
 		})
 	}
 	pdf := utils.BuildInvoicePDF(utils.InvoicePDFData{
-		InvoiceNumber: inv.InvoiceNumber,
-		CustomerName:  inv.CustomerName,
-		InvoiceDate:   inv.InvoiceDate,
-		DueDate:       inv.DueDate,
-		Status:        inv.Status,
-		Subtotal:      subtotal,
-		TaxAmount:     taxAmount,
-		TotalAmount:   inv.TotalAmount,
-		PaidAmount:    inv.PaidAmount,
-		Outstanding:   inv.Outstanding,
-		Lines:         pdfLines,
+		InvoiceNumber:  inv.InvoiceNumber,
+		CustomerName:   inv.CustomerName,
+		InvoiceDate:    inv.InvoiceDate,
+		DueDate:        inv.DueDate,
+		Status:         inv.Status,
+		Subtotal:       subtotal,
+		DiscountAmount: inv.DiscountAmount,
+		TaxAmount:      taxAmount,
+		TotalAmount:    inv.TotalAmount,
+		PaidAmount:     inv.PaidAmount,
+		Outstanding:    inv.Outstanding,
+		Lines:          pdfLines,
 	})
 	filename := "invoice-" + strings.ReplaceAll(inv.InvoiceNumber, " ", "_") + ".pdf"
 	return pdf, filename, nil

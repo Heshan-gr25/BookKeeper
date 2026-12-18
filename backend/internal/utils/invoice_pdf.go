@@ -8,17 +8,18 @@ import (
 
 // InvoicePDFData holds the fields rendered onto a branch invoice PDF.
 type InvoicePDFData struct {
-	InvoiceNumber string
-	CustomerName  string
-	InvoiceDate   string
-	DueDate       string
-	Status        string
-	Subtotal      string
-	TaxAmount     string
-	TotalAmount   string
-	PaidAmount    string
-	Outstanding   string
-	Lines         []InvoicePDFLine
+	InvoiceNumber  string
+	CustomerName   string
+	InvoiceDate    string
+	DueDate        string
+	Status         string
+	Subtotal       string
+	DiscountAmount string
+	TaxAmount      string
+	TotalAmount    string
+	PaidAmount     string
+	Outstanding    string
+	Lines          []InvoicePDFLine
 }
 
 // InvoicePDFLine is a single line item rendered on the invoice PDF.
@@ -77,10 +78,15 @@ func BuildInvoicePDF(data InvoicePDFData) []byte {
 		summaryY = 200
 	}
 	writeLine(350, summaryY, "F1", 11, fmt.Sprintf("Subtotal: LKR %s", data.Subtotal))
-	writeLine(350, summaryY-18, "F1", 11, fmt.Sprintf("Tax: LKR %s", data.TaxAmount))
-	writeLine(350, summaryY-36, "F2", 12, fmt.Sprintf("Total: LKR %s", data.TotalAmount))
-	writeLine(350, summaryY-56, "F1", 11, fmt.Sprintf("Paid: LKR %s", data.PaidAmount))
-	writeLine(350, summaryY-74, "F2", 11, fmt.Sprintf("Outstanding: LKR %s", data.Outstanding))
+	rowY := summaryY - 18
+	if data.DiscountAmount != "" && data.DiscountAmount != "0.00" {
+		writeLine(350, rowY, "F1", 11, fmt.Sprintf("Discount: LKR %s", data.DiscountAmount))
+		rowY -= 18
+	}
+	writeLine(350, rowY, "F1", 11, fmt.Sprintf("Tax: LKR %s", data.TaxAmount))
+	writeLine(350, rowY-18, "F2", 12, fmt.Sprintf("Total: LKR %s", data.TotalAmount))
+	writeLine(350, rowY-38, "F1", 11, fmt.Sprintf("Paid: LKR %s", data.PaidAmount))
+	writeLine(350, rowY-56, "F2", 11, fmt.Sprintf("Outstanding: LKR %s", data.Outstanding))
 
 	content := stream.Bytes()
 	var pdf bytes.Buffer
