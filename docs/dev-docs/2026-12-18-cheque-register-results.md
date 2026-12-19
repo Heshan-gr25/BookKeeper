@@ -34,3 +34,18 @@ Record bank fees separately as expenses. Endorsement, splitting a single cheque 
 - Migration 053 is additive. Fresh isolated migrations and upgrade tests pass; local startup applies schema only. Regression financial fixtures remain isolated from business records.
 
 All changes remain local and uncommitted on `fix/integrate-bank-workflows`, alongside the reviewed Heshan integration improvements. PR #55 is unchanged and unmerged. The independent AGENTS.md edit remains preserved.
+
+## Customer operations follow-up (2026-12-19)
+
+The register now includes workflow cards, date filters, a details/history view,
+receiving-bank and journal/approval status, rejected-journal guidance, paginated
+selectors, filtered CSV export, printable acknowledgments/deposit records and
+supporting evidence. Bank/journal managers can audit-correct undeposited identity
+and dates or reopen cancelled instruments after reservation checks. Amount,
+customer and invoice are unchanged by correction. Receipt/deposit continue to
+work when the plan lacks approvals; clearance/reversal rolls back if governance
+requires an approval the plan cannot complete. See
+[Customer cheque operations](2026-12-19-customer-cheque-operations.md) for the
+confirmed rules, current limits and verification. This supersedes the earlier
+statement that all cheque documents were outside the implementation. The earlier
+branch/test-count notes above describe the original implementation, not this task.

@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { ChequeNumberInput } from "./cheque-number-input";
 import { useRef, useState } from "react";
-import { useFieldArray, useForm } from "react-hook-form";
+import { Controller, useFieldArray, useForm } from "react-hook-form";
 import {
   Banknote,
   Check,
@@ -352,10 +353,18 @@ export function InvoicePaymentEditor({
                       htmlFor={`${prefix}-number`}
                     >
                       Cheque number
-                      <Input
-                        id={`${prefix}-number`}
-                        maxLength={100}
-                        {...register(`legs.${index}.cheque_number`)}
+                      <Controller
+                        name={`legs.${index}.cheque_number`}
+                        control={control}
+                        render={({ field }) => (
+                          <ChequeNumberInput
+                            id={`${prefix}-number`}
+                            name={field.name}
+                            value={field.value}
+                            onValueChange={field.onChange}
+                            onBlur={field.onBlur}
+                          />
+                        )}
                       />
                     </label>
                     <label

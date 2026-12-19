@@ -1,7 +1,10 @@
 "use client";
+import {getChequePDF} from "@/lib/api/cheques";
 
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  getWorkspaceVoucher,
+  getWorkspaceInvoicePDF,
   approveWorkspaceApproval,
   approveWorkspaceJournal,
   cancelWorkspaceApproval,
@@ -347,4 +350,12 @@ export function useWorkspaceUsers(accessToken: string | null) {
     queryFn: () => listWorkspaceUsers(accessToken!),
     enabled: Boolean(accessToken),
   });
+}
+
+export function useWorkspacePDFMutation(accessToken: string | null, kind: "voucher" | "invoice" | "cheque-receipt" | "cheque-deposit") {
+ return useMutation({mutationFn: (id: string) => {
+  if (!accessToken) throw new Error("Please sign in again.");
+  if(kind==="cheque-receipt"||kind==="cheque-deposit")return getChequePDF(accessToken,id,kind==="cheque-receipt"?"receipt":"deposit");
+  return kind === "invoice" ? getWorkspaceInvoicePDF(accessToken,id) : getWorkspaceVoucher(accessToken,id);
+ }});
 }

@@ -15,14 +15,19 @@ const (
 
 // PageParams carries the shared limit/offset/search/status filters accepted by list endpoints.
 type PageParams struct {
-	InvoiceID  string
-	CustomerID string
-	SupplierID string
-	BookScope  string `json:"-"` // Set by the handler after role and permission checks.
-	Limit      int
-	Offset     int
-	Search     string
-	Status     string
+	FromDate    string
+	ToDate      string
+	View        string
+	Collectible bool
+	Purpose     string
+	InvoiceID   string
+	CustomerID  string
+	SupplierID  string
+	BookScope   string `json:"-"` // Set by the handler after role and permission checks.
+	Limit       int
+	Offset      int
+	Search      string
+	Status      string
 }
 
 // PageMeta is returned alongside every paginated list response.
@@ -51,6 +56,11 @@ func ParsePageParams(query url.Values) PageParams {
 		}
 	}
 
+	params.FromDate = strings.TrimSpace(query.Get("from_date"))
+	params.ToDate = strings.TrimSpace(query.Get("to_date"))
+	params.View = strings.TrimSpace(query.Get("view"))
+	params.Collectible = query.Get("collectible") == "true"
+	params.Purpose = strings.TrimSpace(query.Get("purpose"))
 	params.InvoiceID = strings.TrimSpace(query.Get("invoice_id"))
 	params.CustomerID = strings.TrimSpace(query.Get("customer_id"))
 	params.SupplierID = strings.TrimSpace(query.Get("supplier_id"))

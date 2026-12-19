@@ -17,7 +17,7 @@ export function BranchDialog(props: ResponsiveModalProps) {
         modal?.querySelector<HTMLElement>(
           "input:not(:disabled), .bk-select-trigger",
         ) ?? modal?.querySelector("button")
-      )?.focus();
+      )?.focus({ preventScroll: true });
     });
     function trap(event: KeyboardEvent) {
       const modal = body.current?.closest('[role="dialog"]');

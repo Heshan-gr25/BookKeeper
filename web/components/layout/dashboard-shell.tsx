@@ -7,6 +7,7 @@ import { CircleHelp, Menu, X } from "lucide-react";
 import { Suspense, type ReactNode, useEffect, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import { AccountMenu } from "@/components/account-menu";
+import { OpeningCashReminder } from "@/components/branch/opening-cash-reminder";
 import { DailyCloseReminderBanner } from "@/components/branch/daily-close-reminder-banner";
 import { PinnedAnnouncementBanner } from "@/components/communications/pinned-announcement-banner";
 import { NotificationBell } from "@/components/ui/notification-bell";
@@ -191,6 +192,7 @@ function DashboardShellContent({ children }: { children: ReactNode }) {
                 {signOutError}
               </p>
             )}
+            <OpeningCashReminder />
             {accessToken && <NotificationBell userId={user.id} accessToken={accessToken} authScope="workspace" />}
             <AccountMenu
               email={user.email}

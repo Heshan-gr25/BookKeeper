@@ -18,6 +18,7 @@ var ErrNotFound = errors.New("object not found")
 type ReceiptStore interface {
 	Save(ctx context.Context, filename string, r io.Reader) (publicURL string, err error)
 	Open(ctx context.Context, filename string) (io.ReadCloser, error)
+	Delete(ctx context.Context, filename string) error
 }
 
 // LocalReceiptStore stores receipts in a configured local directory.
@@ -135,4 +136,21 @@ func (s *LocalReceiptStore) Open(ctx context.Context, filename string) (io.ReadC
 		return nil, err
 	}
 	return f, nil
+}
+
+func (s *LocalReceiptStore) Delete(ctx context.Context, filename string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	clean, err := sanitizeFilename(filename)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(s.BaseDir, clean)); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("delete receipt file: %w", err)
+	}
+	return nil
 }

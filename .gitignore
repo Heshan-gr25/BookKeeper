@@ -61,3 +61,7 @@ tmp_*.log
 playwright-report/
 test-results/
 .neon
+
+# Local worktrees and generated document previews
+.worktrees/
+Bookkeeper/

@@ -1,4 +1,5 @@
-import { ApiError, apiFetch, buildPageQuery } from "./http";
+import { ApiError, apiFetch, apiFetchBlob, buildPageQuery } from "./http";
+import { savePDF, pdfFilename, preparePDFDownload } from "../pdf-downloads";
 import type {
   ApprovalRequestItem,
   AuditLogItem,
@@ -470,28 +471,15 @@ export function recordWorkspaceInvoicePayment(
   );
 }
 
-export async function downloadWorkspaceInvoicePDF(
-  accessToken: string,
-  invoiceId: string,
-  invoiceNumber: string
-) {
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
-  const res = await fetch(`${baseUrl}/api/v1/invoices/${encodeURIComponent(invoiceId)}/pdf`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-    credentials: "include",
-  });
-  if (!res.ok) {
-    throw new Error("Could not download invoice PDF");
-  }
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `invoice-${invoiceNumber || invoiceId}.pdf`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+export function getWorkspaceInvoicePDF(accessToken: string, invoiceId: string) {
+ return apiFetchBlob(`/api/v1/invoices/${encodeURIComponent(invoiceId)}/pdf`, {accessToken,authScope:"workspace",cache:"no-store"});
+}
+export function getWorkspaceVoucher(accessToken: string, journalID: string) {
+ return apiFetchBlob(`/api/v1/journals/${encodeURIComponent(journalID)}/voucher.pdf`, {accessToken,authScope:"workspace",cache:"no-store"});
+}
+export async function downloadWorkspaceInvoicePDF(accessToken: string, invoiceId: string, invoiceNumber: string) {
+ const destination=await preparePDFDownload();
+ return savePDF(await getWorkspaceInvoicePDF(accessToken,invoiceId),pdfFilename("invoice",invoiceNumber,invoiceId),destination);
 }
 
 export type ReportAccountLine = {
@@ -1316,4 +1304,23 @@ export function updateWorkspaceSettings(
       body: JSON.stringify(payload),
     },
   );
+}
+
+export function getWorkspaceLogo(accessToken: string): Promise<Blob> {
+  return apiFetchBlob("/api/v1/workspace/settings/logo", {
+    authScope: "workspace",
+    accessToken,
+    cache: "no-store",
+  });
+}
+
+export function uploadWorkspaceLogo(accessToken: string, file: File): Promise<void> {
+  const formData = new FormData();
+  formData.append("file", file);
+  return apiFetch<void>("/api/v1/workspace/settings/logo", {
+    method: "PUT",
+    authScope: "workspace",
+    accessToken,
+    body: formData,
+  });
 }

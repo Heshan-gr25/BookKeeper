@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -100,6 +101,10 @@ func main() {
 	}
 
 	receiptStore := storage.NewLocalReceiptStore(cfg.ReceiptStorageDir, "/api/v1/subscriptions/receipts/")
+	logoStore := storage.NewLocalReceiptStore(
+		filepath.Join(cfg.ReceiptStorageDir, "workspace-logos"),
+		"/api/v1/workspace/settings/logo/",
+	)
 	cachedSubChecker := middleware.NewCachedSubscriptionChecker(subSvc, 30*time.Second)
 	subSvc.SetSubscriptionCacheInvalidator(cachedSubChecker)
 	authSvc.SetSubscriptionChecker(cachedSubChecker)
@@ -110,7 +115,12 @@ func main() {
 	approvalHandler := handler.NewApprovalHandler(approvalSvc)
 	journalHandler := handler.NewJournalHandler(journalSvc)
 	invoiceHandler := handler.NewInvoiceHandler(invoiceSvc)
+	workspaceSvc.SetChequeFeatureChecker(subSvc)
 	workspaceHandler := handler.NewWorkspaceHandler(workspaceSvc)
+	chequeDocs := handler.NewChequeDocumentHandler(service.NewChequeDocumentService(workspaceRepo, storage.NewLocalReceiptStore(filepath.Join(cfg.ReceiptStorageDir, "cheque-evidence"), "/private/")))
+	workspaceLogoService := service.NewWorkspaceLogoService(workspaceRepo, logoStore)
+	workspaceLogoHandler := handler.NewWorkspaceLogoHandler(workspaceLogoService)
+	voucherHandler := handler.NewVoucherHandler(service.NewVoucherService(repository.NewVoucherRepository(db), logoStore, auditSvc))
 	systemAdminHandler := handler.NewSystemAdminHandler(db, auditSvc)
 	tenantInspectHandler := handler.NewTenantInspectHandler(db, auditSvc)
 	mailer := service.NewMailer(logger)
@@ -135,6 +145,9 @@ func main() {
 		JournalHandler:             journalHandler,
 		InvoiceHandler:             invoiceHandler,
 		WorkspaceHandler:           workspaceHandler,
+		ChequeDocumentHandler:      chequeDocs,
+		WorkspaceLogoHandler:       workspaceLogoHandler,
+		VoucherHandler:             voucherHandler,
 		SystemAdminHandler:         systemAdminHandler,
 		TenantInspectHandler:       tenantInspectHandler,
 		NotificationHandler:        notificationHandler,

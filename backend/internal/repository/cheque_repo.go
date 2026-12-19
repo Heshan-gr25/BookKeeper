@@ -13,12 +13,12 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-const chequeColumns = `ch.id,ch.invoice_id,ch.customer_id,i.invoice_number,COALESCE(c.name,''),ch.cheque_number,ch.bank_name,ch.amount::text,to_char(ch.received_date,'YYYY-MM-DD'),to_char(ch.cheque_date,'YYYY-MM-DD'),COALESCE(to_char(ch.deposited_date,'YYYY-MM-DD'),''),COALESCE(to_char(ch.cleared_date,'YYYY-MM-DD'),''),ch.bank_account_id,ch.payment_request_id,p.journal_entry_id,ch.reversal_journal_id,ch.status,ch.notes`
-const chequeJoins = ` FROM cheques ch JOIN invoices i ON i.tenant_id=ch.tenant_id AND i.id=ch.invoice_id LEFT JOIN customer_branches cb ON cb.tenant_id=ch.tenant_id AND cb.customer_id=ch.customer_id LEFT JOIN customers c ON c.id=ch.customer_id AND c.firm_tenant_id=cb.firm_tenant_id LEFT JOIN invoice_payment_requests p ON p.tenant_id=ch.tenant_id AND p.id=ch.payment_request_id`
+const chequeColumns = `ch.id,ch.invoice_id,ch.customer_id,i.invoice_number,COALESCE(c.name,''),ch.cheque_number,ch.bank_name,ch.bank_code,ch.branch_code,ch.amount::text,to_char(ch.received_date,'YYYY-MM-DD'),to_char(ch.cheque_date,'YYYY-MM-DD'),COALESCE(to_char(ch.deposited_date,'YYYY-MM-DD'),''),COALESCE(to_char(ch.cleared_date,'YYYY-MM-DD'),''),ch.bank_account_id,ch.payment_request_id,p.journal_entry_id,ch.reversal_journal_id,ch.status,ch.notes,COALESCE(ba.name,''),COALESCE(j.state,''),COALESCE(arq.state,''),COALESCE(arq.rejection_reason,'')`
+const chequeJoins = ` FROM cheques ch JOIN invoices i ON i.tenant_id=ch.tenant_id AND i.id=ch.invoice_id LEFT JOIN customer_branches cb ON cb.tenant_id=ch.tenant_id AND cb.customer_id=ch.customer_id LEFT JOIN customers c ON c.id=ch.customer_id AND c.firm_tenant_id=cb.firm_tenant_id LEFT JOIN invoice_payment_requests p ON p.tenant_id=ch.tenant_id AND p.id=ch.payment_request_id LEFT JOIN accounts ba ON ba.tenant_id=ch.tenant_id AND ba.id=ch.bank_account_id LEFT JOIN journal_entries j ON j.tenant_id=ch.tenant_id AND j.id=COALESCE(ch.reversal_journal_id,p.journal_entry_id) LEFT JOIN (SELECT DISTINCT ON(tenant_id,entity_id) tenant_id,entity_id,state,rejection_reason FROM approval_requests WHERE entity_type='journal_entry' AND tenant_id=NULLIF(current_setting('app.tenant_id',true),'')::uuid ORDER BY tenant_id,entity_id,created_at DESC,id DESC) arq ON arq.tenant_id=ch.tenant_id AND arq.entity_id=j.id`
 
 func scanCheque(row pgx.Row) (*models.Cheque, error) {
 	var ch models.Cheque
-	err := row.Scan(&ch.ID, &ch.InvoiceID, &ch.CustomerID, &ch.InvoiceNumber, &ch.CustomerName, &ch.ChequeNumber, &ch.BankName, &ch.Amount, &ch.ReceivedDate, &ch.ChequeDate, &ch.DepositedDate, &ch.ClearedDate, &ch.BankAccountID, &ch.PaymentRequestID, &ch.JournalEntryID, &ch.ReversalJournalID, &ch.Status, &ch.Notes)
+	err := row.Scan(&ch.ID, &ch.InvoiceID, &ch.CustomerID, &ch.InvoiceNumber, &ch.CustomerName, &ch.ChequeNumber, &ch.BankName, &ch.BankCode, &ch.BranchCode, &ch.Amount, &ch.ReceivedDate, &ch.ChequeDate, &ch.DepositedDate, &ch.ClearedDate, &ch.BankAccountID, &ch.PaymentRequestID, &ch.JournalEntryID, &ch.ReversalJournalID, &ch.Status, &ch.Notes, &ch.BankAccountName, &ch.JournalState, &ch.ApprovalState, &ch.RejectionReason)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -41,7 +41,7 @@ func chequeAudit(ctx context.Context, tx pgx.Tx, tenant, actor, id uuid.UUID, ac
 	return appendAuditTx(ctx, tx, &models.AuditLog{TenantID: tenant, ActorID: &actor, EventType: "CHEQUE." + action, ResourceType: "cheque", ResourceID: id.String(), Action: action, Status: "success"})
 }
 func (r *WorkspaceRepository) ListCheques(ctx context.Context, tenant uuid.UUID, params models.PageParams) (*models.ChequeList, error) {
-	out := &models.ChequeList{Cheques: []models.Cheque{}}
+	out := &models.ChequeList{Cheques: []models.Cheque{}, Summary: []models.ChequeSummary{}}
 	err := r.db.WithTenantTx(ctx, tenant, func(tx pgx.Tx) error {
 		base, args := "ch.tenant_id=$1", []any{tenant}
 		if params.InvoiceID != "" {
@@ -52,12 +52,54 @@ func (r *WorkspaceRepository) ListCheques(ctx context.Context, tenant uuid.UUID,
 			args = append(args, params.CustomerID)
 			base += fmt.Sprintf(" AND ch.customer_id::text=$%d", len(args))
 		}
-		filter, args := buildListFilter(base, args, []string{"ch.cheque_number", "ch.bank_name", "i.invoice_number", "c.name"}, "ch.status", "", params)
+		if params.FromDate != "" {
+			args = append(args, params.FromDate)
+			base += fmt.Sprintf(" AND ch.received_date >= $%d::date", len(args))
+		}
+		if params.ToDate != "" {
+			args = append(args, params.ToDate)
+			base += fmt.Sprintf(" AND ch.received_date <= $%d::date", len(args))
+		}
+		summaryParams := params
+		summaryParams.Status = ""
+		summaryFilter, summaryArgs := buildListFilter(base, args, []string{"ch.cheque_number", "ch.bank_name", "ch.bank_code", "ch.branch_code", "i.invoice_number", "c.name"}, "ch.status", "", summaryParams)
+		summaryRows, err := tx.Query(ctx, `SELECT `+chequeViewSQL+` AS view,count(*),SUM(ch.amount)::text`+chequeJoins+summaryFilter+` GROUP BY 1`, summaryArgs...)
+		if err != nil {
+			return err
+		}
+		for summaryRows.Next() {
+			var item models.ChequeSummary
+			if err := summaryRows.Scan(&item.View, &item.Count, &item.Amount); err != nil {
+				summaryRows.Close()
+				return err
+			}
+			out.Summary = append(out.Summary, item)
+		}
+		err = summaryRows.Err()
+		summaryRows.Close()
+		if err != nil {
+			return err
+		}
+		if params.View != "" {
+			args = append(args, params.View)
+			base += fmt.Sprintf(" AND ("+chequeViewSQL+")=$%d", len(args))
+		}
+		filter, args := buildListFilter(base, args, []string{"ch.cheque_number", "ch.bank_name", "ch.bank_code", "ch.branch_code", "i.invoice_number", "c.name"}, "ch.status", "", params)
 		var count int
 		if err := tx.QueryRow(ctx, `SELECT count(*),COALESCE(SUM(ch.amount) FILTER(WHERE ch.status IN ('received','deposited','clearing')),0)::text`+chequeJoins+filter, args...).Scan(&count, &out.PendingAmount); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT `+chequeColumns+chequeJoins+filter+` ORDER BY ch.received_date DESC,ch.created_at DESC,ch.id`+paginateClause(len(args)), paginateArgs(args, params)...)
+		order := " ORDER BY ch.received_date DESC,ch.created_at DESC,ch.id"
+		if params.View == "ready" || params.View == "post_dated" {
+			order = " ORDER BY ch.cheque_date ASC,ch.received_date ASC,ch.id"
+		}
+		if params.View == "awaiting_clearance" {
+			order = " ORDER BY ch.deposited_date ASC,ch.id"
+		}
+		if params.View == "awaiting_posting" {
+			order = " ORDER BY ch.updated_at ASC,ch.id"
+		}
+		rows, err := tx.Query(ctx, `SELECT `+chequeColumns+chequeJoins+filter+order+paginateClause(len(args)), paginateArgs(args, params)...)
 		if err != nil {
 			return err
 		}
@@ -84,7 +126,7 @@ func (r *WorkspaceRepository) ReceiveCheque(ctx context.Context, tenant, actor u
 		return nil, err
 	}
 	amount, err := decimal.NewFromString(in.Amount)
-	if err != nil || !amount.IsPositive() || !amount.Round(2).Equal(amount) || in.RequestID == uuid.Nil || in.InvoiceID == uuid.Nil || tenant == uuid.Nil || actor == uuid.Nil || !chequeDateValid(in.ReceivedDate, false) || !chequeDateValid(in.ChequeDate, true) {
+	if !models.ValidChequeRoutingCodes(in.BankCode, in.BranchCode) || err != nil || !amount.IsPositive() || !amount.Round(2).Equal(amount) || in.RequestID == uuid.Nil || in.InvoiceID == uuid.Nil || tenant == uuid.Nil || actor == uuid.Nil || !chequeDateValid(in.ReceivedDate, false) || !chequeDateValid(in.ChequeDate, true) {
 		return nil, models.ErrInvalidInvoice
 	}
 	err = r.db.WithTenantTx(ctx, tenant, func(tx pgx.Tx) error {
@@ -119,7 +161,7 @@ func (r *WorkspaceRepository) ReceiveCheque(ctx context.Context, tenant, actor u
 		if amount.GreaterThan(total.Sub(paid).Sub(reserved)) {
 			return ErrPaymentExceedsBalance
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO cheques(id,tenant_id,invoice_id,customer_id,cheque_number,bank_name,amount,received_date,cheque_date,notes,receipt_payload,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8::date,$9::date,$10,$11,$12)`, in.RequestID, tenant, in.InvoiceID, customer, in.ChequeNumber, in.BankName, amount, in.ReceivedDate, in.ChequeDate, in.Notes, payload, actor); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO cheques(id,tenant_id,invoice_id,customer_id,cheque_number,bank_name,amount,received_date,cheque_date,notes,receipt_payload,created_by,bank_code,branch_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8::date,$9::date,$10,$11,$12,$13,$14)`, in.RequestID, tenant, in.InvoiceID, customer, in.ChequeNumber, in.BankName, amount, in.ReceivedDate, in.ChequeDate, in.Notes, payload, actor, in.BankCode, in.BranchCode); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO cheque_events(tenant_id,cheque_id,request_id,action,event_date,actor_id,payload) VALUES($1,$2,$2,'received',$3::date,$4,$5)`, tenant, in.RequestID, in.ReceivedDate, actor, payload); err != nil {
@@ -133,7 +175,7 @@ func (r *WorkspaceRepository) ReceiveCheque(ctx context.Context, tenant, actor u
 	})
 	return out, mapPGError(err)
 }
-func (r *WorkspaceRepository) ActOnCheque(ctx context.Context, tenant, actor, id uuid.UUID, action string, in models.ChequeActionInput) (*models.Cheque, error) {
+func (r *WorkspaceRepository) ActOnCheque(ctx context.Context, tenant, actor, id uuid.UUID, action string, in models.ChequeActionInput, feature ...bool) (*models.Cheque, error) {
 	if in.RequestID == uuid.Nil || tenant == uuid.Nil || actor == uuid.Nil || !chequeDateValid(in.Date, false) {
 		return nil, chequeError("valid request identity and event date are required")
 	}
@@ -175,7 +217,7 @@ func (r *WorkspaceRepository) ActOnCheque(ctx context.Context, tenant, actor, id
 			return err
 		}
 		var lastDate string
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(to_char(MAX(event_date),'YYYY-MM-DD'),$3) FROM cheque_events WHERE tenant_id=$1 AND cheque_id=$2`, tenant, id, ch.ReceivedDate).Scan(&lastDate); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(to_char(MAX(event_date),'YYYY-MM-DD'),$3) FROM cheque_events WHERE tenant_id=$1 AND cheque_id=$2 AND action NOT IN ('received','corrected','evidence_added')`, tenant, id, ch.ReceivedDate).Scan(&lastDate); err != nil {
 			return err
 		}
 		if in.Date < lastDate {
@@ -205,9 +247,9 @@ func (r *WorkspaceRepository) ActOnCheque(ctx context.Context, tenant, actor, id
 			if ch.Status != "deposited" || in.Date < ch.DepositedDate {
 				return chequeError("only deposited cheques can clear, on or after deposit")
 			}
-			journal, err = createChequeClearanceTx(ctx, tx, tenant, actor, ch, in.Date)
-		case "represent":
-			if ch.Status != "dishonoured" {
+			journal, err = createChequeClearanceTx(ctx, tx, tenant, actor, ch, in.Date, feature...)
+		case "represent", "reopen":
+			if (action == "represent" && ch.Status != "dishonoured") || (action == "reopen" && ch.Status != "cancelled") {
 				return chequeError("only dishonoured cheques can be re-presented")
 			}
 			var total, paid decimal.Decimal
@@ -241,7 +283,7 @@ func (r *WorkspaceRepository) ActOnCheque(ctx context.Context, tenant, actor, id
 				if in.Date < ch.ClearedDate {
 					return chequeError("dishonour cannot precede clearance")
 				}
-				journal, err = reverseChequeClearanceTx(ctx, tx, tenant, actor, ch, in.Date, in.Reason)
+				journal, err = reverseChequeClearanceTx(ctx, tx, tenant, actor, ch, in.Date, in.Reason, feature...)
 			} else {
 				return chequeError("resolve any pending clearance/reversal journal before changing this cheque")
 			}
@@ -278,25 +320,46 @@ func (r *WorkspaceRepository) ListChequeEvents(ctx context.Context, tenant, id u
 		if !exists {
 			return ErrNotFound
 		}
-		filter, args := buildListFilter("tenant_id=$1 AND cheque_id=$2", []any{tenant, id}, []string{"action", "COALESCE(payload->'Input'->>'reason','')"}, "action", "", params)
+		filter, args := buildListFilter("e.tenant_id=$1 AND e.cheque_id=$2", []any{tenant, id}, []string{"action", "COALESCE(payload->'Input'->>'reason','')"}, "action", "", params)
 		var total int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM cheque_events`+filter, args...).Scan(&total); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM cheque_events e`+filter, args...).Scan(&total); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT id,action,to_char(event_date,'YYYY-MM-DD'),COALESCE(payload->'Input'->>'reason',''),actor_id,journal_entry_id FROM cheque_events`+filter+` ORDER BY created_at DESC,id`+paginateClause(len(args)), paginateArgs(args, params)...)
+		rows, err := tx.Query(ctx, `SELECT e.id,action,to_char(event_date,'YYYY-MM-DD'),COALESCE(payload->'Input'->>'reason',''),actor_id,journal_entry_id,COALESCE(u.email,''),e.created_at::text,e.payload->'Before',e.payload->'Input' FROM cheque_events e LEFT JOIN users u ON u.id=e.actor_id`+filter+` ORDER BY e.created_at DESC,e.id`+paginateClause(len(args)), paginateArgs(args, params)...)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var e models.ChequeEvent
-			if err := rows.Scan(&e.ID, &e.Action, &e.Date, &e.Reason, &e.ActorID, &e.JournalID); err != nil {
+			var before, after []byte
+			if err := rows.Scan(&e.ID, &e.Action, &e.Date, &e.Reason, &e.ActorID, &e.JournalID, &e.ActorEmail, &e.RecordedAt, &before, &after); err != nil {
 				return err
+			}
+			if e.Action == "corrected" {
+				if len(before) > 0 {
+					if err := json.Unmarshal(before, &e.Before); err != nil {
+						return err
+					}
+				}
+				if len(after) > 0 {
+					if err := json.Unmarshal(after, &e.After); err != nil {
+						return err
+					}
+				}
 			}
 			out.Events = append(out.Events, e)
 		}
 		out.Pagination = params.Meta(total)
 		return rows.Err()
 	})
+	return out, err
+}
+
+const chequeViewSQL = `CASE WHEN ch.status='received' AND ch.cheque_date>(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Colombo')::date THEN 'post_dated' WHEN ch.status='received' THEN 'ready' WHEN ch.status='deposited' THEN 'awaiting_clearance' WHEN ch.status IN ('clearing','reversal_pending') THEN 'awaiting_posting' WHEN ch.status='dishonoured' THEN 'dishonoured' WHEN ch.status='cleared' THEN 'cleared' ELSE 'cancelled' END`
+
+func (r *WorkspaceRepository) GetCheque(ctx context.Context, tenant, id uuid.UUID) (*models.Cheque, error) {
+	var out *models.Cheque
+	err := r.db.WithTenantTx(ctx, tenant, func(tx pgx.Tx) error { var err error; out, err = chequeTx(ctx, tx, tenant, id, false); return err })
 	return out, err
 }

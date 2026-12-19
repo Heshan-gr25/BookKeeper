@@ -55,8 +55,11 @@ export function CustomSelect({
   const selectedItem = foundIndex >= 0 ? items[foundIndex] : undefined;
 
   useEffect(() => {
+    if (open) setActiveIndex(selectedIndex);
+  }, [open, selectedIndex]);
+
+  useEffect(() => {
     if (!open) return;
-    setActiveIndex(selectedIndex);
 
     function handleOutsideMouseDown(event: MouseEvent) {
       if (
@@ -68,8 +71,10 @@ export function CustomSelect({
     }
 
     function handleKeyDown(event: KeyboardEvent) {
+      if (!containerRef.current?.contains(event.target as Node)) return;
       if (event.key === "Escape") {
         event.preventDefault();
+        event.stopPropagation();
         setOpen(false);
         triggerRef.current?.focus();
         return;
@@ -106,10 +111,10 @@ export function CustomSelect({
     }
 
     document.addEventListener("mousedown", handleOutsideMouseDown);
-    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("keydown", handleKeyDown, true);
     return () => {
       document.removeEventListener("mousedown", handleOutsideMouseDown);
-      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("keydown", handleKeyDown, true);
     };
   }, [open, items, activeIndex, selectedIndex, onChange]);
 
@@ -130,8 +135,11 @@ export function CustomSelect({
         onClick={() => setOpen((prev) => !prev)}
       >
         {icon && <span className="bk-select-icon">{icon}</span>}
-        <span className={`bk-select-value${!selectedItem && placeholder ? " is-placeholder" : ""}`}>
-          {selectedItem?.label ?? (value ? "Selected item (not loaded)" : placeholder || "")}
+        <span
+          className={`bk-select-value${!selectedItem && placeholder ? " is-placeholder" : ""}`}
+        >
+          {selectedItem?.label ??
+            (value ? "Selected item (not loaded)" : placeholder || "")}
         </span>
         <ChevronDown
           size={14}
@@ -175,11 +183,7 @@ export function CustomSelect({
                   </span>
                 )}
               </span>
-              <Check
-                size={14}
-                className="bk-select-check"
-                aria-hidden="true"
-              />
+              <Check size={14} className="bk-select-check" aria-hidden="true" />
             </button>
           );
         })}

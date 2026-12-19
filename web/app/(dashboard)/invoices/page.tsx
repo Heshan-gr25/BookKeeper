@@ -10,7 +10,7 @@ import {
   useSendWorkspaceInvoiceMutation,
   useWorkspaceInvoices,
 } from "@/hooks/use-workspace-queries";
-import { downloadWorkspaceInvoicePDF } from "@/lib/api/workspace";
+import { TransactionVoucherActions } from "@/components/branch/transaction-voucher-actions";
 import type { WorkspaceInvoiceItem } from "@/lib/api/types";
 import { Register } from "@/components/branch/register";
 import { InvoiceCollectionDialog } from "@/components/branch/invoice-collection-dialog";
@@ -214,23 +214,7 @@ export default function InvoicesPage() {
                     Cancel
                   </button>
                 )}
-              <button
-                type="button"
-                onClick={() => {
-                  if (!accessToken) return;
-                  runAction(`Downloaded PDF for ${inv.invoice_number}.`, () =>
-                    downloadWorkspaceInvoicePDF(
-                      accessToken,
-                      inv.id,
-                      inv.invoice_number,
-                    ),
-                  );
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#d6e2dc] px-2.5 py-1 text-xs font-medium text-[#16261e] hover:bg-[#f5f8f6]"
-              >
-                <Download className="h-3 w-3" />
-                PDF
-              </button>
+              <TransactionVoucherActions id={inv.id} reference={inv.invoice_number} kind="invoice" date={inv.invoice_date} />
             </div>
           );
         },
