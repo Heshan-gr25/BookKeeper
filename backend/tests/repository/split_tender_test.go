@@ -144,6 +144,7 @@ func TestSplitTenderCashDayGuard(t *testing.T) {
 
 	// A split containing a cash leg keeps the day locked.
 	cashDB, cashFixture, cashCustomer := collectionFixture(t)
+	requireApprovalForEveryAmount(t, cashDB, cashFixture.tenantID)
 	cashCtx := context.Background()
 	cashInvoice := createCollectionInvoice(t, cashDB, cashFixture, cashCustomer.ID, "100", "credit")
 	cashReceipt := &models.InvoicePaymentRequest{

@@ -116,6 +116,7 @@ func main() {
 	journalHandler := handler.NewJournalHandler(journalSvc)
 	invoiceHandler := handler.NewInvoiceHandler(invoiceSvc)
 	workspaceSvc.SetChequeFeatureChecker(subSvc)
+	workspaceSvc.SetLogoStore(logoStore)
 	workspaceHandler := handler.NewWorkspaceHandler(workspaceSvc)
 	chequeDocs := handler.NewChequeDocumentHandler(service.NewChequeDocumentService(workspaceRepo, storage.NewLocalReceiptStore(filepath.Join(cfg.ReceiptStorageDir, "cheque-evidence"), "/private/")))
 	workspaceLogoService := service.NewWorkspaceLogoService(workspaceRepo, logoStore)

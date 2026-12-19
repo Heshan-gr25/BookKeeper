@@ -130,12 +130,23 @@ func createCollectionInvoice(t *testing.T, db *database.DB, f approvalFixture, c
 	return invoice
 }
 
+// requireApprovalForEveryAmount sets the branch approval threshold to zero so
+// document-backed receipts and clearances wait in the approval queue.
+func requireApprovalForEveryAmount(t *testing.T, db *database.DB, tenantID uuid.UUID) {
+	t.Helper()
+	if _, err := db.Pool.Exec(context.Background(), `INSERT INTO governance_policies(tenant_id, approval_threshold_lkr) VALUES($1, 0)
+		ON CONFLICT (tenant_id) DO UPDATE SET approval_threshold_lkr = 0`, tenantID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func receiptAudit(f approvalFixture, id uuid.UUID) *models.AuditLog {
 	return &models.AuditLog{TenantID: f.tenantID, ActorID: &f.creatorID, ActorRole: string(models.RoleAccountant), ActorEmail: "collector@example.test", EventType: "ACC.JOURNAL_POSTED", ResourceType: "journal_entry", ResourceID: id.String(), Action: "POST", Status: "success"}
 }
 
 func TestInvoiceCollectionsReserveSettleAndCancel(t *testing.T) {
 	db, f, customer := collectionFixture(t)
+	requireApprovalForEveryAmount(t, db, f.tenantID)
 	ctx := context.Background()
 	workspace := repository.NewWorkspaceRepository(db)
 	invoices := repository.NewInvoiceRepository(db)
@@ -189,9 +200,13 @@ func TestInvoiceCollectionsReserveSettleAndCancel(t *testing.T) {
 	if book != "bank" || code != "1010" {
 		t.Fatalf("wrong bank receipt book=%s code=%s", book, code)
 	}
+	if _, err := db.Pool.Exec(ctx, `DELETE FROM governance_policies WHERE tenant_id=$1`, f.tenantID); err != nil {
+		t.Fatal(err)
+	}
 	if posted, err := repository.NewJournalRepository(db).DirectPostDraftIfAllowed(ctx, f.tenantID, pay.JournalEntryID, f.creatorID, receiptAudit(f, pay.JournalEntryID)); err != nil || !posted {
 		t.Fatalf("post receipt: %t %v", posted, err)
 	}
+	requireApprovalForEveryAmount(t, db, f.tenantID)
 	check("40.00", "0", "60.00")
 	history, meta, err := workspace.ListInvoiceCollections(ctx, f.tenantID, invoice.ID, models.PageParams{Limit: 10})
 	if err != nil || meta.Total != 1 || len(history) != 1 {
@@ -242,10 +257,8 @@ func TestInvoiceCollectionsReserveSettleAndCancel(t *testing.T) {
 	if final.JournalState != models.JournalStatePendingApproval {
 		t.Fatalf("counter receipt state=%s", final.JournalState)
 	}
+	// A reviewer who may post approves and posts in one step.
 	if _, err := journalSvc.ApproveJournalEntry(ctx, f.reviewerID, f.tenantID, final.JournalEntryID, "reviewer@example.test", models.RoleBranchAdmin); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := journalSvc.PostJournalEntry(ctx, f.creatorID, f.tenantID, final.JournalEntryID, "collector@example.test", models.RoleBranchAdmin); err != nil {
 		t.Fatal(err)
 	}
 	check("100.00", "0", "0.00")
@@ -379,5 +392,44 @@ func TestConcurrentInvoiceCollectionsCannotOverReserve(t *testing.T) {
 	}
 	if ok != 1 || denied != 1 {
 		t.Fatalf("collection race successes=%d denied=%d", ok, denied)
+	}
+}
+
+// Receipts queued before receipts started posting on their own can be finished by the person who recorded them.
+func TestSubmitterCanApproveQueuedReceiptBelowThreshold(t *testing.T) {
+	db, f, customer := collectionFixture(t)
+	requireApprovalForEveryAmount(t, db, f.tenantID)
+	ctx := context.Background()
+	invoices := repository.NewInvoiceRepository(db)
+	invoice := createCollectionInvoice(t, db, f, customer.ID, "100.00", "credit")
+	date, _ := time.Parse("2006-01-02", invoice.InvoiceDate)
+	pay := &models.InvoicePaymentRequest{InvoiceID: invoice.ID, PaymentDate: date, Amount: decimal.NewFromInt(40), PaymentMethod: "bank_transfer", Reference: "BANK-REF-SELF"}
+	if err := service.NewInvoiceService(invoices, nil).RecordPayment(ctx, f.creatorID, f.tenantID, "collector@example.test", models.RoleAccountant, pay); err != nil {
+		t.Fatal(err)
+	}
+	approvals := service.NewApprovalService(repository.NewApprovalRepository(db))
+	if _, err := approvals.SubmitJournal(ctx, f.creatorID, f.tenantID, pay.JournalEntryID, "collector@example.test", models.RoleAccountant); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := approvals.ApproveJournal(ctx, f.creatorID, f.tenantID, pay.JournalEntryID, "collector@example.test", models.RoleAccountant); !errors.Is(err, service.ErrSelfApproval) {
+		t.Fatalf("above threshold self-approval: %v", err)
+	}
+	if _, err := db.Pool.Exec(ctx, `DELETE FROM governance_policies WHERE tenant_id=$1`, f.tenantID); err != nil {
+		t.Fatal(err)
+	}
+	list, err := repository.NewApprovalRepository(db).List(ctx, f.tenantID, models.ApprovalStatePendingApproval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flagged := false
+	for _, item := range list {
+		flagged = flagged || (item.EntityID == pay.JournalEntryID && item.SelfApprovable)
+	}
+	if !flagged {
+		t.Fatal("queue should flag the receipt as self-approvable")
+	}
+	req, err := approvals.ApproveJournal(ctx, f.creatorID, f.tenantID, pay.JournalEntryID, "collector@example.test", models.RoleAccountant)
+	if err != nil || req.State != models.ApprovalStatePosted {
+		t.Fatalf("submitter approve & post: %v %+v", err, req)
 	}
 }

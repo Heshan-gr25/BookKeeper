@@ -329,6 +329,7 @@ export interface ApprovalRequestItem {
   entity_type: string;
   entity_id: string;
   submitted_by?: string;
+  self_approvable?: boolean;
   state: string;
   summary: string;
   amount_lkr: string;

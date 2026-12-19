@@ -435,7 +435,20 @@ func (r *ApprovalRepository) List(ctx context.Context, tenantID uuid.UUID, state
 			}
 			items = append(items, req)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows.Close()
+		// shortcut: one query per pending row (list is capped at 100); fold into the list query if the queue grows.
+		for _, req := range items {
+			if req.State != models.ApprovalStatePendingApproval || req.EntityType != "journal_entry" {
+				continue
+			}
+			if req.SelfApprovable, err = documentBackedBelowThresholdTx(ctx, tx, tenantID, req.EntityID); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	return items, err
 }
@@ -452,4 +465,35 @@ func (r *ApprovalRepository) FindJournalCreator(ctx context.Context, tenantID, e
 		return uuid.Nil, ErrNotFound
 	}
 	return creatorID, err
+}
+
+// IsDocumentBackedBelowThreshold reports whether a journal is an invoice receipt or cheque
+// clearance/dishonour below the approval threshold: the kind that now posts without a second person.
+func (r *ApprovalRepository) IsDocumentBackedBelowThreshold(ctx context.Context, tenantID, entryID uuid.UUID) (bool, error) {
+	eligible := false
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		eligible, err = documentBackedBelowThresholdTx(ctx, tx, tenantID, entryID)
+		return err
+	})
+	return eligible, err
+}
+
+func documentBackedBelowThresholdTx(ctx context.Context, tx pgx.Tx, tenantID, entryID uuid.UUID) (bool, error) {
+	eligible := false
+	err := tx.QueryRow(ctx, `
+			WITH RECURSIVE chain AS (
+				SELECT id, parent_id, 0 AS depth FROM tenants WHERE id = $1
+				UNION ALL
+				SELECT t.id, t.parent_id, c.depth + 1 FROM tenants t JOIN chain c ON t.id = c.parent_id
+			), threshold AS (
+				SELECT COALESCE((SELECT gp.approval_threshold_lkr FROM chain c
+					JOIN governance_policies gp ON gp.tenant_id = c.id ORDER BY c.depth LIMIT 1), 1000000) AS amount
+			)
+			SELECT (EXISTS(SELECT 1 FROM invoice_payment_requests WHERE tenant_id = $1 AND journal_entry_id = $2 AND status = 'pending')
+			        OR EXISTS(SELECT 1 FROM cheques WHERE tenant_id = $1 AND reversal_journal_id = $2))
+			   AND COALESCE((SELECT SUM(amount) FROM journal_line_items
+					WHERE tenant_id = $1 AND journal_entry_id = $2 AND debit_credit = 'debit'), 0) < (SELECT amount FROM threshold)`,
+		tenantID, entryID).Scan(&eligible)
+	return eligible, err
 }

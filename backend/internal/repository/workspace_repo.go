@@ -1106,13 +1106,13 @@ func (r *WorkspaceRepository) GetInvoicePDFData(
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `
 			SELECT i.id, i.invoice_number, c.name, to_char(i.invoice_date,'YYYY-MM-DD'), to_char(i.due_date,'YYYY-MM-DD'),
-			       i.status, i.subtotal::text, i.tax_amount::text, i.total_amount::text, i.paid_amount::text, (i.total_amount - i.paid_amount)::text, i.discount_amount::text
+			       i.status, i.subtotal::text, i.tax_amount::text, i.total_amount::text, i.paid_amount::text, (i.total_amount - i.paid_amount)::text, i.discount_amount::text, i.invoice_type
 			FROM invoices i
 			JOIN customers c ON c.id = i.customer_id
 			WHERE i.id = $1 AND i.tenant_id = $2`,
 			invoiceID, tenantID,
 		).Scan(&inv.ID, &inv.InvoiceNumber, &inv.CustomerName, &inv.InvoiceDate, &inv.DueDate,
-			&inv.Status, &subtotal, &taxAmount, &inv.TotalAmount, &inv.PaidAmount, &inv.Outstanding, &inv.DiscountAmount); err != nil {
+			&inv.Status, &subtotal, &taxAmount, &inv.TotalAmount, &inv.PaidAmount, &inv.Outstanding, &inv.DiscountAmount, &inv.InvoiceType); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrNotFound
 			}
@@ -1143,6 +1143,18 @@ func (r *WorkspaceRepository) GetInvoicePDFData(
 		return rows.Err()
 	})
 	return inv, subtotal, taxAmount, lines, err
+}
+
+// GetDocumentIssuer returns the company and branch identity (and logo key) printed on documents.
+func (r *WorkspaceRepository) GetDocumentIssuer(
+	ctx context.Context,
+	tenantID uuid.UUID,
+) (models.VoucherIdentity, models.VoucherIdentity, string, error) {
+	var doc models.VoucherDocument
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		return loadVoucherIdentity(ctx, tx, tenantID, &doc)
+	})
+	return doc.Company, doc.Branch, doc.LogoKey, err
 }
 
 // QueryPostedAccountBalances aggregates posted journal lines per account over an optional date range.

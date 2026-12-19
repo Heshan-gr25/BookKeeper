@@ -1,16 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { canEnterInvoices } from "@/features/workspace/invoice-access";
-import { Download, Plus } from "lucide-react";
+import { canEnterInvoices, invoiceOverdueDays } from "@/features/workspace/invoice-access";
+import { Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import {
   useCancelWorkspaceInvoiceMutation,
+  useFinancialOverview,
   useSendWorkspaceInvoiceMutation,
   useWorkspaceInvoices,
 } from "@/hooks/use-workspace-queries";
 import { TransactionVoucherActions } from "@/components/branch/transaction-voucher-actions";
+import { RowActionsMenu, type RowAction } from "@/components/branch/row-actions-menu";
+import { colomboBusinessDate } from "@/lib/cash-opening";
 import type { WorkspaceInvoiceItem } from "@/lib/api/types";
 import { Register } from "@/components/branch/register";
 import { InvoiceCollectionDialog } from "@/components/branch/invoice-collection-dialog";
@@ -27,8 +30,11 @@ import { financialValue } from "@/features/workspace/branch-books";
 
 const PAGE_SIZE = 25;
 
+/** Sub-line amounts drop the currency prefix the main figure already shows. */
+const amountOnly = (value: string) => financialValue(value).replace(/^LKR\s*/, "");
+
 export default function InvoicesPage() {
-  const { accessToken, user } = useWorkspaceSession();
+  const { accessToken, user, tenant } = useWorkspaceSession();
   const perms = user?.permissions ?? [];
   const canWrite = canEnterInvoices(perms);
   const canPay = canWrite;
@@ -48,6 +54,9 @@ export default function InvoicesPage() {
     search: search || undefined,
     status: statusFilter || undefined,
   });
+
+  const overview = useFinancialOverview(accessToken, tenant?.id ?? user?.tenant_id);
+  const today = colomboBusinessDate();
 
   const sendMutation = useSendWorkspaceInvoiceMutation(accessToken);
   const cancelMutation = useCancelWorkspaceInvoiceMutation(accessToken);
@@ -71,156 +80,195 @@ export default function InvoicesPage() {
     () => [
       {
         accessorKey: "invoice_number",
-        header: "Invoice #",
+        header: "Invoice",
         cell: ({ row }) => (
           <Link
             href={`/journals?search=${encodeURIComponent(row.original.invoice_number)}`}
             aria-label={`Find journals for invoice ${row.original.invoice_number}`}
-            className="font-mono text-xs font-semibold text-[#07865e] hover:underline"
+            className="whitespace-nowrap font-semibold text-[#07865e] [overflow-wrap:normal] hover:underline"
           >
             {row.original.invoice_number}
           </Link>
         ),
       },
-      { accessorKey: "customer_name", header: "Customer" },
       {
-        accessorKey: "invoice_type",
-        header: "Terms",
-        cell: ({ row }) =>
-          row.original.invoice_type === "cash" ? "Due now" : "Credit",
+        accessorKey: "customer_name",
+        header: "Customer",
+        cell: ({ row }) => (
+          <div className="min-w-32">
+            <span className="block font-medium text-[#16261e]">
+              {row.original.customer_name || "Unknown customer"}
+            </span>
+            <span className="block text-xs text-[#6b7c73]">
+              {row.original.invoice_type === "cash" ? "Due now" : "Credit"}
+            </span>
+          </div>
+        ),
       },
       {
-        accessorKey: "pending_amount",
-        header: "Pending collections",
-        align: "right",
-        cell: ({ row }) => financialValue(row.original.pending_amount ?? "0"),
+        accessorKey: "invoice_date",
+        header: "Issued",
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap">{row.original.invoice_date}</span>
+        ),
       },
-      {
-        accessorKey: "pending_cheque_amount",
-        header: "Cheques pending",
-        align: "right",
-        cell: ({ row }) =>
-          financialValue(row.original.pending_cheque_amount ?? "0"),
-      },
-      {
-        accessorKey: "discount_amount",
-        header: "Discount",
-        align: "right",
-        cell: ({ row }) => financialValue(row.original.discount_amount ?? "0"),
-      },
-      { accessorKey: "invoice_date", header: "Invoice date" },
       {
         accessorKey: "due_date",
-        header: "Due date",
-        cell: ({ row }) => row.original.due_date || "Unavailable",
+        header: "Due",
+        cell: ({ row }) => {
+          const late = invoiceOverdueDays(row.original.status, row.original.due_date, today);
+          return (
+            <div className="whitespace-nowrap">
+              <span className="block">{row.original.due_date || "Unavailable"}</span>
+              {late > 0 && (
+                <span className="block text-xs font-semibold text-[#a32035]">
+                  {late} {late === 1 ? "day" : "days"} overdue
+                </span>
+              )}
+            </div>
+          );
+        },
       },
       {
         accessorKey: "total_amount",
         align: "right",
         header: "Total",
-        cell: ({ row }) => (
-          <span className="font-mono text-xs">
-            {financialValue(row.original.total_amount)}
-          </span>
-        ),
+        cell: ({ row }) => {
+          const discount = row.original.discount_amount ?? "0";
+          return (
+            <div className="tabular-nums">
+              <span className="block">{financialValue(row.original.total_amount)}</span>
+              {Number(discount) > 0 && (
+                <span className="block text-xs text-[#6b7c73]">
+                  incl. {amountOnly(discount)} discount
+                </span>
+              )}
+            </div>
+          );
+        },
       },
       {
         accessorKey: "paid_amount",
         header: "Paid",
         align: "right",
         cell: ({ row }) => (
-          <span className="font-mono text-xs">
-            {financialValue(row.original.paid_amount)}
-          </span>
+          <span className="tabular-nums">{financialValue(row.original.paid_amount)}</span>
         ),
       },
       {
         accessorKey: "outstanding",
         align: "right",
         header: "Outstanding",
-        cell: ({ row }) => (
-          <span className="font-mono text-xs">
-            {financialValue(row.original.outstanding)}
-          </span>
-        ),
+        cell: ({ row }) => {
+          const inv = row.original;
+          const pending = inv.pending_amount ?? "0";
+          const cheques = inv.pending_cheque_amount ?? "0";
+          const open = inv.status !== "cancelled" && Number(inv.outstanding) > 0;
+          return (
+            <div className="tabular-nums">
+              <span className={"block " + (open ? "font-semibold text-[#16261e]" : "text-[#6b7c73]")}>
+                {financialValue(inv.outstanding)}
+              </span>
+              {Number(cheques) > 0 && (
+                <span className="block text-xs text-[#b45309]">
+                  {amountOnly(cheques)} in cheques
+                </span>
+              )}
+              {Number(pending) > 0 && (
+                <span className="block text-xs text-[#b45309]">
+                  {amountOnly(pending)} pending
+                </span>
+              )}
+            </div>
+          );
+        },
       },
       {
         accessorKey: "status",
         header: "Status",
-        cell: ({ row }) => (
-          <>
-            <StatusBadge status={row.original.status} />
-            {row.original.status === "partial" && (
-              <span className="block text-xs">Partially paid</span>
-            )}
-          </>
-        ),
+        cell: ({ row }) => <StatusBadge status={row.original.status} />,
       },
       {
         id: "actions",
         header: "Actions",
         cell: ({ row }) => {
           const inv = row.original;
+          const more: RowAction[] = [];
+          if (inv.status === "draft" && canWrite)
+            more.push({
+              label: "Mark as sent",
+              disabled: busy,
+              onSelect: () =>
+                void runAction(`Invoice ${inv.invoice_number} marked as sent.`, () =>
+                  sendMutation.mutateAsync(inv.id),
+                ),
+            });
+          if ((inv.status === "draft" || inv.status === "sent") && canWrite)
+            more.push({
+              label: "Cancel invoice",
+              danger: true,
+              disabled: busy,
+              onSelect: () => {
+                if (
+                  !window.confirm(
+                    `Cancel invoice ${inv.invoice_number} for ${inv.customer_name}? This cannot be undone.`,
+                  )
+                )
+                  return;
+                void runAction(`Invoice ${inv.invoice_number} cancelled.`, () =>
+                  cancelMutation.mutateAsync(inv.id),
+                );
+              },
+            });
+          const primary =
+            "inline-flex h-8 items-center whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-colors disabled:opacity-50 [overflow-wrap:normal]";
           return (
-            <div className="flex flex-wrap gap-1.5">
-              {inv.status === "draft" && canWrite && (
-                <Link
-                  className="rounded-lg bg-[#07865e] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#056b4b]"
-                  href={`/invoices/${encodeURIComponent(inv.invoice_number)}/payment`}
-                >
-                  Continue to payment
-                </Link>
-              )}
-              {inv.status === "draft" && canWrite && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() =>
-                    runAction(
-                      `Invoice ${inv.invoice_number} marked as sent.`,
-                      () => sendMutation.mutateAsync(inv.id),
-                    )
-                  }
-                  className="rounded-lg border border-[#d6e2dc] px-2.5 py-1 text-xs font-medium text-[#16261e] hover:bg-[#f5f8f6] disabled:opacity-50"
-                >
-                  Send
-                </button>
-              )}
-              {inv.status !== "draft" && (
+            <div className="flex items-center gap-1">
+              {inv.status === "draft" ? (
+                canWrite && (
+                  <Link
+                    className={primary + " bg-[#07865e] text-white hover:bg-[#056b4b]"}
+                    href={`/invoices/${encodeURIComponent(inv.invoice_number)}/payment`}
+                  >
+                    Continue to payment
+                  </Link>
+                )
+              ) : canPay && (inv.status === "sent" || inv.status === "partial") ? (
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => setPaymentInvoice(inv)}
-                  className="rounded-lg bg-[#16261e] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#243b30] disabled:opacity-50"
+                  className={primary + " bg-[#16261e] text-white hover:bg-[#243b30]"}
                 >
-                  {canPay && (inv.status === "sent" || inv.status === "partial")
-                    ? "Record payment"
-                    : "View payments"}
+                  Record payment
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setPaymentInvoice(inv)}
+                  className={primary + " border border-[#d6e2dc] text-[#16261e] hover:bg-[#f5f8f6]"}
+                >
+                  Payments
                 </button>
               )}
-              {(inv.status === "draft" || inv.status === "sent") &&
-                canWrite && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() =>
-                      runAction(
-                        `Invoice ${inv.invoice_number} cancelled.`,
-                        () => cancelMutation.mutateAsync(inv.id),
-                      )
-                    }
-                    className="rounded-lg border border-[#f3c6cc] px-2.5 py-1 text-xs font-medium text-[#a32035] hover:bg-[#fdf2f4] disabled:opacity-50"
-                  >
-                    Cancel
-                  </button>
-                )}
-              <TransactionVoucherActions id={inv.id} reference={inv.invoice_number} kind="invoice" date={inv.invoice_date} />
+              <TransactionVoucherActions
+                compact
+                id={inv.id}
+                reference={inv.invoice_number}
+                kind="invoice"
+                date={inv.invoice_date}
+              />
+              <RowActionsMenu
+                label={`More actions for invoice ${inv.invoice_number}`}
+                actions={more}
+              />
             </div>
           );
         },
       },
     ],
-    [accessToken, busy, canPay, canWrite],
+    [accessToken, busy, canPay, canWrite, today],
   );
 
   const pagination = query.data?.pagination;
@@ -253,7 +301,39 @@ export default function InvoicesPage() {
           {feedback.text}
         </Card>
       )}
-      {busy && <p role="status">Updating invoice…</p>}{" "}
+      {busy && (
+        <p role="status" className="text-xs text-[#6b7c73]">
+          Updating invoice…
+        </p>
+      )}
+      {overview.data && (
+        <section aria-label="Invoice totals" className="space-y-2">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {[
+              { label: "Billed", value: overview.data.total_billed, note: `${overview.data.invoice_count} issued ${overview.data.invoice_count === 1 ? "invoice" : "invoices"}` },
+              { label: "Collected", value: overview.data.total_paid },
+              { label: "Outstanding", value: overview.data.outstanding, strong: true },
+              { label: "Cheques pending", value: overview.data.pending_cheques },
+            ].map((stat) => (
+              <Card key={stat.label} className="min-w-0 py-4">
+                <p className="text-xs font-semibold text-[#6b7c73]">{stat.label}</p>
+                <p
+                  className={
+                    "mt-1 text-lg font-semibold tabular-nums " +
+                    (stat.strong ? "text-[#a32035]" : "text-[#16261e]")
+                  }
+                >
+                  {financialValue(stat.value)}
+                </p>
+                {stat.note && <p className="mt-0.5 text-xs text-[#6b7c73]">{stat.note}</p>}
+              </Card>
+            ))}
+          </div>
+          <p className="text-xs text-[#6b7c73]">
+            Totals cover all issued invoices for this branch. Drafts and cancelled invoices are excluded.
+          </p>
+        </section>
+      )}
       <Card className="min-w-0">
         <Register
           label="invoices"
