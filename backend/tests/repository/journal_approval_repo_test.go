@@ -45,18 +45,19 @@ func TestJournalApprovalRepositoryKeepsConcurrentTransitionsConsistent(t *testin
 	if err != nil {
 		t.Fatalf("find submitted approval: %v", err)
 	}
+	// Business owners approve without posting rights, so the entry stops at "approved".
 	results := make(chan error, 2)
 	var wait sync.WaitGroup
 	wait.Add(2)
 	go func() {
 		defer wait.Done()
-		_, err := approvalService.Approve(ctx, fixture.reviewerID, fixture.tenantID, "reviewer@example.test", models.RoleBranchAdmin, request.ID)
+		_, err := approvalService.Approve(ctx, fixture.reviewerID, fixture.tenantID, "reviewer@example.test", models.RoleBusinessOwner, request.ID)
 		results <- err
 	}()
 	go func() {
 		defer wait.Done()
 		_, err := journalService.ApproveJournalEntry(
-			ctx, fixture.reviewerID, fixture.tenantID, fixture.entry.ID, "reviewer@example.test", models.RoleBranchAdmin,
+			ctx, fixture.reviewerID, fixture.tenantID, fixture.entry.ID, "reviewer@example.test", models.RoleBusinessOwner,
 		)
 		results <- err
 	}()

@@ -178,21 +178,38 @@ func settleChequeJournalTx(ctx context.Context, tx pgx.Tx, tenant, id uuid.UUID,
 
 var ErrChequeApprovalPlanConflict = fmt.Errorf("%w: cheque approval is required, but your subscription does not include the approval workflow. Receipt and deposit remain available. Ask an administrator to resolve the subscription/governance conflict before clearance or reversal", ErrFinancialOperation)
 
+// Clearance and dishonour are confirmed by the bank and recorded by someone with bank
+// reconciliation or journal rights, so they post at once below the amount threshold.
 func finishChequeJournalTx(ctx context.Context, tx pgx.Tx, tenant, id, actor uuid.UUID, feature ...bool) error {
-	if len(feature) == 0 || feature[0] {
-		return finishBillJournalTx(ctx, tx, tenant, id, actor)
+	approvalAvailable := len(feature) == 0 || feature[0]
+	posted, err := postBackedJournalTx(ctx, tx, tenant, id, actor, postRules{skipBranchApproval: true, skipChequeRule: true})
+	if err != nil || posted {
+		return err
 	}
+	if !approvalAvailable {
+		return ErrChequeApprovalPlanConflict
+	}
+	return submitBackedJournalTx(ctx, tx, tenant, id, actor)
+}
+
+// postBackedJournalTx posts a document-backed draft when the rules allow; it reports false when approval is needed.
+func postBackedJournalTx(ctx context.Context, tx pgx.Tx, tenant, id, actor uuid.UUID, rules postRules) (bool, error) {
 	audit := billAudit(ctx, tenant, actor)
 	audit.Action = "POST"
 	audit.EventType = "JOURNAL.POST"
 	audit.ResourceID = id.String()
 	posted := false
-	err := directPostDraftTx(ctx, tx, tenant, id, actor, audit, &posted)
+	err := directPostDraftRulesTx(ctx, tx, tenant, id, actor, audit, &posted, rules)
 	if err != nil && !errors.Is(err, ErrJournalApprovalRequired) {
-		return err
+		return false, err
 	}
-	if !posted {
-		return ErrChequeApprovalPlanConflict
-	}
-	return nil
+	return posted, nil
+}
+
+func submitBackedJournalTx(ctx context.Context, tx pgx.Tx, tenant, id, actor uuid.UUID) error {
+	audit := billAudit(ctx, tenant, actor)
+	audit.Action = "SUBMIT"
+	audit.EventType = "JOURNAL.SUBMIT"
+	audit.ResourceID = id.String()
+	return submitJournalApprovalTx(ctx, tx, tenant, id, actor, &models.ApprovalRequest{}, audit)
 }

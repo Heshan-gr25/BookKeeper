@@ -266,18 +266,33 @@ func (r *JournalRepository) DirectPostDraftIfAllowed(
 
 var ErrJournalApprovalRequired = errors.New("journal approval required")
 
+// postRules relaxes direct-post controls for system entries already backed by a source document.
+// Amount thresholds, petty cash caps, outgoing limits and period locks always apply.
+type postRules struct {
+	// skipBranchApproval ignores the branch "approve every journal" toggle.
+	skipBranchApproval bool
+	// skipChequeRule ignores the cheque keyword rule (for bank-confirmed clearance/dishonour).
+	skipChequeRule bool
+}
+
 // Reuse direct-post controls inside an existing atomic tenant transaction.
 func directPostDraftTx(ctx context.Context, tx pgx.Tx, tenantID, entryID, actorID uuid.UUID, audit *models.AuditLog, posted *bool) error {
-	var requireApproval bool = false
-	err := tx.QueryRow(ctx, `
+	return directPostDraftRulesTx(ctx, tx, tenantID, entryID, actorID, audit, posted, postRules{})
+}
+
+func directPostDraftRulesTx(ctx context.Context, tx pgx.Tx, tenantID, entryID, actorID uuid.UUID, audit *models.AuditLog, posted *bool, rules postRules) error {
+	if !rules.skipBranchApproval {
+		var requireApproval bool
+		err := tx.QueryRow(ctx, `
 			SELECT require_journal_approval FROM branch_workflow_settings WHERE tenant_id = $1`,
-		tenantID,
-	).Scan(&requireApproval)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return err
-	}
-	if requireApproval {
-		return nil
+			tenantID,
+		).Scan(&requireApproval)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if requireApproval {
+			return nil
+		}
 	}
 
 	// Resolve effective governance policy (Branch -> Business -> Firm -> Default LKR 1,000,000).
@@ -327,12 +342,12 @@ func directPostDraftTx(ctx context.Context, tx pgx.Tx, tenantID, entryID, actorI
 		return errors.New("accounting period is locked on or before " + lockDate)
 	}
 	if totalDebits.GreaterThanOrEqual(threshold) {
-		return fmt.Errorf("%w: entries at or above the approval threshold (LKR 1,000,000+) must go through the approval workflow", ErrJournalApprovalRequired)
+		return fmt.Errorf("%w: entries at or above the approval threshold (LKR %s) must go through the approval workflow", ErrJournalApprovalRequired, threshold.StringFixed(2))
 	}
 	if bookType == "petty_cash" && totalDebits.GreaterThan(pettyCashCap) {
 		return fmt.Errorf("%w: petty cash voucher exceeds the branch imprest cap and must go through the approval workflow", ErrJournalApprovalRequired)
 	}
-	if requireCheque && (containsAny(refDesc, "cheque", "chq", "check")) {
+	if requireCheque && !rules.skipChequeRule && (containsAny(refDesc, "cheque", "chq", "check")) {
 		return fmt.Errorf("%w: cheque entries must go through the approval workflow", ErrJournalApprovalRequired)
 	}
 	if requireOutgoing && hasOutgoing && totalDebits.GreaterThanOrEqual(outgoingThreshold) {

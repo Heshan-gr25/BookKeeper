@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
@@ -108,8 +109,30 @@ func (s *ApprovalService) Approve(
 	actorEmail, actorRole string,
 	approvalID uuid.UUID,
 ) (*models.ApprovalRequest, error) {
-	return s.transition(ctx, actorID, tenantID, approvalID, uuid.Nil, false, actorEmail, actorRole,
+	req, err := s.transition(ctx, actorID, tenantID, approvalID, uuid.Nil, false, actorEmail, actorRole,
 		models.ApprovalStateApproved, "")
+	return s.postAfterApproval(ctx, actorID, tenantID, uuid.Nil, false, actorEmail, actorRole, req, err)
+}
+
+// postAfterApproval saves a second click: an approver who may also post sends the entry
+// straight to the ledger. Segregation of duties is the submitter/approver split, already enforced.
+func (s *ApprovalService) postAfterApproval(
+	ctx context.Context,
+	actorID, tenantID, entryID uuid.UUID,
+	byEntry bool,
+	actorEmail, actorRole string,
+	approved *models.ApprovalRequest,
+	err error,
+) (*models.ApprovalRequest, error) {
+	if err != nil || approved == nil || !middleware.ContextHasPermission(ctx, actorRole, models.PermJournalPost) {
+		return approved, err
+	}
+	posted, postErr := s.transition(ctx, actorID, tenantID, approved.ID, entryID, byEntry, actorEmail, actorRole,
+		models.ApprovalStatePosted, "")
+	if postErr != nil {
+		return approved, fmt.Errorf("approved, but not posted yet: %w", postErr)
+	}
+	return posted, nil
 }
 
 func (s *ApprovalService) Reject(
@@ -162,8 +185,9 @@ func (s *ApprovalService) ApproveJournal(
 	actorID, tenantID, entryID uuid.UUID,
 	actorEmail, actorRole string,
 ) (*models.ApprovalRequest, error) {
-	return s.transition(ctx, actorID, tenantID, uuid.Nil, entryID, true, actorEmail, actorRole,
+	req, err := s.transition(ctx, actorID, tenantID, uuid.Nil, entryID, true, actorEmail, actorRole,
 		models.ApprovalStateApproved, "")
+	return s.postAfterApproval(ctx, actorID, tenantID, entryID, true, actorEmail, actorRole, req, err)
 }
 
 func (s *ApprovalService) PostJournal(
@@ -221,7 +245,7 @@ func (s *ApprovalService) transition(
 	if current.EntityType != "journal_entry" {
 		return nil, ErrUnsupportedApprovalEntity
 	}
-	selfApprovedSolo := false
+	selfApprovedSolo, selfApprovedBacked := false, false
 	if newState == models.ApprovalStateApproved &&
 		current.SubmittedBy == actorID && actorRole != models.RoleFirmAdmin && actorRole != models.RoleProductOwner {
 		allowSolo := false
@@ -235,9 +259,20 @@ func (s *ApprovalService) transition(
 				}
 			}
 		}
+		// Receipts and cheque clearances below the limit now post on their own; entries
+		// queued before that change can be finished by whoever recorded them.
+		documentBacked := false
 		if !allowSolo {
+			if checker, ok := s.repo.(interface {
+				IsDocumentBackedBelowThreshold(context.Context, uuid.UUID, uuid.UUID) (bool, error)
+			}); ok {
+				documentBacked, _ = checker.IsDocumentBackedBelowThreshold(ctx, tenantID, current.EntityID)
+			}
+		}
+		if !allowSolo && !documentBacked {
 			return nil, ErrSelfApproval
 		}
+		selfApprovedBacked = documentBacked
 	}
 	if !models.CanTransitionApproval(current.State, newState) {
 		return nil, ErrInvalidTransition
@@ -250,6 +285,9 @@ func (s *ApprovalService) transition(
 	audit.Metadata["to_state"] = newState
 	if selfApprovedSolo {
 		audit.Metadata["self_approved_solo_branch"] = true
+	}
+	if selfApprovedBacked {
+		audit.Metadata["self_approved_document_backed"] = true
 	}
 	if rejectionReason != "" {
 		audit.Metadata["reason"] = rejectionReason

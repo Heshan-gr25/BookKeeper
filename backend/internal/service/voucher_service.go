@@ -98,20 +98,25 @@ func (s *VoucherService) GenerateAuthorizedPDF(ctx context.Context, tenantID, jo
 }
 
 func (s *VoucherService) readLogo(ctx context.Context, key string) ([]byte, error) {
-	file, err := s.store.Open(ctx, key)
+	return readStoredLogo(ctx, s.store, key)
+}
+
+// readStoredLogo loads a workspace logo with a size cap; shared by voucher and invoice PDFs.
+func readStoredLogo(ctx context.Context, store storage.ReceiptStore, key string) ([]byte, error) {
+	file, err := store.Open(ctx, key)
 	if err != nil {
-		return nil, fmt.Errorf("open voucher logo: %w", err)
+		return nil, fmt.Errorf("open logo: %w", err)
 	}
 	data, readErr := io.ReadAll(io.LimitReader(file, maxVoucherLogoBytes+1))
 	closeErr := file.Close()
 	if readErr != nil {
-		return nil, fmt.Errorf("read voucher logo: %w", readErr)
+		return nil, fmt.Errorf("read logo: %w", readErr)
 	}
 	if closeErr != nil {
-		return nil, fmt.Errorf("close voucher logo: %w", closeErr)
+		return nil, fmt.Errorf("close logo: %w", closeErr)
 	}
 	if len(data) > maxVoucherLogoBytes {
-		return nil, errors.New("stored voucher logo exceeds the maximum supported size")
+		return nil, errors.New("stored logo exceeds the maximum supported size")
 	}
 	return data, nil
 }

@@ -22,6 +22,7 @@ import (
 
 func TestChequeReceivableLifecycle(t *testing.T) {
 	db, f, customer := collectionFixture(t)
+	requireApprovalForEveryAmount(t, db, f.tenantID)
 	ctx := context.Background()
 	r := repository.NewWorkspaceRepository(db)
 	inv := createCollectionInvoice(t, db, f, customer.ID, "100", "credit")
@@ -221,6 +222,7 @@ func TestChequeConcurrentReservationAndPostDate(t *testing.T) {
 
 func TestChequeCancelClearanceAndRuntimeIsolation(t *testing.T) {
 	db, f, c := collectionFixture(t)
+	requireApprovalForEveryAmount(t, db, f.tenantID)
 	ctx := context.Background()
 	r := repository.NewWorkspaceRepository(db)
 	inv := createCollectionInvoice(t, db, f, c.ID, "100", "credit")
@@ -298,6 +300,7 @@ func TestChequeCancelClearanceAndRuntimeIsolation(t *testing.T) {
 
 func TestChequeOperationsCorrectionsPlanGuardAndEvidence(t *testing.T) {
 	db, f, customer := collectionFixture(t)
+	requireApprovalForEveryAmount(t, db, f.tenantID)
 	ctx := context.Background()
 	repo := repository.NewWorkspaceRepository(db)
 	invoice := createCollectionInvoice(t, db, f, customer.ID, "100", "credit")
@@ -534,4 +537,47 @@ func TestCollectibleInvoicesExcludeFullyReservedCheques(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(1, "40")
+}
+
+func TestChequeClearancePostsWithoutSecondApprovalBelowThreshold(t *testing.T) {
+	db, f, customer := collectionFixture(t)
+	ctx := context.Background()
+	r := repository.NewWorkspaceRepository(db)
+	inv := createCollectionInvoice(t, db, f, customer.ID, "100", "credit")
+	date := models.ColomboBusinessDate(time.Now())
+	// Branch asks for approval on every journal: clearance is bank-confirmed, so it still posts.
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO branch_workflow_settings(tenant_id, require_journal_approval) VALUES($1, true)
+		ON CONFLICT (tenant_id) DO UPDATE SET require_journal_approval = true`, f.tenantID); err != nil {
+		t.Fatal(err)
+	}
+	var bank uuid.UUID
+	if err := db.Pool.QueryRow(ctx, `SELECT id FROM accounts WHERE tenant_id=$1 AND book_purpose='bank'`, f.tenantID).Scan(&bank); err != nil {
+		t.Fatal(err)
+	}
+	ch, err := r.ReceiveCheque(ctx, f.tenantID, f.creatorID, models.ReceiveChequeInput{RequestID: uuid.New(), InvoiceID: inv.ID, ChequeNumber: "DIRECT-1", BankName: "Bank", Amount: "60.00", ReceivedDate: date, ChequeDate: date})
+	if err != nil {
+		t.Fatal(err)
+	}
+	act := func(action string, feature bool) *models.Cheque {
+		t.Helper()
+		row, err := r.ActOnCheque(ctx, f.tenantID, f.creatorID, ch.ID, action, models.ChequeActionInput{RequestID: uuid.New(), Date: date, BankAccountID: bank, Reason: "Returned unpaid"}, feature)
+		if err != nil {
+			t.Fatalf("%s: %v", action, err)
+		}
+		return row
+	}
+	act("deposit", true)
+	// Without the approval workflow on the plan, small clearances still work.
+	ch = act("clear", false)
+	if ch.Status != "cleared" || ch.JournalState != "posted" {
+		t.Fatalf("clearance waited for approval: %+v", ch)
+	}
+	rows, _, err := r.ListInvoices(ctx, f.tenantID, models.PageParams{Limit: 10, InvoiceID: inv.ID.String()})
+	if err != nil || len(rows) != 1 || rows[0].PaidAmount != "60.00" {
+		t.Fatalf("invoice not settled by clearance %+v %v", rows, err)
+	}
+	ch = act("dishonour", true)
+	if ch.Status != "dishonoured" {
+		t.Fatalf("dishonour reversal waited for approval: %+v", ch)
+	}
 }

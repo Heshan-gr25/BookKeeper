@@ -136,10 +136,11 @@ func TestReceiptReversalRestoresInvoiceBalance(t *testing.T) {
 	if err := service.NewInvoiceService(invoices, nil).RecordPayment(ctx, f.creatorID, f.tenantID, "payer@example.test", models.RoleAccountant, pay); err != nil {
 		t.Fatal(err)
 	}
-	journals := repository.NewJournalRepository(db)
-	if posted, err := journals.DirectPostDraftIfAllowed(ctx, f.tenantID, pay.JournalEntryID, f.creatorID, receiptAudit(f, pay.JournalEntryID)); err != nil || !posted {
-		t.Fatalf("post %v %v", posted, err)
+	// Invoice-backed receipts below the approval threshold post without waiting for a reviewer.
+	if pay.JournalState != models.JournalStatePosted {
+		t.Fatalf("receipt journal state = %q, want posted", pay.JournalState)
 	}
+	journals := repository.NewJournalRepository(db)
 	reversal, err := service.NewJournalService(journals, nil).ReverseJournalEntry(ctx, f.creatorID, f.tenantID, pay.JournalEntryID, "payer@example.test", models.RoleAccountant)
 	if err != nil {
 		t.Fatal(err)

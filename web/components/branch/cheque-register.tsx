@@ -365,10 +365,10 @@ export function ChequeRegister({ invoiceID = "" }: { invoiceID?: string }) {
       {!access.canUseApprovalWorkflow && (
         <Card>
           <p className="text-sm">
-            If governance requires cheque approval, clearance and
-            posted-clearance reversal are blocked until an administrator
-            resolves the plan/approval conflict. Receipt and deposit remain
-            available.
+            Clearances and dishonours at or above the branch approval
+            threshold need the approval workflow, which your plan does not
+            include. Smaller amounts post straight away. Receipt and deposit
+            remain available.
           </p>
         </Card>
       )}
@@ -604,7 +604,7 @@ export function ChequeRegister({ invoiceID = "" }: { invoiceID?: string }) {
           >
             <p className="text-xs leading-5 text-[#61756a]">
               {selected.action === "clear"
-                ? "Confirm only after funds clear at the bank. A linked journal follows the approval and posting workflow."
+                ? "Confirm only after funds clear at the bank. The clearance posts to the ledger straight away; only amounts at or above the branch approval threshold go to the approval queue."
                 : selected.action === "dishonour" &&
                     selected.cheque.status === "cleared"
                   ? "A linked reversal will restore receivables when posted. The original journal remains unchanged."

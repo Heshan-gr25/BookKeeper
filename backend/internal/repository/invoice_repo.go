@@ -275,7 +275,14 @@ func (r *InvoiceRepository) CreatePaymentRequest(ctx context.Context, payment *m
 				return err
 			}
 		}
-		if autoSubmit {
+		// The invoice backs the receipt, so it posts at once below the amount threshold.
+		posted, err := postBackedJournalTx(ctx, tx, payment.TenantID, journalID, payment.CreatedBy, postRules{skipBranchApproval: true})
+		if err != nil {
+			return err
+		}
+		if posted {
+			payment.JournalState = models.JournalStatePosted
+		} else if autoSubmit {
 			submitAudit := &models.AuditLog{
 				TenantID: payment.TenantID, ActorID: &payment.CreatedBy, ActorEmail: audit.ActorEmail, ActorRole: audit.ActorRole,
 				EventType: "ACC.JOURNAL_SUBMITTED", ResourceType: "journal_entry", Action: "SUBMIT", Status: "success",

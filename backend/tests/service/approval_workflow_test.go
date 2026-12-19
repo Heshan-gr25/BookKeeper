@@ -245,7 +245,8 @@ func TestJournalApprovalWorkflowKeepsStatesConsistent(t *testing.T) {
 		t.Fatalf("resubmit states = approval %q, journal %q", store.request.State, store.journalState)
 	}
 
-	if _, err := approvalService.ApproveJournal(context.Background(), reviewerID, tenantID, entryID, "reviewer@example.test", models.RoleBranchAdmin); err != nil {
+	// An approver without posting rights leaves the entry approved for someone who can post.
+	if _, err := approvalService.ApproveJournal(context.Background(), reviewerID, tenantID, entryID, "owner@example.test", models.RoleBusinessOwner); err != nil {
 		t.Fatalf("approve journal route: %v", err)
 	}
 	if store.request.State != models.ApprovalStateApproved || store.journalState != models.JournalStateApproved {
@@ -257,6 +258,21 @@ func TestJournalApprovalWorkflowKeepsStatesConsistent(t *testing.T) {
 	}
 	if store.request.State != models.ApprovalStatePosted || store.journalState != models.JournalStatePosted {
 		t.Fatalf("post states = approval %q, journal %q", store.request.State, store.journalState)
+	}
+
+	// An approver who may also post sends the entry straight to the ledger in one step.
+	oneStep := &approvalWorkflowStoreFake{journalState: models.JournalStateDraft}
+	oneStepService := service.NewApprovalService(oneStep)
+	oneStepReq, err := oneStepService.SubmitJournal(context.Background(), actorID, tenantID, entryID, "submitter@example.test", models.RoleAccountant)
+	if err != nil {
+		t.Fatalf("submit journal: %v", err)
+	}
+	approved, err := oneStepService.Approve(context.Background(), reviewerID, tenantID, "reviewer@example.test", models.RoleAccountant, oneStepReq.ID)
+	if err != nil {
+		t.Fatalf("approve and post: %v", err)
+	}
+	if approved.State != models.ApprovalStatePosted || oneStep.journalState != models.JournalStatePosted {
+		t.Fatalf("approve-and-post states = approval %q, journal %q", approved.State, oneStep.journalState)
 	}
 
 	cancelStore := &approvalWorkflowStoreFake{

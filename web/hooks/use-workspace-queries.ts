@@ -45,6 +45,7 @@ import {
   type CreateTransactionPayload,
 } from "@/lib/api/workspace";
 import type { PageQuery } from "@/lib/api/types";
+import { apiFetch } from "@/lib/api/http";
 
 export const workspaceKeys = {
   all: ["workspace"] as const,
@@ -96,6 +97,17 @@ export function useWorkspaceInvoices(accessToken: string | null, params?: PageQu
     queryFn: () => listWorkspaceInvoices(accessToken!, params),
     enabled: Boolean(accessToken),
     ...LIVE_REGISTER_POLL_OPTIONS,
+  });
+}
+
+export type FinancialOverview = { invoice_count: number; pending_cheques: string; outstanding: string; total_billed: string; total_paid: string };
+
+/** Branch-wide invoice totals, excluding drafts and cancelled invoices. */
+export function useFinancialOverview(token: string | null, tenant: string | undefined) {
+  return useQuery({
+    queryKey: [...workspaceKeys.all, "financial-overview", tenant],
+    queryFn: token && tenant ? () => apiFetch<FinancialOverview>("/api/v1/financial-overview", { accessToken: token, authScope: "workspace" }) : skipToken,
+    refetchOnWindowFocus: true,
   });
 }
 

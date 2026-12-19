@@ -2,52 +2,83 @@ package utils_test
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/utils"
 )
 
-func TestBuildInvoicePDFDiscountRow(t *testing.T) {
-	base := utils.InvoicePDFData{
+func sampleInvoicePDFData() utils.InvoicePDFData {
+	return utils.InvoicePDFData{
 		InvoiceNumber: "INV-1",
 		CustomerName:  "Acme",
 		InvoiceDate:   "2026-12-18",
 		DueDate:       "2026-12-18",
-		Status:        "draft",
-		Subtotal:      "95.00",
+		Status:        "sent",
+		Subtotal:      "1095.00",
 		TaxAmount:     "0.00",
-		TotalAmount:   "95.00",
+		TotalAmount:   "1095.00",
 		PaidAmount:    "0.00",
-		Outstanding:   "95.00",
+		Outstanding:   "1095.00",
+		Company:       models.VoucherIdentity{Name: "Example Traders", Phone: "+94 11 000 0000"},
+		Branch:        models.VoucherIdentity{Name: "Colombo Main"},
 		Lines: []utils.InvoicePDFLine{
-			{Description: "A", Quantity: "1", UnitPrice: "100.00", LineTotal: "95.00"},
+			{Description: "A", Quantity: "1.000", UnitPrice: "1100.00", LineTotal: "1095.00"},
 		},
 	}
+}
 
-	t.Run("renders discount row for non-zero discount", func(t *testing.T) {
-		data := base
-		data.DiscountAmount = "5.00"
-		pdf := utils.BuildInvoicePDF(data)
-		if !bytes.Contains(pdf, []byte("Discount: LKR 5.00")) {
-			t.Fatal("expected discount row in PDF")
-		}
-	})
+func renderInvoiceText(t *testing.T, data utils.InvoicePDFData) string {
+	t.Helper()
+	pdf, err := utils.BuildInvoicePDF(data, nil)
+	if err != nil {
+		t.Fatalf("BuildInvoicePDF() error = %v", err)
+	}
+	if !bytes.HasPrefix(pdf, []byte("%PDF-")) {
+		t.Fatal("missing PDF signature")
+	}
+	return voucherPDFStreamContents(t, pdf)
+}
 
-	t.Run("omits discount row when zero", func(t *testing.T) {
-		data := base
-		data.DiscountAmount = "0.00"
-		pdf := utils.BuildInvoicePDF(data)
-		if bytes.Contains(pdf, []byte("Discount")) {
-			t.Fatal("did not expect discount row in PDF")
+func TestBuildInvoicePDFContent(t *testing.T) {
+	content := renderInvoiceText(t, sampleInvoicePDFData())
+	for _, text := range []string{"INVOICE", "INV-1", "BILL TO", "Acme", "Example Traders", "Colombo Main branch", "SENT", "1,095.00", "Balance due", "Page 1 of"} {
+		if !strings.Contains(content, text) {
+			t.Errorf("PDF does not contain %q", text)
 		}
-	})
+	}
+}
 
-	t.Run("omits discount row when empty", func(t *testing.T) {
-		data := base
-		data.DiscountAmount = ""
-		pdf := utils.BuildInvoicePDF(data)
-		if bytes.Contains(pdf, []byte("Discount")) {
-			t.Fatal("did not expect discount row in PDF")
-		}
-	})
+func TestBuildInvoicePDFCancelledNote(t *testing.T) {
+	data := sampleInvoicePDFData()
+	data.Status = "cancelled"
+	content := renderInvoiceText(t, data)
+	if !strings.Contains(content, "CANCELLED") || !strings.Contains(content, "not payable") {
+		t.Fatal("cancelled invoice is not marked as cancelled")
+	}
+}
+
+func TestBuildInvoicePDFDiscountRow(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		discount string
+		want     bool
+	}{
+		{"renders discount row for non-zero discount", "5.00", true},
+		{"omits discount row when zero", "0.00", false},
+		{"omits discount row when empty", "", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			data := sampleInvoicePDFData()
+			data.DiscountAmount = test.discount
+			content := renderInvoiceText(t, data)
+			if got := strings.Contains(content, "Discount"); got != test.want {
+				t.Fatalf("discount row present = %v, want %v", got, test.want)
+			}
+			if test.want && !strings.Contains(content, "- LKR 5.00") {
+				t.Fatal("discount amount missing")
+			}
+		})
+	}
 }

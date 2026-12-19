@@ -58,4 +58,6 @@ type ApprovalRequest struct {
 	PostedAt        *time.Time      `json:"posted_at,omitempty"`
 	CreatedAt       time.Time       `json:"created_at"`
 	UpdatedAt       time.Time       `json:"updated_at"`
+	// SelfApprovable marks pending receipts/cheque clearances below the limit the submitter may finish.
+	SelfApprovable bool `json:"self_approvable,omitempty"`
 }

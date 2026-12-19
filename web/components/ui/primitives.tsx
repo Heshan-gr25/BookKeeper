@@ -113,7 +113,7 @@ export function StatusBadge({
   return (
     <span
       className={cx(
-        "inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11.5px] font-semibold capitalize",
+        "inline-flex items-center whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11.5px] font-semibold capitalize [overflow-wrap:normal]",
         tone,
         className
       )}

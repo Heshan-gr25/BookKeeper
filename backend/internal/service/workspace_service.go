@@ -12,12 +12,14 @@ import (
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/middleware"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/repository"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/storage"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/utils"
 )
 
 // WorkspaceService exposes tenant-scoped read/write models for the workspace screens.
 type WorkspaceService struct {
 	repo           *repository.WorkspaceRepository
+	logoStore      storage.ReceiptStore
 	chequeFeatures interface {
 		HasFeature(context.Context, uuid.UUID, string) (bool, error)
 	}
@@ -347,9 +349,20 @@ func (s *WorkspaceService) GenerateInvoicePDF(
 			LineTotal:   l.LineTotal,
 		})
 	}
-	pdf := utils.BuildInvoicePDF(utils.InvoicePDFData{
+	company, branch, logoKey, err := s.repo.GetDocumentIssuer(ctx, tenantID)
+	if err != nil {
+		return nil, "", err
+	}
+	var logo []byte
+	if logoKey != "" && s.logoStore != nil {
+		if logo, err = readStoredLogo(ctx, s.logoStore, logoKey); err != nil {
+			return nil, "", err
+		}
+	}
+	pdf, err := utils.BuildInvoicePDF(utils.InvoicePDFData{
 		InvoiceNumber:  inv.InvoiceNumber,
 		CustomerName:   inv.CustomerName,
+		InvoiceType:    inv.InvoiceType,
 		InvoiceDate:    inv.InvoiceDate,
 		DueDate:        inv.DueDate,
 		Status:         inv.Status,
@@ -359,8 +372,13 @@ func (s *WorkspaceService) GenerateInvoicePDF(
 		TotalAmount:    inv.TotalAmount,
 		PaidAmount:     inv.PaidAmount,
 		Outstanding:    inv.Outstanding,
+		Company:        company,
+		Branch:         branch,
 		Lines:          pdfLines,
-	})
+	}, logo)
+	if err != nil {
+		return nil, "", err
+	}
 	filename := "invoice-" + strings.ReplaceAll(inv.InvoiceNumber, " ", "_") + ".pdf"
 	return pdf, filename, nil
 }
@@ -915,3 +933,6 @@ func (s *WorkspaceService) FinancialOverview(ctx context.Context, tenantID uuid.
 func (s *WorkspaceService) SetChequeFeatureChecker(checker interface {
 	HasFeature(context.Context, uuid.UUID, string) (bool, error)
 }) { s.chequeFeatures = checker }
+
+// SetLogoStore enables the workspace logo on invoice PDFs.
+func (s *WorkspaceService) SetLogoStore(store storage.ReceiptStore) { s.logoStore = store }

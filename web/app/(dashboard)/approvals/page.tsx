@@ -54,6 +54,9 @@ export default function ApprovalsPage() {
   const [stateTab, setStateTab] = useState<string>("all");
   const [rejectApprovalId, setRejectApprovalId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState("");
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [bulkMessage, setBulkMessage] = useState<string | null>(null);
+  const [bulkRunning, setBulkRunning] = useState(false);
   const [inspectingJournalId, setInspectingJournalId] = useState<string | null>(
     null,
   );
@@ -94,6 +97,7 @@ export default function ApprovalsPage() {
   const canPost = user?.permissions?.includes("journal:post") ?? false;
   const isPrivilegedSubmitter = SELF_APPROVAL_ROLES.includes(user?.role ?? "");
   const mutationPending =
+    bulkRunning ||
     approve.isPending ||
     reject.isPending ||
     post.isPending ||
@@ -119,8 +123,36 @@ export default function ApprovalsPage() {
   );
   const accessMessage = getWorkspaceAccessMessage(accessState);
 
+  const approveLabel = canPost ? "Approve & post" : "Approve";
+  const canApproveRow = (item: ApprovalRequestItem) =>
+    canApprove &&
+    item.state.toLowerCase() === "pending_approval" &&
+    (item.submitted_by !== user?.id ||
+      isPrivilegedSubmitter ||
+      Boolean(item.self_approvable));
+
   const columns = useMemo<DataTableColumn<ApprovalRequestItem>[]>(
     () => [
+      {
+        id: "pick",
+        header: "Select",
+        enableSorting: false,
+        cell: ({ row }) =>
+          canApproveRow(row.original) ? (
+            <input
+              type="checkbox"
+              aria-label={`Select ${row.original.summary || "journal entry"} for approval`}
+              checked={picked.has(row.original.id)}
+              onChange={(event) => {
+                const next = new Set(picked);
+                if (event.target.checked) next.add(row.original.id);
+                else next.delete(row.original.id);
+                setPicked(next);
+              }}
+              className="h-4 w-4 accent-[#07865e]"
+            />
+          ) : null,
+      },
       {
         accessorKey: "entity_id",
         header: "Journal",
@@ -183,7 +215,10 @@ export default function ApprovalsPage() {
           const state = item.state.toLowerCase();
           const isSubmitter = item.submitted_by === user?.id;
           const canApproveItem =
-            canApprove && (!isSubmitter || isPrivilegedSubmitter);
+            canApprove &&
+            (!isSubmitter ||
+              isPrivilegedSubmitter ||
+              Boolean(item.self_approvable));
           const actions = [];
 
           if (state === "pending_approval" && canApprove) {
@@ -198,7 +233,7 @@ export default function ApprovalsPage() {
                   }
                   onClick={() => approve.mutate(item.id)}
                 >
-                  Approve
+                  {approveLabel}
                 </Button>,
               );
             }
@@ -294,6 +329,9 @@ export default function ApprovalsPage() {
     ],
     [
       approve,
+      approveLabel,
+      canApproveRow,
+      picked,
       canApprove,
       canPost,
       canWrite,
@@ -314,6 +352,33 @@ export default function ApprovalsPage() {
     search,
     offset,
   );
+  const approvable = (approvalsQuery.data?.approvals ?? []).filter(
+    canApproveRow,
+  );
+  const pickedRows = approvable.filter((item) => picked.has(item.id));
+
+  const approvePicked = async () => {
+    setBulkRunning(true);
+    setBulkMessage(null);
+    const failed: string[] = [];
+    for (const item of pickedRows) {
+      try {
+        await approve.mutateAsync(item.id);
+      } catch (error) {
+        failed.push(
+          `${item.summary || item.entity_id.slice(0, 8)}: ${error instanceof Error ? error.message : "failed"}`,
+        );
+      }
+    }
+    setPicked(new Set());
+    setBulkRunning(false);
+    const done = pickedRows.length - failed.length;
+    setBulkMessage(
+      `${done} of ${pickedRows.length} ${canPost ? "approved and posted" : "approved"}.` +
+        (failed.length ? ` Not done: ${failed.join("; ")}` : ""),
+    );
+  };
+
   const queryError = errorMessage(approvalsQuery.error);
   const actionError = errorMessage(mutationError);
   const visibleError = accessMessage ?? actionError ?? queryError;
@@ -335,11 +400,12 @@ export default function ApprovalsPage() {
     <div className="mx-auto min-w-0 max-w-screen-2xl space-y-5 [overflow-wrap:anywhere]">
       <PageHeader
         title="Approval queue"
-        subtitle="Review journal entries before they are posted to the ledger."
+        subtitle="Only large entries and manual journals wait here. Invoice receipts and cheque clearances below the branch approval limit post on their own."
       />
       {manager && (
         <CustomSelect
-          className="[&_.bk-select-menu]:min-w-full! [&_.bk-select-menu]:w-full! [&_.bk-select-option-label]:whitespace-normal! [&_.bk-select-option-label]:[overflow-wrap:anywhere]" ariaLabel="Approval branch"
+          className="[&_.bk-select-menu]:min-w-full! [&_.bk-select-menu]:w-full! [&_.bk-select-option-label]:whitespace-normal! [&_.bk-select-option-label]:[overflow-wrap:anywhere]"
+          ariaLabel="Approval branch"
           variant="form"
           value={branchId ?? ""}
           disabled={mutationPending}
@@ -460,6 +526,44 @@ export default function ApprovalsPage() {
                 </button>
               ))}
             </div>
+            {approvable.length > 0 && (
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#e2eae5] bg-[#f6fbf8] px-3.5 py-2.5">
+                <label className="flex items-center gap-2 text-xs font-semibold text-[#16261e]">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-[#07865e]"
+                    checked={pickedRows.length === approvable.length}
+                    onChange={(event) =>
+                      setPicked(
+                        event.target.checked
+                          ? new Set(approvable.map((item) => item.id))
+                          : new Set(),
+                      )
+                    }
+                  />
+                  Select all {approvable.length} you can approve
+                </label>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={
+                    !pickedRows.length ||
+                    mutationPending ||
+                    !accessState.canUseApprovalWorkflow
+                  }
+                  onClick={() => void approvePicked()}
+                >
+                  {bulkRunning
+                    ? "Working…"
+                    : `${approveLabel} selected (${pickedRows.length})`}
+                </Button>
+              </div>
+            )}
+            {bulkMessage && (
+              <p role="status" className="text-xs text-[#4a5c53]">
+                {bulkMessage}
+              </p>
+            )}
             <LedgerRecords
               amount={(row) => row.amount_lkr}
               loadedRows={filtered}
