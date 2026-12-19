@@ -1,10 +1,13 @@
 package models
 
 import (
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
 )
+
+var ErrStaleAccessIdentity = errors.New("access identity is no longer valid")
 
 const (
 	TenantTypeOwner    = "owner"
@@ -14,13 +17,14 @@ const (
 )
 
 const (
-	RoleProductOwner = "product_owner"
-	RoleFirmAdmin    = "firm_admin"
-	RoleBranchAdmin  = "branch_admin"
-	RoleAccountant   = "accountant"
-	RoleCashier      = "cashier"
-	RoleSalesperson  = "salesperson"
-	RoleViewer       = "viewer"
+	RoleProductOwner  = "product_owner"
+	RoleFirmAdmin     = "firm_admin"
+	RoleBusinessOwner = "business_owner"
+	RoleBranchAdmin   = "branch_admin"
+	RoleAccountant    = "accountant"
+	RoleCashier       = "cashier"
+	RoleSalesperson   = "salesperson"
+	RoleViewer        = "viewer"
 )
 
 const (
@@ -31,52 +35,87 @@ const (
 	PermJournalWrite      = "journal:write"
 	PermJournalApprove    = "journal:approve"
 	PermJournalPost       = "journal:post"
+	PermJournalReverse    = "journal:reverse"
+	PermAccountsManage    = "accounts:manage"
 	PermCashBookWrite     = "cashbook:write"
 	PermSalesWrite        = "sales:write"
+	PermInvoicesCancel    = "invoices:cancel"
+	PermInvoicesPayment   = "invoices:payment"
 	PermBankReconcile     = "bank:reconcile"
 	PermPettyCashManage   = "pettycash:manage"
 	PermReportsView       = "reports:view"
+	PermPlatformAudit     = "platform:audit:view"
 	PermAuditView         = "audit:view"
 	PermSettingsManage    = "settings:manage"
 	PermSubscriptionAdmin = "subscription:manage"
+	PermSuppliersManage   = "suppliers:manage"
+	PermBillsWrite        = "bills:write"
+	PermBillsPay          = "bills:pay"
+	PermCustomersManage   = "customers:manage"
+	PermCustomersCredit   = "customers:credit_limit"
+	PermBankChequeIssue   = "bank:cheque_issue"
+	PermBankStmtImport    = "bank:statement_import"
+	PermPeriodClose       = "period:close"
+	PermReportsExport     = "reports:export"
 )
 
 var roleRank = map[string]int{
-	RoleProductOwner: 100,
-	RoleFirmAdmin:    80,
-	RoleBranchAdmin:  60,
-	RoleAccountant:   40,
-	RoleCashier:      20,
-	RoleSalesperson:  20,
-	RoleViewer:       10,
+	RoleProductOwner:  100,
+	RoleFirmAdmin:     80,
+	RoleBusinessOwner: 70,
+	RoleBranchAdmin:   60,
+	RoleAccountant:    40,
+	RoleCashier:       20,
+	RoleSalesperson:   20,
+	RoleViewer:        10,
 }
 
 var rolePermissions = map[string][]string{
 	RoleProductOwner: {
-		PermFirmsManage, PermBusinessesManage, PermBranchesManage, PermUsersManage,
-		PermReportsView, PermAuditView, PermSettingsManage, PermSubscriptionAdmin,
+		PermPlatformAudit, PermFirmsManage, PermBusinessesManage, PermBranchesManage, PermUsersManage,
+		PermJournalWrite, PermJournalApprove, PermJournalPost, PermJournalReverse, PermAccountsManage,
+		PermCashBookWrite, PermSalesWrite, PermCustomersManage, PermCustomersCredit,
+		PermSuppliersManage, PermBillsWrite, PermBillsPay,
+		PermInvoicesCancel, PermInvoicesPayment, PermBankReconcile, PermBankChequeIssue, PermBankStmtImport,
+		PermPettyCashManage, PermReportsView, PermReportsExport, PermPeriodClose,
+		PermAuditView, PermSettingsManage, PermSubscriptionAdmin,
 	},
 	RoleFirmAdmin: {
 		PermBusinessesManage, PermBranchesManage, PermUsersManage,
-		PermJournalApprove, PermReportsView, PermAuditView, PermSubscriptionAdmin,
+		PermJournalWrite, PermJournalApprove, PermJournalPost, PermJournalReverse, PermAccountsManage,
+		PermCashBookWrite, PermSalesWrite, PermCustomersManage, PermCustomersCredit,
+		PermSuppliersManage, PermBillsWrite, PermBillsPay,
+		PermInvoicesCancel, PermInvoicesPayment, PermBankReconcile, PermBankChequeIssue, PermBankStmtImport,
+		PermPettyCashManage, PermReportsView, PermReportsExport, PermPeriodClose,
+		PermAuditView, PermSettingsManage, PermSubscriptionAdmin,
+	},
+	RoleBusinessOwner: {
+		PermBranchesManage, PermUsersManage, PermJournalApprove, PermCustomersCredit,
+		PermReportsView, PermReportsExport, PermPeriodClose, PermAuditView, PermSettingsManage,
 	},
 	RoleBranchAdmin: {
-		PermUsersManage, PermJournalWrite, PermJournalApprove, PermJournalPost,
-		PermCashBookWrite, PermSalesWrite, PermBankReconcile, PermPettyCashManage,
-		PermReportsView, PermAuditView, PermSettingsManage,
+		PermUsersManage, PermJournalWrite, PermJournalApprove, PermJournalPost, PermJournalReverse, PermAccountsManage,
+		PermCashBookWrite, PermSalesWrite, PermCustomersManage, PermCustomersCredit,
+		PermSuppliersManage, PermBillsWrite, PermBillsPay,
+		PermInvoicesCancel, PermInvoicesPayment, PermBankReconcile, PermBankChequeIssue, PermBankStmtImport,
+		PermPettyCashManage, PermReportsView, PermReportsExport, PermPeriodClose,
+		PermAuditView, PermSettingsManage,
 	},
 	RoleAccountant: {
-		PermJournalWrite, PermJournalApprove, PermCashBookWrite, PermSalesWrite,
-		PermBankReconcile, PermPettyCashManage, PermReportsView, PermAuditView,
+		PermJournalWrite, PermJournalApprove, PermJournalPost, PermJournalReverse, PermAccountsManage,
+		PermCashBookWrite, PermSalesWrite, PermCustomersManage,
+		PermSuppliersManage, PermBillsWrite, PermBillsPay,
+		PermInvoicesCancel, PermInvoicesPayment, PermBankReconcile, PermBankChequeIssue, PermBankStmtImport,
+		PermPettyCashManage, PermReportsView, PermReportsExport,
 	},
 	RoleCashier: {
-		PermCashBookWrite,
+		PermCashBookWrite, PermCustomersManage, PermInvoicesPayment, PermPettyCashManage,
 	},
 	RoleSalesperson: {
-		PermSalesWrite,
+		PermSalesWrite, PermCustomersManage, PermInvoicesPayment, PermCashBookWrite,
 	},
 	RoleViewer: {
-		PermReportsView, PermAuditView,
+		PermReportsView,
 	},
 }
 
@@ -112,6 +151,18 @@ func HasPermission(role, permission string) bool {
 	return false
 }
 
+// CanCreateChildTenant reports whether the actor can create a tenant of childType under parentType.
+func CanCreateChildTenant(actorRole, parentType, childType string) bool {
+	switch {
+	case parentType == TenantTypeFirm && childType == TenantTypeBusiness:
+		return HasPermission(actorRole, PermBusinessesManage)
+	case parentType == TenantTypeBusiness && childType == TenantTypeBranch:
+		return HasPermission(actorRole, PermBranchesManage)
+	default:
+		return false
+	}
+}
+
 // Tenant represents an organization node in the Firm -> Business -> Branch hierarchy.
 type Tenant struct {
 	ID        uuid.UUID      `json:"id"`
@@ -128,17 +179,31 @@ type Tenant struct {
 // User represents an authenticated staff account scoped to a tenant_id and RBAC role.
 // Sensitive fields (PasswordHash, lockout counters) are omitted from JSON serialization.
 type User struct {
-	ID                  uuid.UUID  `json:"id"`
-	TenantID            uuid.UUID  `json:"tenant_id"`
-	Email               string     `json:"email"`
-	PasswordHash        string     `json:"-"`
-	Role                string     `json:"role"`
-	Status              string     `json:"status"`
-	Permissions         []string   `json:"permissions,omitempty"`
-	FailedLoginAttempts int        `json:"-"`
-	LockedUntil         *time.Time `json:"-"`
-	CreatedAt           time.Time  `json:"created_at"`
-	LastLoginAt         *time.Time `json:"last_login_at,omitempty"`
+	InvitationState     string            `json:"invitation_state,omitempty"`
+	CreationToken       string            `json:"-"`
+	Invitation          map[string]string `json:"invitation,omitempty"`
+	ID                  uuid.UUID         `json:"id"`
+	TenantID            uuid.UUID         `json:"tenant_id"`
+	TenantName          string            `json:"tenant_name,omitempty"`
+	TenantDomain        string            `json:"tenant_domain,omitempty"`
+	Email               string            `json:"email"`
+	PasswordHash        string            `json:"-"`
+	Role                string            `json:"role"`
+	Status              string            `json:"status"`
+	Permissions         []string          `json:"permissions,omitempty"`
+	FailedLoginAttempts int               `json:"-"`
+	LockedUntil         *time.Time        `json:"locked_until,omitempty"`
+	MustChangePassword  bool              `json:"must_change_password"`
+	MFAEnabled          bool              `json:"mfa_enabled"`
+	CreatedAt           time.Time         `json:"created_at"`
+	LastLoginAt         *time.Time        `json:"last_login_at,omitempty"`
+}
+
+type AccessIdentity struct {
+	Role               string
+	MustChangePassword bool
+	Permissions        []string
+	ActiveSessionID    string
 }
 
 type RefreshToken struct {
@@ -159,4 +224,20 @@ type PasswordResetToken struct {
 	ExpiresAt time.Time
 	UsedAt    *time.Time
 	CreatedAt time.Time
+}
+
+// RoleTenantType is the single primary assignment level for a role.
+func RoleTenantType(role string) string {
+	switch role {
+	case RoleProductOwner:
+		return TenantTypeOwner
+	case RoleFirmAdmin:
+		return TenantTypeFirm
+	case RoleBusinessOwner:
+		return TenantTypeBusiness
+	case RoleBranchAdmin, RoleAccountant, RoleCashier, RoleSalesperson, RoleViewer:
+		return TenantTypeBranch
+	default:
+		return ""
+	}
 }

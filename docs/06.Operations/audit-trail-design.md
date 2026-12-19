@@ -6,6 +6,20 @@ This document defines the audit trail system for Book-Keeper's multi-tenant SaaS
 
 ---
 
+## Investigating sign-ins and password resets
+
+In **Admin → Audit log**, clear **My Activity** and enter the account email. Use the firm filter to include its businesses and branches. Search for `AUTH.LOGIN` to include failed attempts, or `PASSWORD_RESET` for requests, delivery failures, resets and administrator resets. A request identifies the account being recovered. It does not establish who requested it. For an administrator reset the actor is the administrator and the resource ID identifies the target user.
+
+The platform endpoint `GET /api/v1/admin/audit-logs` requires `platform:audit:view` and a Product Owner identity in an owner tenant. Workspace clients continue using `GET /api/v1/audit-logs`. The platform endpoint accepts `actor`, `mine`, `firm`, `resource_type`, `event_type`, `status`, inclusive `from` and exclusive `until` timestamps. JSON uses `limit` (1–100), `offset` and `has_more`. CSV uses `format=csv` and returns the entire filtered result in UTC.
+
+### Sign-in country estimates
+
+By default the IP is the direct connection address and may identify a proxy. To record a country, set `AUDIT_LOCATION_PROXY_IP` to the exact address of a trusted immediate reverse proxy. Configure that proxy to replace both `X-Real-IP` and `X-Audit-Country` with the client address and a two-letter country code from its IP lookup. Strip incoming values even when lookup fails. Never trust a shared Docker gateway that forwards client-supplied headers. Leave the setting unset when this guarantee is unavailable.
+
+The service stores country codes only for sign-in events. The admin filter `country=LK` also applies to CSV. A change compares the current estimate with the same account’s most recent earlier successful login with a known country. It is a review prompt only. Mobile networks and VPNs can affect the result. No GPS data is requested. No historical values are inferred.
+
+ The user agent is self-reported. Older records may have neither. Invalid or expired reset tokens with no resolved account cannot be attributed to a tenant. Reset request and failure logging is best effort. Platform responses exclude event metadata and before/after snapshots.
+
 ## Audit Trail Requirements
 
 ### Regulatory Compliance

@@ -2,8 +2,7 @@ package middleware
 
 import (
 	"net/http"
-
-	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
+	"strings"
 )
 
 // RequireRoles allows the request to proceed only if the authenticated user's role is in allowed.
@@ -43,11 +42,62 @@ func RequirePermission(permission string) func(http.Handler) http.Handler {
 				writeAuthError(w, http.StatusUnauthorized, "authentication required")
 				return
 			}
-			if !models.HasPermission(ac.Role, permission) {
+			if !ac.HasPermission(permission) {
 				writeAuthError(w, http.StatusForbidden, "missing required permission: "+permission)
 				return
 			}
 			next.ServeHTTP(w, r)
 		})
+	}
+}
+
+// RequireAnyPermission allows the request if the authenticated user's role grants at least one listed permission.
+// Must be chained after Authenticate.
+func RequireAnyPermission(permissions ...string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ac, ok := FromContext(r.Context())
+			if !ok {
+				writeAuthError(w, http.StatusUnauthorized, "authentication required")
+				return
+			}
+			for _, perm := range permissions {
+				if ac.HasPermission(perm) {
+					next.ServeHTTP(w, r)
+					return
+				}
+			}
+			writeAuthError(w, http.StatusForbidden, "missing required permission")
+		})
+	}
+}
+
+// RequirePasswordChangeComplete blocks protected routes until the user's temporary password is changed.
+func RequirePasswordChangeComplete(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ac, ok := FromContext(r.Context())
+		if !ok {
+			writeAuthError(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
+		if !ac.MustChangePassword || isPasswordSetupRoute(r.Method, r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		writeAuthError(w, http.StatusForbidden, "password change required")
+	})
+}
+
+func isPasswordSetupRoute(method, path string) bool {
+	switch {
+	case method == http.MethodGet && (path == "/api/v1/auth/me" || path == "/api/v1/auth/sessions" || path == "/api/v1/auth/memberships"):
+		return true
+	case method == http.MethodPost && (path == "/api/v1/auth/change-password" || path == "/api/v1/auth/logout" || path == "/api/v1/auth/logout-all"):
+		return true
+	case method == http.MethodDelete && strings.HasPrefix(path, "/api/v1/auth/sessions/"):
+		sessionID := strings.TrimPrefix(path, "/api/v1/auth/sessions/")
+		return sessionID != "" && !strings.Contains(sessionID, "/")
+	default:
+		return false
 	}
 }

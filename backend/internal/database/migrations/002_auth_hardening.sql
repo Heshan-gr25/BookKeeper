@@ -1,3 +1,4 @@
+-- +goose Up
 -- 002_auth_hardening.sql
 -- Adds login lockout tracking and password reset tokens with RLS.
 
@@ -27,3 +28,10 @@ CREATE POLICY password_reset_tokens_tenant_isolation ON password_reset_tokens
         OR current_setting('app.tenant_id', true) = ''
         OR tenant_id::text = current_setting('app.tenant_id', true)
     );
+
+-- +goose Down
+DROP POLICY IF EXISTS password_reset_tokens_tenant_isolation ON password_reset_tokens;
+DROP TABLE IF EXISTS password_reset_tokens;
+ALTER TABLE users
+    DROP COLUMN IF EXISTS locked_until,
+    DROP COLUMN IF EXISTS failed_login_attempts;

@@ -8,6 +8,7 @@ import (
 )
 
 const (
+	PlanStandard     = "standard"
 	PlanStarter      = "starter"
 	PlanProfessional = "professional"
 	PlanBusiness     = "business"
@@ -22,12 +23,56 @@ const (
 	SubStatusSuspended = "suspended"
 )
 
-// PlanMonthlyPricesLKR maps each plan tier to its default monthly fee in Sri Lankan Rupees (LKR).
+const (
+	PaymentStatusPending  = "pending"
+	PaymentStatusVerified = "verified"
+	PaymentStatusRejected = "rejected"
+)
+
+// PlanMonthlyPricesLKR maps default plan tiers to their monthly fee in Sri Lankan Rupees (LKR).
+// Standard pricing is LKR 3,000 per branch / month.
 var PlanMonthlyPricesLKR = map[string]decimal.Decimal{
-	PlanStarter:      decimal.NewFromInt(5000),
+	PlanStandard:     decimal.NewFromInt(3000),
+	PlanStarter:      decimal.NewFromInt(3000),
 	PlanProfessional: decimal.NewFromInt(15000),
-	PlanBusiness:     decimal.NewFromInt(35000),
+	PlanBusiness:     decimal.NewFromInt(15000),
 	PlanEnterprise:   decimal.NewFromInt(0), // Custom pricing
+}
+
+// SubscriptionPlan represents a configurable plan tier stored in PostgreSQL.
+type SubscriptionPlan struct {
+	ID           string          `json:"id"`
+	Label        string          `json:"label"`
+	PriceLKR     decimal.Decimal `json:"price_lkr"`
+	BillingModel string          `json:"billing_model"` // per_branch | flat | custom
+	Summary      string          `json:"summary"`
+	IsActive     bool            `json:"is_active"`
+	Features     map[string]bool `json:"features"`
+	SortOrder    int             `json:"sort_order"`
+	CreatedAt    time.Time       `json:"created_at"`
+	UpdatedAt    time.Time       `json:"updated_at"`
+}
+
+// HasFeature reports whether an active plan explicitly enables feature.
+func (p *SubscriptionPlan) HasFeature(feature string) bool {
+	if p == nil || !p.IsActive {
+		return false
+	}
+	return p.Features[feature]
+}
+
+// AdminSubscriptionSummary represents a firm joined with its active subscription and pending receipts count.
+type AdminSubscriptionSummary struct {
+	TenantID             uuid.UUID       `json:"tenant_id"`
+	FirmName             string          `json:"firm_name"`
+	Domain               string          `json:"domain"`
+	TenantStatus         string          `json:"tenant_status"`
+	SubscriptionID       *uuid.UUID      `json:"subscription_id,omitempty"`
+	Plan                 string          `json:"plan"`
+	Status               string          `json:"status"`
+	MonthlyPriceLKR      decimal.Decimal `json:"monthly_price_lkr"`
+	CurrentPeriodEnd     *time.Time      `json:"current_period_end,omitempty"`
+	PendingPaymentsCount int             `json:"pending_payments_count"`
 }
 
 // IsValidPlan reports whether plan is a recognized Book-Keeper subscription tier.
@@ -64,12 +109,12 @@ type Subscription struct {
 // Expired, past_due, cancelled, or suspended branches are restricted to read-only mode.
 func (s *Subscription) IsWriteAllowed(now time.Time) bool {
 	if s == nil {
-		return true
+		return false
 	}
 	return s.Status == SubStatusActive && s.CurrentPeriodEnd.After(now)
 }
 
-// SubscriptionPayment records a manual payment (bank transfer/receipt) that extends a branch subscription.
+// SubscriptionPayment records a manual payment (bank transfer/receipt) with 2-step verification.
 type SubscriptionPayment struct {
 	ID              uuid.UUID       `json:"id"`
 	SubscriptionID  uuid.UUID       `json:"subscription_id"`
@@ -79,7 +124,11 @@ type SubscriptionPayment struct {
 	ReferenceNumber string          `json:"reference_number"`
 	ReceiptURL      string          `json:"receipt_url,omitempty"`
 	PeriodMonths    int             `json:"period_months"`
+	Status          string          `json:"status"`
 	RecordedBy      *uuid.UUID      `json:"recorded_by,omitempty"`
+	VerifiedBy      *uuid.UUID      `json:"verified_by,omitempty"`
+	VerifiedAt      *time.Time      `json:"verified_at,omitempty"`
+	RejectionReason string          `json:"rejection_reason,omitempty"`
 	PaidAt          time.Time       `json:"paid_at"`
 	CreatedAt       time.Time       `json:"created_at"`
 }

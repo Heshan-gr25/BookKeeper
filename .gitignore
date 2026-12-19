@@ -16,10 +16,21 @@ web/.env.local
 *.pem
 *.key
 .claude/
+.agent/
+.agents/
+*.log
+
+# Local meeting notes & personal dev folders
+*.local.md
+team-walkthrough.md
+*-walkthrough.md
+speaker-notes*.md
+SahanDev/
 
 # Go / Backend
 backend/bin/
 backend/tmp/
+backend/bookkeeper-api-*
 *.exe
 *.test
 *.out
@@ -32,6 +43,7 @@ web/.next/
 web/out/
 web/build/
 web/coverage/
+web/next-env.d.ts
 *.tsbuildinfo
 .turbo/
 npm-debug.log*
@@ -42,3 +54,14 @@ backups/
 *.dump
 *.sql.gz
 tmp/
+tmp_*.log
+*.pid
+*.seed.local.sql
+.vitest/
+playwright-report/
+test-results/
+.neon
+
+# Local worktrees and generated document previews
+.worktrees/
+Bookkeeper/

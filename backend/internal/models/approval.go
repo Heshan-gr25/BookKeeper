@@ -18,12 +18,7 @@ const (
 
 // IsValidApprovalEntity reports whether entityType can enter the approval queue.
 func IsValidApprovalEntity(entityType string) bool {
-	switch entityType {
-	case "journal_entry", "invoice", "petty_cash", "adjustment":
-		return true
-	default:
-		return false
-	}
+	return entityType == "journal_entry"
 }
 
 // CanTransitionApproval enforces the strict accounting approval state machine:
@@ -63,4 +58,6 @@ type ApprovalRequest struct {
 	PostedAt        *time.Time      `json:"posted_at,omitempty"`
 	CreatedAt       time.Time       `json:"created_at"`
 	UpdatedAt       time.Time       `json:"updated_at"`
+	// SelfApprovable marks pending receipts/cheque clearances below the limit the submitter may finish.
+	SelfApprovable bool `json:"self_approvable,omitempty"`
 }

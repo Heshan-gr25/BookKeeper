@@ -152,3 +152,43 @@ func (h *ApprovalHandler) Cancel(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, updated)
 }
+
+// GetByID handles GET /api/v1/approvals/{id} to inspect a single approval request.
+func (h *ApprovalHandler) GetByID(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid approval id"})
+		return
+	}
+	item, err := h.approvalService.GetByID(r.Context(), ac.TenantID, id)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
+}
+
+// Resubmit handles POST /api/v1/approvals/{id}/resubmit to move a rejected request back to pending_approval.
+func (h *ApprovalHandler) Resubmit(w http.ResponseWriter, r *http.Request) {
+	ac, ok := middleware.FromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid approval id"})
+		return
+	}
+	updated, err := h.approvalService.Resubmit(r.Context(), ac.UserID, ac.TenantID, ac.Email, ac.Role, id)
+	if err != nil {
+		HandleServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}

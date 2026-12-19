@@ -1,0 +1,33 @@
+# Opt-in Docker Compose overlay for PM / QA / Stakeholder demos.
+# Keeps demo data completely isolated from developers' real local databases.
+#
+# Usage (from repository root):
+#   docker compose -f docker-compose.yml -f demo/docker-compose.demo.yml --profile full up --build
+
+services:
+  postgres:
+    container_name: bookkeeper-demo-postgres
+    volumes:
+      - demo_postgres_data:/var/lib/postgresql/data
+
+  demo-seeder:
+    image: alpine:3.20
+    container_name: bookkeeper-demo-seeder
+    profiles: ["full"]
+    restart: "no"
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      API_BASE: http://backend:8080/api/v1
+      PLATFORM_OWNER_EMAIL: ${PLATFORM_OWNER_EMAIL:-owner@bookkeeper.lk}
+      PLATFORM_OWNER_PASSWORD: ${PLATFORM_OWNER_PASSWORD:-OwnerPass123!}
+    volumes:
+      - ./seed-demo.sh:/seed-demo.sh:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - "apk add --no-cache curl jq >/dev/null && sh /seed-demo.sh"
+
+volumes:
+  demo_postgres_data:

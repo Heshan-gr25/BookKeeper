@@ -3,6 +3,7 @@ package utils
 import (
 	"errors"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -19,7 +20,7 @@ func ValidatePasswordStrength(password string) error {
 	if len([]byte(password)) > 72 {
 		return ErrPasswordTooLong
 	}
-	if len(password) < 8 {
+	if utf8.RuneCountInString(password) < 8 {
 		return ErrWeakPassword
 	}
 	var hasUpper, hasLower, hasDigit, hasSpecial bool

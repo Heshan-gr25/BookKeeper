@@ -1,0 +1,227 @@
+package repository_test
+
+import (
+	"context"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/repository"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/service"
+	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Audit probes assert the observed behavior, including defects; they are not regression acceptance tests.
+func TestAuditProbeFinancialConsistency(t *testing.T) {
+	db := connectWorkflowTestDB(t)
+	ctx := context.Background()
+	f := createApprovalFixture(t, ctx, db, "audit-probe")
+	repo := repository.NewWorkspaceRepository(db)
+	if _, err := repo.SubmitDailyCashOpening(ctx, f.tenantID, f.creatorID, models.SubmitDailyCashOpeningInput{OpenDate: "2026-01-02", CountedCash: "0"}, &models.AuditLog{}); err != nil {
+		t.Fatal(err)
+	}
+	cash := f.entry.LineItems[0].AccountID
+	if _, err := db.Pool.Exec(ctx, `UPDATE accounts SET name='Cash on hand',opening_balance=5000 WHERE id=$1`, cash); err != nil {
+		t.Fatal(err)
+	}
+	add := func(code, name, kind string) uuid.UUID {
+		var id uuid.UUID
+		err := db.Pool.QueryRow(ctx, `WITH chart AS (INSERT INTO chart_of_accounts(tenant_id,code,name,type) VALUES($1,$2,$3,$4) RETURNING id) INSERT INTO accounts(tenant_id,chart_account_id,account_code,name) SELECT $1,id,$2,$3 FROM chart RETURNING id`, f.tenantID, code, name, kind).Scan(&id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	ap := add("2000", "Accounts payable", "liability")
+	expense := add("5000", "Office expenses", "expense")
+	bank := add("1010", "Bank account", "asset")
+	_, _ = ap, expense
+	lines, err := repo.QueryPostedAccountBalances(ctx, f.tenantID, "", "2026-01-02")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range lines {
+		if line.AccountID == cash {
+			if line.DebitTotal != "0" || line.CreditTotal != "0" {
+				t.Fatalf("unexpected TB %+v", line)
+			}
+			t.Log("PROBE opening balance 5000 is absent from TB debit/credit totals")
+		}
+	}
+	flow, err := repo.QueryPostedCashFlow(ctx, f.tenantID, "2026-01-02", "2026-01-02")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range flow {
+		if line.BookType == "cash" {
+			t.Logf("PROBE book opening=%s closing=%s", line.OpeningBalance, line.ClosingBalance)
+		}
+	}
+	supplier, err := repo.CreateSupplier(ctx, f.tenantID, f.creatorID, models.CreateSupplierInput{Code: "AUDIT", Name: "Audit supplier"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bill, err := repo.CreateBill(ctx, f.tenantID, f.creatorID, models.CreateBillInput{SupplierID: supplier.ID, BillNumber: "AUDIT-BILL", BillDate: "2026-01-02", DueDate: "2026-02-02", Description: "Audit bill", TotalAmount: "100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = repo.RecordBillPayment(ctx, f.tenantID, bill.ID, "100")
+	if err == nil || !strings.Contains(err.Error(), "duplicate key") {
+		t.Fatalf("expected reference collision got %v", err)
+	}
+	t.Log("PROBE normal accrued bill payment fails duplicate journal reference")
+	var legacy uuid.UUID
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO bills(tenant_id,supplier_id,bill_number,bill_date,due_date,total_amount,created_by) VALUES($1,$2,'AUDIT-LEGACY','2026-01-02','2026-02-02',100,$3) RETURNING id`, f.tenantID, supplier.ID, f.creatorID).Scan(&legacy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO branch_workflow_settings(tenant_id,require_journal_approval) VALUES($1,true)`, f.tenantID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = repo.RecordBillPayment(ctx, f.tenantID, legacy, "100")
+	if err == nil || !strings.Contains(err.Error(), "audit entry is required") {
+		t.Fatalf("expected nil audit approval failure got %v", err)
+	}
+	t.Log("PROBE bill requiring review fails: journal approval audit entry is required")
+	if _, err := db.Pool.Exec(ctx, `UPDATE branch_workflow_settings SET require_journal_approval=false WHERE tenant_id=$1`, f.tenantID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE accounts SET is_active=false WHERE id=$1`, ap); err != nil {
+		t.Fatal(err)
+	}
+	paid, err := repo.RecordBillPayment(ctx, f.tenantID, legacy, "100")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var journalCount int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM journal_entries WHERE tenant_id=$1 AND reference='AUDIT-LEGACY'`, f.tenantID).Scan(&journalCount); err != nil {
+		t.Fatal(err)
+	}
+	if paid.PaidAmount != "100.00" || journalCount != 0 {
+		t.Fatalf("unexpected %+v journals %d", paid, journalCount)
+	}
+	t.Log("PROBE bill marked paid 100 with zero payment journals when AP is inactive")
+	if _, err := db.Pool.Exec(ctx, `UPDATE accounts SET is_active=true WHERE id=$1`, ap); err != nil {
+		t.Fatal(err)
+	}
+	var governanceBill uuid.UUID
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO bills(tenant_id,supplier_id,bill_number,bill_date,due_date,total_amount,created_by) VALUES($1,$2,'AUDIT-GOV','2026-01-02','2026-02-02',100,$3) RETURNING id`, f.tenantID, supplier.ID, f.creatorID).Scan(&governanceBill); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO governance_policies(tenant_id,outgoing_threshold_lkr,require_outgoing_approval) VALUES($1,50,true)`, f.tenantID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO daily_cash_closes(tenant_id,close_date,status,closed_by) VALUES($1,CURRENT_DATE,'pending_approval',$2)`, f.tenantID, f.creatorID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = repo.RecordBillPayment(ctx, f.tenantID, governanceBill, "100")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var govState string
+	if err := db.Pool.QueryRow(ctx, `SELECT state FROM journal_entries WHERE tenant_id=$1 AND reference='AUDIT-GOV'`, f.tenantID).Scan(&govState); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("PROBE payment 100 with outgoing review threshold 50 and pending close resulted in %s", govState)
+	var bankBook uuid.UUID
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO accounting_books(tenant_id,book_type,name) VALUES($1,'bank','Bank') RETURNING id`, f.tenantID).Scan(&bankBook); err != nil {
+		t.Fatal(err)
+	}
+	entry := &models.JournalEntry{TenantID: f.tenantID, BookID: bankBook, CreatedBy: f.creatorID, Date: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), Description: "Audit bank incoming", Reference: "AUDIT-BANK", LineItems: []models.JournalLineItem{{AccountID: bank, Amount: decimal.NewFromInt(2000), DebitCredit: models.DebitCreditDebit}, {AccountID: f.entry.LineItems[1].AccountID, Amount: decimal.NewFromInt(2000), DebitCredit: models.DebitCreditCredit}}}
+	if err := repository.NewJournalRepository(db).Create(ctx, entry); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE journal_entries SET state='posted' WHERE id=$1`, entry.ID); err != nil {
+		t.Fatal(err)
+	}
+	var txn uuid.UUID
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO transactions(tenant_id,journal_entry_id,transaction_date,batch_number,reference,description) VALUES($1,$2,'2026-01-02','AUDIT','AUDIT-BANK','Audit incoming') RETURNING id`, f.tenantID, entry.ID).Scan(&txn); err != nil {
+		t.Fatal(err)
+	}
+	statements, err := repo.CreateBankStatementLines(ctx, f.tenantID, f.creatorID, []models.CreateBankStatementLineInput{{StatementDate: "2026-01-02", Description: "Audit mismatch", Amount: "1", Direction: "debit"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	matched, err := repo.SetBankStatementLineMatch(ctx, f.tenantID, statements[0].ID, f.creatorID, true, &txn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if matched.Status != "matched" {
+		t.Fatal("not matched")
+	}
+	t.Log("PROBE reconciliation accepted amount 1 against bank debit/inflow 2000 without comparison")
+	if _, err := repo.SetBankStatementLineMatch(ctx, f.tenantID, statements[0].ID, f.creatorID, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	duplicates, err := repo.CreateBankStatementLines(ctx, f.tenantID, f.creatorID, []models.CreateBankStatementLineInput{{StatementDate: "2026-01-02", Description: "Race one", Amount: "2000", Direction: "credit"}, {StatementDate: "2026-01-02", Description: "Race two", Amount: "2000", Direction: "credit"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Test-only delay after both non-atomic duplicate checks; never installed on the application DB.
+	if _, err := db.Pool.Exec(ctx, `CREATE OR REPLACE FUNCTION audit_match_delay() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(0.4); RETURN NEW; END $$; CREATE TRIGGER audit_match_delay BEFORE UPDATE ON bank_statement_lines FOR EACH ROW EXECUTE FUNCTION audit_match_delay()`); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Pool.Exec(ctx, `DROP TRIGGER IF EXISTS audit_match_delay ON bank_statement_lines; DROP FUNCTION IF EXISTS audit_match_delay()`)
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	for _, line := range duplicates {
+		go func(id uuid.UUID) {
+			<-start
+			_, err := repo.SetBankStatementLineMatch(ctx, f.tenantID, id, f.creatorID, true, &txn)
+			errs <- err
+		}(line.ID)
+	}
+	close(start)
+	for i := 0; i < 2; i++ {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var matches int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM bank_statement_lines WHERE tenant_id=$1 AND status='matched' AND matched_transaction_id=$2`, f.tenantID, txn).Scan(&matches); err != nil {
+		t.Fatal(err)
+	}
+	if matches != 2 {
+		t.Fatalf("expected observed duplicate match race got%d", matches)
+	}
+	t.Log("PROBE two concurrent statement matches both committed for one transaction")
+
+}
+
+func TestAuditProbeReceiptReversal(t *testing.T) {
+	db, f, customer := collectionFixture(t)
+	ctx := context.Background()
+	invoice := createCollectionInvoice(t, db, f, customer.ID, "100", "credit")
+	date, err := time.Parse("2006-01-02", invoice.InvoiceDate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invoices := repository.NewInvoiceRepository(db)
+	pay := &models.InvoicePaymentRequest{InvoiceID: invoice.ID, PaymentDate: date, Amount: decimal.NewFromInt(100), PaymentMethod: "bank_transfer"}
+	if err := service.NewInvoiceService(invoices, nil).RecordPayment(ctx, f.creatorID, f.tenantID, "audit@example.test", models.RoleAccountant, pay); err != nil {
+		t.Fatal(err)
+	}
+	journals := repository.NewJournalRepository(db)
+	if posted, err := journals.DirectPostDraftIfAllowed(ctx, f.tenantID, pay.JournalEntryID, f.creatorID, receiptAudit(f, pay.JournalEntryID)); err != nil || !posted {
+		t.Fatalf("receipt post %v %v", posted, err)
+	}
+	reversal, err := service.NewJournalService(journals, nil).ReverseJournalEntry(ctx, f.creatorID, f.tenantID, pay.JournalEntryID, "audit@example.test", models.RoleAccountant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if posted, err := journals.DirectPostDraftIfAllowed(ctx, f.tenantID, reversal.ID, f.creatorID, receiptAudit(f, reversal.ID)); err != nil || !posted {
+		t.Fatalf("reversal post %v %v", posted, err)
+	}
+	var paid, state string
+	if err := db.Pool.QueryRow(ctx, `SELECT paid_amount::text,status FROM invoices WHERE id=$1`, invoice.ID).Scan(&paid, &state); err != nil {
+		t.Fatal(err)
+	}
+	if paid != "100.00" || state != "paid" {
+		t.Fatalf("unexpected invoice paid=%s state=%s", paid, state)
+	}
+	var net string
+	if err := db.Pool.QueryRow(ctx, `SELECT SUM(CASE WHEN l.debit_credit='debit' THEN l.amount ELSE -l.amount END)::text FROM journal_entries j JOIN journal_line_items l ON l.journal_entry_id=j.id JOIN accounts a ON a.id=l.account_id WHERE j.id=ANY($1) AND lower(a.name) LIKE '%bank%'`, []uuid.UUID{pay.JournalEntryID, reversal.ID}).Scan(&net); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("PROBE receipt+reversal net bank movement=%s; invoice paid_amount=%s status=%s", net, paid, state)
+}
