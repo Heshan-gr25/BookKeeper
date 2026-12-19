@@ -327,6 +327,8 @@ export const transactionDraftSchema = z.object({
 
 const chequeDateSchema=z.string().refine(value=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&!Number.isNaN(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value,"Choose a valid date");
 export const receiveChequeSchema=z.object({
+ bank_code:z.string().trim().regex(/^([0-9]{4})?$/, "Enter a four-digit bank code").optional(),
+ branch_code:z.string().trim().regex(/^([0-9]{3})?$/, "Enter a three-digit branch code").optional(),
  invoice_id:z.string().uuid("Choose an issued invoice"),cheque_number:z.string().trim().min(1,"Enter the cheque number").max(100),bank_name:z.string().trim().min(1,"Enter the cheque's bank name").max(100),
  amount:z.string().trim().refine(value=>/^\d{1,13}(\.\d{1,2})?$/.test(value)&&/[1-9]/.test(value),"Enter a positive amount with at most two decimals"),
  received_date:chequeDateSchema.refine(value=>value<=colomboBusinessDate(),"Receipt cannot be future dated"),cheque_date:chequeDateSchema,notes:z.string().trim().max(500),
@@ -354,4 +356,15 @@ export const invoicePaymentFormSchema = z.object({
       if (!chequeDateSchema.safeParse(leg.cheque_date).success) ctx.addIssue({ code: "custom", message: "Choose a valid cheque date.", path: ["cheque_date"] });
     }
   })).min(1).max(5),
+});
+
+export const correctChequeSchema=z.object({
+ bank_code:receiveChequeSchema.shape.bank_code,
+ branch_code:receiveChequeSchema.shape.branch_code,
+ cheque_number:receiveChequeSchema.shape.cheque_number,
+ bank_name:receiveChequeSchema.shape.bank_name,
+ received_date:receiveChequeSchema.shape.received_date,
+ cheque_date:receiveChequeSchema.shape.cheque_date,
+ notes:receiveChequeSchema.shape.notes,
+ reason:z.string().trim().min(1,"Enter a correction reason").max(500),
 });

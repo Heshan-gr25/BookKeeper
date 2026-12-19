@@ -31,12 +31,16 @@ func (r *WorkspaceRepository) ListAccounts(
 	tenantID uuid.UUID,
 	params models.PageParams,
 ) ([]models.WorkspaceAccount, models.PageMeta, error) {
-	filter, args := buildListFilter("a.tenant_id = $1", []any{tenantID}, []string{"a.name", "a.account_code"}, "", "a.is_active", params)
+	scope := "a.tenant_id = $1"
+	if params.Purpose == "bank" {
+		scope += " AND a.book_purpose='bank' AND c.type='asset' AND c.is_active"
+	}
+	filter, args := buildListFilter(scope, []any{tenantID}, []string{"a.name", "a.account_code"}, "", "a.is_active", params)
 	items := make([]models.WorkspaceAccount, 0, params.Limit)
 	var total int
 
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, "SELECT COUNT(*) FROM accounts a"+filter, args...).Scan(&total); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT COUNT(*) FROM accounts a LEFT JOIN chart_of_accounts c ON c.id=a.chart_account_id AND c.tenant_id=a.tenant_id"+filter, args...).Scan(&total); err != nil {
 			return err
 		}
 
@@ -168,6 +172,7 @@ func (r *WorkspaceRepository) ListInvoices(
 	tenantID uuid.UUID,
 	params models.PageParams,
 ) ([]models.WorkspaceInvoice, models.PageMeta, error) {
+	reservedCTE := `WITH reserved AS (SELECT invoice_id,SUM(amount) AS amount FROM (SELECT invoice_id,amount FROM invoice_payment_requests WHERE tenant_id=$1 AND status='pending' UNION ALL SELECT invoice_id,amount FROM cheques WHERE tenant_id=$1 AND status IN ('received','deposited')) x GROUP BY invoice_id)`
 	base, values := "i.tenant_id = $1", []any{tenantID}
 	if params.CustomerID != "" {
 		base += " AND i.customer_id::text=$2"
@@ -177,12 +182,15 @@ func (r *WorkspaceRepository) ListInvoices(
 		values = append(values, params.InvoiceID)
 		base += fmt.Sprintf(" AND i.id::text=$%d", len(values))
 	}
+	if params.Collectible {
+		base += " AND i.status IN ('sent','partial','overdue') AND i.total_amount-i.paid_amount-COALESCE(r.amount,0)>0"
+	}
 	filter, args := buildListFilter(base, values, []string{"i.invoice_number", "c.name"}, "i.status", "", params)
 	items := make([]models.WorkspaceInvoice, 0, params.Limit)
 	var total int
 
 	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM invoices i
+		if err := tx.QueryRow(ctx, reservedCTE+` SELECT COUNT(*) FROM invoices i LEFT JOIN reserved r ON r.invoice_id=i.id
 			LEFT JOIN customer_branches cb ON cb.tenant_id = i.tenant_id AND cb.customer_id = i.customer_id
 			LEFT JOIN customers c ON c.id = i.customer_id AND c.firm_tenant_id = cb.firm_tenant_id`+filter, args...).Scan(&total); err != nil {
 			return err

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { TransactionVoucherActions } from "@/components/branch/transaction-voucher-actions";
 import { Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
@@ -136,6 +137,7 @@ export default function JournalsPage() {
           const j = row.original;
           return (
             <div className="flex flex-wrap gap-1.5">
+              <TransactionVoucherActions id={j.id} reference={j.reference} date={j.entry_date} book={j.book_type} />
               {j.state === "draft" && canWrite && (
                 <>
                   <button

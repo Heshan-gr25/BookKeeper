@@ -39,6 +39,9 @@ type Dependencies struct {
 	JournalHandler             *handler.JournalHandler
 	InvoiceHandler             *handler.InvoiceHandler
 	WorkspaceHandler           *handler.WorkspaceHandler
+	WorkspaceLogoHandler       *handler.WorkspaceLogoHandler
+	VoucherHandler             *handler.VoucherHandler
+	ChequeDocumentHandler      *handler.ChequeDocumentHandler
 	SystemAdminHandler         *handler.SystemAdminHandler
 	TenantInspectHandler       *handler.TenantInspectHandler
 	NotificationHandler        *handler.NotificationHandler
@@ -292,6 +295,25 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 					})
 				}
 
+				if deps.VoucherHandler != nil {
+					r.With(deps.AuthHandler.ApprovalBranch).Get("/journals/{id}/voucher.pdf", deps.VoucherHandler.DownloadPDF)
+				}
+
+				if deps.ChequeDocumentHandler != nil {
+					r.Group(func(r chi.Router) {
+						r.Use(deps.AuthHandler.ApprovalBranch)
+						r.Use(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite, models.PermCashBookWrite, models.PermSalesWrite, models.PermInvoicesPayment, models.PermBankReconcile))
+						r.Get("/cheques/{id}/documents/{kind}.pdf", deps.ChequeDocumentHandler.PDF)
+						r.Get("/cheques/{id}/evidence", deps.ChequeDocumentHandler.List)
+						r.Get("/cheques/{id}/evidence/{evidence}", deps.ChequeDocumentHandler.Download)
+						r.Group(func(r chi.Router) {
+							if deps.SubscriptionChecker != nil {
+								r.Use(middleware.RequireActiveSubscription(deps.SubscriptionChecker))
+							}
+							r.With(middleware.RequireAnyPermission(models.PermJournalWrite, models.PermCashBookWrite, models.PermSalesWrite, models.PermInvoicesPayment, models.PermBankReconcile)).Post("/cheques/{id}/evidence", deps.ChequeDocumentHandler.Upload)
+						})
+					})
+				}
 				// Workspace Read & Account Write Endpoints (tenant-scoped & role-permission-gated live PostgreSQL datasets)
 				if deps.WorkspaceHandler != nil {
 					r.Group(func(r chi.Router) {
@@ -312,7 +334,9 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 							Get("/invoices", deps.WorkspaceHandler.ListInvoices)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite, models.PermInvoicesPayment, models.PermCashBookWrite)).Get("/financial-overview", deps.WorkspaceHandler.FinancialOverview)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite, models.PermCashBookWrite, models.PermSalesWrite, models.PermInvoicesPayment, models.PermBankReconcile)).Get("/cheques", deps.WorkspaceHandler.ListCheques)
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite, models.PermCashBookWrite, models.PermSalesWrite, models.PermInvoicesPayment, models.PermBankReconcile)).Get("/cheques/export.csv", deps.WorkspaceHandler.ExportCheques)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite, models.PermCashBookWrite, models.PermSalesWrite, models.PermInvoicesPayment, models.PermBankReconcile)).Get("/cheques/{id}/events", deps.WorkspaceHandler.ListChequeEvents)
+						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermJournalWrite, models.PermCashBookWrite, models.PermSalesWrite, models.PermInvoicesPayment, models.PermBankReconcile)).Get("/cheques/{id}", deps.WorkspaceHandler.GetCheque)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite, models.PermInvoicesPayment, models.PermCashBookWrite)).
 							Get("/invoices/{id}/payments", deps.WorkspaceHandler.ListInvoiceCollections)
 						r.With(middleware.RequireAnyPermission(models.PermReportsView, models.PermSalesWrite, models.PermJournalWrite, models.PermInvoicesPayment, models.PermCashBookWrite)).
@@ -341,6 +365,10 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 							Get("/branch/capabilities", deps.WorkspaceHandler.GetBranchCapabilities)
 						r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin, models.RoleAccountant)).
 							Get("/workspace/settings", deps.WorkspaceHandler.GetWorkspaceSettings)
+						if deps.WorkspaceLogoHandler != nil {
+							r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin, models.RoleAccountant)).
+								Get("/workspace/settings/logo", deps.WorkspaceLogoHandler.GetLogo)
+						}
 						r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).
 							Get("/governance/policy", deps.WorkspaceHandler.GetGovernancePolicy)
 						r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).
@@ -354,6 +382,10 @@ func NewRouter(cfg *config.Config, deps *Dependencies) http.Handler {
 								Put("/branch/capabilities", deps.WorkspaceHandler.SaveBranchCapabilities)
 							r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).
 								Put("/workspace/settings", deps.WorkspaceHandler.UpdateWorkspaceSettings)
+							if deps.WorkspaceLogoHandler != nil {
+								r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).
+									Put("/workspace/settings/logo", deps.WorkspaceLogoHandler.UploadLogo)
+							}
 							r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner, models.RoleBranchAdmin)).
 								Delete("/branch/capabilities", deps.WorkspaceHandler.ResetBranchCapabilities)
 							r.With(middleware.RequireRoles(models.RoleProductOwner, models.RoleFirmAdmin, models.RoleBusinessOwner)).

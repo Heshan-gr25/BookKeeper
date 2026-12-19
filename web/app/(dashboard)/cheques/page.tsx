@@ -1,15 +1,15 @@
-"use client";
-import { Suspense } from "react";
-import { useSearchParams } from "next/navigation";
 import { ChequeRegister } from "@/components/branch/cheque-register";
-function Content() {
-  const params = useSearchParams();
-  return <ChequeRegister invoiceID={params.get("invoice_id") ?? ""} />;
-}
-export default function ChequesPage() {
-  return (
-    <Suspense fallback={<p role="status">Loading cheque register...</p>}>
-      <Content />
-    </Suspense>
-  );
+
+// Read request-time parameters on the server so the authenticated workspace
+// page is not emitted with a long-lived static HTML cache policy.
+export default async function ChequesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ invoice_id?: string | string[] }>;
+}) {
+  const params = await searchParams;
+  const invoiceID = Array.isArray(params.invoice_id)
+    ? params.invoice_id[0]
+    : params.invoice_id;
+  return <ChequeRegister invoiceID={invoiceID ?? ""} />;
 }

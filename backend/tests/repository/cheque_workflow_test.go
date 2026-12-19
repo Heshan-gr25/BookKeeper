@@ -1,15 +1,20 @@
 package repository_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/database"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/repository"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/service"
+	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/storage"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+	"image"
+	"image/png"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -25,10 +30,13 @@ func TestChequeReceivableLifecycle(t *testing.T) {
 	if err := db.Pool.QueryRow(ctx, `SELECT id FROM accounts WHERE tenant_id=$1 AND book_purpose='bank'`, f.tenantID).Scan(&bank); err != nil {
 		t.Fatal(err)
 	}
-	in := models.ReceiveChequeInput{RequestID: uuid.New(), InvoiceID: inv.ID, ChequeNumber: "000123", BankName: "Customer bank", Amount: "60.00", ReceivedDate: date, ChequeDate: date}
+	in := models.ReceiveChequeInput{RequestID: uuid.New(), InvoiceID: inv.ID, ChequeNumber: "000123", BankName: "Customer bank", BankCode: "7010", BranchCode: "001", Amount: "60.00", ReceivedDate: date, ChequeDate: date}
 	ch, err := r.ReceiveCheque(ctx, f.tenantID, f.creatorID, in)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if ch.BankCode != "7010" || ch.BranchCode != "001" || ch.ChequeNumber != "000123" {
+		t.Fatalf("routing identity lost: %+v", ch)
 	}
 	retry, err := r.ReceiveCheque(ctx, f.tenantID, f.creatorID, in)
 	if err != nil || retry.ID != ch.ID {
@@ -286,4 +294,244 @@ func TestChequeCancelClearanceAndRuntimeIsolation(t *testing.T) {
 			t.Fatalf("cross tenant history leak %v", err)
 		}
 	}
+}
+
+func TestChequeOperationsCorrectionsPlanGuardAndEvidence(t *testing.T) {
+	db, f, customer := collectionFixture(t)
+	ctx := context.Background()
+	repo := repository.NewWorkspaceRepository(db)
+	invoice := createCollectionInvoice(t, db, f, customer.ID, "100", "credit")
+	today := models.ColomboBusinessDate(time.Now())
+	var bank uuid.UUID
+	if err := db.Pool.QueryRow(ctx, `SELECT id FROM accounts WHERE tenant_id=$1 AND book_purpose='bank'`, f.tenantID).Scan(&bank); err != nil {
+		t.Fatal(err)
+	}
+	cheque, err := repo.ReceiveCheque(ctx, f.tenantID, f.creatorID, models.ReceiveChequeInput{RequestID: uuid.New(), InvoiceID: invoice.ID, ChequeNumber: "OPS-001", BankName: "Original bank", Amount: "60.00", ReceivedDate: today, ChequeDate: today})
+	if err != nil {
+		t.Fatal(err)
+	}
+	corrected := models.CorrectChequeInput{RequestID: uuid.New(), ChequeNumber: "OPS-002", BankName: "Correct bank", BankCode: "0001", BranchCode: "002", ReceivedDate: today, ChequeDate: today, Notes: "Verified", Reason: "Transcription error"}
+	cheque, err = repo.CorrectCheque(ctx, f.tenantID, f.creatorID, cheque.ID, corrected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cheque.BankCode != "0001" || cheque.BranchCode != "002" {
+		t.Fatalf("correction lost codes: %+v", cheque)
+	}
+	if _, err := repo.CorrectCheque(ctx, f.tenantID, f.creatorID, cheque.ID, corrected); err != nil {
+		t.Fatalf("correction retry: %v", err)
+	}
+	history, err := repo.ListChequeEvents(ctx, f.tenantID, cheque.ID, models.PageParams{Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if history.Events[0].Before == nil || history.Events[0].Before.ChequeNumber != "OPS-001" || history.Events[0].After.ChequeNumber != "OPS-002" || history.Events[0].After.BankCode != "0001" || history.Events[0].After.BranchCode != "002" || history.Events[0].ActorEmail == "" {
+		t.Fatalf("missing correction attribution/snapshot: %+v", history.Events[0])
+	}
+	list, err := repo.ListCheques(ctx, f.tenantID, models.PageParams{Limit: 25, View: "ready", FromDate: today, ToDate: today})
+	if err != nil || list.Pagination.Total != 1 || len(list.Summary) != 1 {
+		t.Fatalf("workflow filters: %+v %v", list, err)
+	}
+	action := func(kind string, feature bool) (*models.Cheque, error) {
+		return repo.ActOnCheque(ctx, f.tenantID, f.creatorID, cheque.ID, kind, models.ChequeActionInput{RequestID: uuid.New(), Date: today, BankAccountID: bank, Reason: "Verified operation"}, feature)
+	}
+	if _, err = action("cancel", false); err != nil {
+		t.Fatal(err)
+	}
+	if cheque, err = action("reopen", false); err != nil || cheque.Status != "received" {
+		t.Fatalf("reopen: %+v %v", cheque, err)
+	}
+	if cheque, err = action("deposit", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = action("clear", false); !errors.Is(err, repository.ErrChequeApprovalPlanConflict) {
+		t.Fatalf("approval plan conflict not blocked: %v", err)
+	}
+	cheque, err = repo.GetCheque(ctx, f.tenantID, cheque.ID)
+	if err != nil || cheque.Status != "deposited" || cheque.PaymentRequestID != nil {
+		t.Fatalf("clearance did not roll back: %+v %v", cheque, err)
+	}
+	if _, err = repo.CorrectCheque(ctx, f.tenantID, f.creatorID, cheque.ID, models.CorrectChequeInput{RequestID: uuid.New(), ChequeNumber: "MUTATED", BankName: "Bank", ReceivedDate: today, ChequeDate: today, Reason: "not allowed"}); err == nil {
+		t.Fatal("deposited cheque was corrected")
+	}
+	item := models.ChequeEvidence{ID: uuid.New(), Name: "Deposit.pdf", Kind: "deposit", MediaType: "application/pdf", Size: 20, StorageKey: uuid.NewString()}
+	if err := repo.AddChequeEvidence(ctx, f.tenantID, f.creatorID, cheque.ID, item); err != nil {
+		t.Fatal(err)
+	}
+	items, err := repo.ListChequeEvidence(ctx, f.tenantID, cheque.ID)
+	if err != nil || len(items) != 1 || items[0].ActorEmail == "" {
+		t.Fatalf("evidence: %+v %v", items, err)
+	}
+	if _, err := repo.GetChequeEvidence(ctx, uuid.New(), cheque.ID, item.ID); !errors.Is(err, repository.ErrNotFound) {
+		t.Fatalf("cross tenant evidence: %v", err)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE cheque_evidence SET original_name='tamper' WHERE id=$1`, item.ID); err == nil {
+		t.Fatal("evidence metadata is mutable")
+	}
+	if cheque, err = action("clear", true); err != nil || cheque.JournalState != "pending_approval" {
+		t.Fatalf("clearance with feature: %+v %v", cheque, err)
+	}
+}
+func TestChequeReopenRechecksAvailableBalance(t *testing.T) {
+	db, f, customer := collectionFixture(t)
+	ctx := context.Background()
+	repo := repository.NewWorkspaceRepository(db)
+	invoice := createCollectionInvoice(t, db, f, customer.ID, "100", "credit")
+	today := models.ColomboBusinessDate(time.Now())
+	receive := func(number string) *models.Cheque {
+		ch, err := repo.ReceiveCheque(ctx, f.tenantID, f.creatorID, models.ReceiveChequeInput{RequestID: uuid.New(), InvoiceID: invoice.ID, ChequeNumber: number, BankName: "Bank", Amount: "100.00", ReceivedDate: today, ChequeDate: today})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ch
+	}
+	first := receive("REOPEN-1")
+	in := models.ChequeActionInput{RequestID: uuid.New(), Date: today, Reason: "Wrong record"}
+	if _, err := repo.ActOnCheque(ctx, f.tenantID, f.creatorID, first.ID, "cancel", in); err != nil {
+		t.Fatal(err)
+	}
+	receive("REOPEN-2")
+	in.RequestID = uuid.New()
+	if _, err := repo.ActOnCheque(ctx, f.tenantID, f.creatorID, first.ID, "reopen", in); !errors.Is(err, repository.ErrPaymentExceedsBalance) {
+		t.Fatalf("over-reservation on reopen: %v", err)
+	}
+}
+
+func TestChequeDocumentServiceTenantIsolation(t *testing.T) {
+	db, f, customer := collectionFixture(t)
+	ctx := context.Background()
+	repo := repository.NewWorkspaceRepository(db)
+	invoice := createCollectionInvoice(t, db, f, customer.ID, "100", "credit")
+	today := models.ColomboBusinessDate(time.Now())
+	ch, err := repo.ReceiveCheque(ctx, f.tenantID, f.creatorID, models.ReceiveChequeInput{RequestID: uuid.New(), InvoiceID: invoice.ID, ChequeNumber: "DOC-1", BankName: "Bank", Amount: "50.00", ReceivedDate: today, ChequeDate: today})
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory := t.TempDir()
+	store := storage.NewLocalReceiptStore(directory, "/private/")
+	documents := service.NewChequeDocumentService(repo, store)
+	var data bytes.Buffer
+	_ = png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 2, 2)))
+	if err := documents.Upload(ctx, uuid.New(), f.creatorID, ch.ID, "name.exe", "cheque", data.Bytes()); !errors.Is(err, repository.ErrNotFound) {
+		t.Fatalf("cross tenant upload: %v", err)
+	}
+	files, _ := os.ReadDir(directory)
+	if len(files) != 0 {
+		t.Fatal("cross tenant upload wrote a file")
+	}
+	if err := documents.Upload(ctx, f.tenantID, f.creatorID, ch.ID, "name.exe", "cheque", data.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	items, err := documents.List(ctx, f.tenantID, ch.ID)
+	if err != nil || len(items) != 1 || items[0].Name != "name.png" {
+		t.Fatalf("evidence metadata: %+v %v", items, err)
+	}
+	if _, _, err := documents.Download(ctx, uuid.New(), f.creatorID, ch.ID, items[0].ID); !errors.Is(err, repository.ErrNotFound) {
+		t.Fatalf("cross tenant download: %v", err)
+	}
+	pdf, _, err := documents.PDF(ctx, f.tenantID, f.creatorID, ch.ID, "receipt")
+	if err != nil || !bytes.HasPrefix(pdf, []byte("%PDF-")) {
+		t.Fatalf("receipt document: %v", err)
+	}
+	if _, _, err := documents.PDF(ctx, f.tenantID, f.creatorID, ch.ID, "deposit"); err == nil {
+		t.Fatal("deposit document before deposit")
+	}
+	if dsn := os.Getenv("TEST_RUNTIME_DATABASE_URL"); dsn != "" {
+		runtime, err := database.Connect(ctx, dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer runtime.Close()
+		docs := service.NewChequeDocumentService(repository.NewWorkspaceRepository(runtime), store)
+		body, _, err := docs.Download(ctx, f.tenantID, f.creatorID, ch.ID, items[0].ID)
+		if err != nil || !bytes.Equal(body, data.Bytes()) {
+			t.Fatalf("runtime evidence read: %v", err)
+		}
+		if _, err := docs.List(ctx, uuid.New(), ch.ID); !errors.Is(err, repository.ErrNotFound) {
+			t.Fatalf("runtime cross tenant list: %v", err)
+		}
+	}
+	unicodeName := strings.Repeat("a", 149) + "\u0d85.png"
+	if err := documents.Upload(ctx, f.tenantID, f.creatorID, ch.ID, unicodeName, "other", data.Bytes()); err != nil {
+		t.Fatalf("valid Unicode filename: %v", err)
+	}
+	for index := 2; index < 10; index++ {
+		if err := documents.Upload(ctx, f.tenantID, f.creatorID, ch.ID, "copy.png", "other", data.Bytes()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := documents.Upload(ctx, f.tenantID, f.creatorID, ch.ID, "overflow.png", "other", data.Bytes()); err == nil {
+		t.Fatal("evidence file limit bypassed")
+	}
+	files, _ = os.ReadDir(directory)
+	if len(files) != 10 {
+		t.Fatalf("orphan after rejected upload: %d files", len(files))
+	}
+}
+
+type chequeFeatureProbe struct{ calls int }
+
+func (p *chequeFeatureProbe) HasFeature(context.Context, uuid.UUID, string) (bool, error) {
+	p.calls++
+	return false, nil
+}
+func TestChequeDishonourAlwaysResolvesFeatureBeforeLockedState(t *testing.T) {
+	db, f, customer := collectionFixture(t)
+	ctx := context.Background()
+	repo := repository.NewWorkspaceRepository(db)
+	invoice := createCollectionInvoice(t, db, f, customer.ID, "100", "credit")
+	today := models.ColomboBusinessDate(time.Now())
+	var bank uuid.UUID
+	_ = db.Pool.QueryRow(ctx, `SELECT id FROM accounts WHERE tenant_id=$1 AND book_purpose='bank'`, f.tenantID).Scan(&bank)
+	ch, err := repo.ReceiveCheque(ctx, f.tenantID, f.creatorID, models.ReceiveChequeInput{RequestID: uuid.New(), InvoiceID: invoice.ID, ChequeNumber: "RACE-GUARD", BankName: "Bank", Amount: "50.00", ReceivedDate: today, ChequeDate: today})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.ActOnCheque(ctx, f.tenantID, f.creatorID, ch.ID, "deposit", models.ChequeActionInput{RequestID: uuid.New(), Date: today, BankAccountID: bank}); err != nil {
+		t.Fatal(err)
+	}
+	probe := &chequeFeatureProbe{}
+	svc := service.NewWorkspaceService(repo)
+	svc.SetChequeFeatureChecker(probe)
+	result, err := svc.ActOnCheque(ctx, f.tenantID, f.creatorID, ch.ID, models.RoleAccountant, "dishonour", models.ChequeActionInput{RequestID: uuid.New(), Date: today, Reason: "Returned unpaid"})
+	if err != nil || result.Status != "dishonoured" {
+		t.Fatalf("nonfinancial dishonour: %+v %v", result, err)
+	}
+	if probe.calls != 1 {
+		t.Fatalf("feature resolution depends on an unlocked cheque status: calls=%d", probe.calls)
+	}
+}
+
+func TestCollectibleInvoicesExcludeFullyReservedCheques(t *testing.T) {
+	db, f, customer := collectionFixture(t)
+	ctx := context.Background()
+	repo := repository.NewWorkspaceRepository(db)
+	invoice := createCollectionInvoice(t, db, f, customer.ID, "100", "credit")
+	today := models.ColomboBusinessDate(time.Now())
+	receive := func(number, amount string) *models.Cheque {
+		t.Helper()
+		cheque, err := repo.ReceiveCheque(ctx, f.tenantID, f.creatorID, models.ReceiveChequeInput{RequestID: uuid.New(), InvoiceID: invoice.ID, ChequeNumber: number, BankName: "Bank", Amount: amount, ReceivedDate: today, ChequeDate: today})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cheque
+	}
+	receive("000001", "60")
+	check := func(wantCount int, wantAvailable string) {
+		t.Helper()
+		rows, meta, err := repo.ListInvoices(ctx, f.tenantID, models.PageParams{Limit: 1, InvoiceID: invoice.ID.String(), Collectible: true})
+		if err != nil || meta.Total != wantCount || len(rows) != wantCount {
+			t.Fatalf("selector rows=%+v meta=%+v err=%v", rows, meta, err)
+		}
+		if wantCount > 0 && !decimal.RequireFromString(rows[0].AvailableToCollect).Equal(decimal.RequireFromString(wantAvailable)) {
+			t.Fatalf("available=%s", rows[0].AvailableToCollect)
+		}
+	}
+	check(1, "40")
+	second := receive("000002", "40")
+	check(0, "")
+	if _, err := repo.ActOnCheque(ctx, f.tenantID, f.creatorID, second.ID, "cancel", models.ChequeActionInput{RequestID: uuid.New(), Date: today, Reason: "Wrong cheque"}); err != nil {
+		t.Fatal(err)
+	}
+	check(1, "40")
 }

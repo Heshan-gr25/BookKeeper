@@ -17,7 +17,10 @@ import (
 
 // WorkspaceService exposes tenant-scoped read/write models for the workspace screens.
 type WorkspaceService struct {
-	repo *repository.WorkspaceRepository
+	repo           *repository.WorkspaceRepository
+	chequeFeatures interface {
+		HasFeature(context.Context, uuid.UUID, string) (bool, error)
+	}
 }
 
 func NewWorkspaceService(repo *repository.WorkspaceRepository) *WorkspaceService {
@@ -908,3 +911,7 @@ func (s *WorkspaceService) RejectDailyClose(ctx context.Context, tenantID, close
 func (s *WorkspaceService) FinancialOverview(ctx context.Context, tenantID uuid.UUID) (*models.FinancialOverview, error) {
 	return s.repo.FinancialOverview(ctx, tenantID)
 }
+
+func (s *WorkspaceService) SetChequeFeatureChecker(checker interface {
+	HasFeature(context.Context, uuid.UUID, string) (bool, error)
+}) { s.chequeFeatures = checker }

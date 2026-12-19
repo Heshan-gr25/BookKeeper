@@ -57,6 +57,11 @@ export interface MeResponse {
 }
 
 export interface PageQuery {
+ from_date?:string;
+ to_date?:string;
+ view?:string;
+ collectible?:boolean;
+ purpose?:string;
  invoice_id?:string;
  customer_id?: string;
  supplier_id?: string;

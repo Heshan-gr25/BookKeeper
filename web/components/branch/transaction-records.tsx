@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { TransactionVoucherActions } from "./transaction-voucher-actions";
 import { useMemo, useState } from "react";
 import { CustomSelect } from "@/components/ui/custom-select";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
@@ -58,6 +59,7 @@ export function TransactionRecords({
   canViewJournal?: boolean;
   action?: (entry: Entry) => ReactNode;
 }) {
+  const rowAction = (entry: Entry) => <div className="space-y-2">{entry.journal_entry_id && <TransactionVoucherActions id={entry.journal_entry_id} reference={entry.reference} date={entry.transaction_date} book={entry.book_type} />}{action?.(entry)}</div>;
   const linkedColumns = columns.map((column) => column.accessorKey === "reference" && canViewJournal ? { ...column, cell: ({ row }: { row: { original: Entry } }) => <Link href={`/journals?search=${encodeURIComponent(row.original.journal_entry_id ?? row.original.id)}`} className="font-semibold text-[#056b4b] hover:underline">{reference(row.original)}</Link> } : column);
   const [order, setOrder] = useState("Default order");
   const ranked = useMemo(() => {
@@ -76,18 +78,10 @@ export function TransactionRecords({
       <div className="hidden @4xl/records:block [&_td]:max-w-64 [&_td:nth-child(2)]:whitespace-nowrap [&_td:nth-child(5)]:whitespace-nowrap [&_td:nth-child(5)]:max-w-none">
         <p className="mb-2 text-xs">Column sorting applies to this page.</p>
         <DataTable
-          columns={
-            action
-              ? [
-                  ...linkedColumns,
-                  {
-                    id: "actions",
-                    header: "Actions",
-                    cell: ({ row }) => action(row.original),
-                  },
-                ]
-              : linkedColumns
-          }
+          columns={[
+            ...linkedColumns,
+            {id:"actions",header:"Actions",cell:({row})=>rowAction(row.original)},
+          ]}
           data={ranked}
           pageSize={entries.length}
         />
@@ -118,7 +112,7 @@ export function TransactionRecords({
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <StatusBadge status={entry.state} />
-              {action?.(entry)}
+              {rowAction(entry)}
             </div>
           </li>
         ))}

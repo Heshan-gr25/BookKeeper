@@ -117,3 +117,42 @@ func (r *WorkspaceRepository) UpdateWorkspaceSettings(
 	rec.Settings = meta
 	return &rec, nil
 }
+
+func (r *WorkspaceRepository) GetWorkspaceLogoKey(ctx context.Context, tenantID uuid.UUID) (string, error) {
+	var key string
+	err := r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `
+			SELECT COALESCE(metadata ->> 'workspace_logo_key', '')
+			FROM tenants
+			WHERE id = $1
+		`, tenantID).Scan(&key); errors.Is(err, pgx.ErrNoRows) {
+			return errors.New("tenant not found")
+		} else {
+			return err
+		}
+	})
+	return key, err
+}
+
+func (r *WorkspaceRepository) SetWorkspaceLogoKey(ctx context.Context, tenantID uuid.UUID, key string) error {
+	return r.db.WithTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE tenants
+			SET metadata = jsonb_set(
+				COALESCE(metadata, '{}'::jsonb),
+				'{workspace_logo_key}',
+				to_jsonb($2::text),
+				true
+			),
+			updated_at = NOW()
+			WHERE id = $1
+		`, tenantID, key)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errors.New("tenant not found")
+		}
+		return nil
+	})
+}

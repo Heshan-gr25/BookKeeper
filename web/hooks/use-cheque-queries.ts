@@ -6,6 +6,11 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import {
+  getCheque,
+  correctCheque,
+  listChequeEvidence,
+  uploadChequeEvidence,
+  type CorrectChequePayload,
   listCheques,
   listChequeEvents,
   receiveCheque,
@@ -66,5 +71,60 @@ export function useChequeEvents(
       token && tenant && id
         ? () => listChequeEvents(token, id, offset)
         : skipToken,
+  });
+}
+
+export function useChequeDetail(
+  token: string | null,
+  tenant: string | undefined,
+  id: string | undefined,
+) {
+  return useQuery({
+    queryKey: ["workspace", "cheques", "detail", tenant, id],
+    queryFn: token && id ? () => getCheque(token, id) : skipToken,
+  });
+}
+export function useChequeEvidence(
+  token: string | null,
+  tenant: string | undefined,
+  id: string | undefined,
+) {
+  return useQuery({
+    queryKey: ["workspace", "cheques", "evidence", tenant, id],
+    queryFn: token && id ? () => listChequeEvidence(token, id) : skipToken,
+  });
+}
+export function useCorrectCheque(token: string | null) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      payload,
+    }: {
+      id: string;
+      payload: CorrectChequePayload;
+    }) => {
+      if (!token) throw new Error("Session unavailable");
+      return correctCheque(token, id, payload);
+    },
+    onSuccess: () => client.invalidateQueries({ queryKey: ["workspace"] }),
+  });
+}
+export function useUploadChequeEvidence(token: string | null) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      file,
+      kind,
+    }: {
+      id: string;
+      file: File;
+      kind: string;
+    }) => {
+      if (!token) throw new Error("Session unavailable");
+      return uploadChequeEvidence(token, id, file, kind);
+    },
+    onSuccess: () => client.invalidateQueries({ queryKey: ["workspace"] }),
   });
 }

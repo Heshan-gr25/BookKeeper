@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { PDFFolderSettings } from "@/components/branch/pdf-folder-settings";
+import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight,
@@ -18,8 +19,10 @@ import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import {
   getGovernancePolicy,
   getNextDocumentNumber,
+  getWorkspaceLogo,
   getWorkspaceSettings,
   updateWorkspaceSettings,
+  uploadWorkspaceLogo,
   upsertGovernancePolicy,
   type WorkspaceSettingsPayload,
 } from "@/lib/api/workspace";
@@ -75,6 +78,7 @@ export default function WorkspaceSettingsPage() {
 
   const [tab, setTab] = useState<SettingsTab>("profile");
   const [form, setForm] = useState<WorkspaceSettingsPayload>(EMPTY_SETTINGS);
+  const [logoPreviewURL, setLogoPreviewURL] = useState<string | null>(null);
 
   // Financial Controls (Governance Policy) state
   const [mandatoryThreshold, setMandatoryThreshold] = useState("1000000.00");
@@ -117,6 +121,12 @@ export default function WorkspaceSettingsPage() {
     enabled: Boolean(accessToken),
   });
 
+  const logoQuery = useQuery({
+    queryKey: ["workspace-logo", tenant?.id],
+    queryFn: () => getWorkspaceLogo(accessToken!),
+    enabled: Boolean(accessToken && canEditSettings),
+  });
+
   const policyQuery = useQuery({
     queryKey: ["governance-policy", tenant?.id],
     queryFn: () => getGovernancePolicy(accessToken!),
@@ -146,6 +156,29 @@ export default function WorkspaceSettingsPage() {
       setForm(settingsQuery.data.settings);
     }
   }, [settingsQuery.data]);
+
+  useEffect(() => {
+    const logo = logoQuery.data;
+    if (!logo || logo.size === 0) {
+      setLogoPreviewURL(null);
+      return;
+    }
+
+    const previewURL = URL.createObjectURL(logo);
+    setLogoPreviewURL(previewURL);
+    return () => URL.revokeObjectURL(previewURL);
+  }, [logoQuery.data]);
+
+  const uploadLogoMutation = useMutation({
+    mutationFn: (file: File) => uploadWorkspaceLogo(accessToken!, file),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["workspace-logo", tenant?.id] });
+      notify("Organization logo updated.");
+    },
+    onError: (err) => {
+      notify(err instanceof Error ? err.message : "Failed to upload organization logo.", true);
+    },
+  });
 
   useEffect(() => {
     const p = policyQuery.data;
@@ -206,6 +239,12 @@ export default function WorkspaceSettingsPage() {
     saveSettingsMutation.mutate(form);
   }
 
+  function handleLogoSelection(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) uploadLogoMutation.mutate(file);
+  }
+
   function handleSavePolicy(e: FormEvent) {
     e.preventDefault();
     if (!canEditPolicyDirectly) return;
@@ -221,6 +260,7 @@ export default function WorkspaceSettingsPage() {
 
   return (
     <div className="space-y-6">
+      <PDFFolderSettings />
       {toast && (
         <div
           className={`fixed left-1/2 top-5 z-50 -translate-x-1/2 rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-lg ${
@@ -350,6 +390,58 @@ export default function WorkspaceSettingsPage() {
                       className="font-mono"
                     />
                   </div>
+                </div>
+
+                <div className="mt-6 flex flex-wrap items-center justify-between gap-5 border-t border-[#e8efeb] pt-5">
+                  <div className="flex items-center gap-4">
+                    {logoQuery.isLoading ? (
+                      <div className="h-16 w-16 animate-pulse rounded-xl bg-[#eff4f1]" />
+                    ) : logoPreviewURL ? (
+                      <img
+                        src={logoPreviewURL}
+                        alt={`${form.legal_name || form.tenant_name || "Organization"} logo preview`}
+                        className="h-16 w-16 rounded-xl border border-[#e4ece7] object-contain p-1"
+                      />
+                    ) : (
+                      <div className="flex h-16 w-16 items-center justify-center rounded-xl border border-dashed border-[#cbd8d0] text-[10px] text-[#829089]">
+                        No logo
+                      </div>
+                    )}
+                    <div>
+                      <h3 className="m-0 text-sm font-semibold text-[#16261e]">Voucher logo</h3>
+                      <p className="mt-1 text-xs text-[#6b7d73]">
+                        PNG or JPEG, up to 2 MiB. Shown on printable transaction vouchers.
+                      </p>
+                      {logoQuery.isError && (
+                        <p role="alert" className="mt-1 text-xs text-[#b42318]">
+                          {logoQuery.error instanceof Error
+                            ? logoQuery.error.message
+                            : "Could not load the current logo."}
+                        </p>
+                      )}
+                      {uploadLogoMutation.isError && (
+                        <p role="alert" className="mt-1 text-xs text-[#b42318]">
+                          {uploadLogoMutation.error instanceof Error
+                            ? uploadLogoMutation.error.message
+                            : "Could not upload the logo."}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <label className="inline-flex cursor-pointer items-center rounded-lg border border-[#cbd8d0] px-3 py-2 text-xs font-semibold text-[#2b3d33] transition-colors hover:bg-[#f2f7f4]">
+                    {uploadLogoMutation.isPending
+                      ? "Uploading..."
+                      : logoPreviewURL
+                        ? "Replace logo"
+                        : "Upload logo"}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg"
+                      className="sr-only"
+                      disabled={!canEditSettings || uploadLogoMutation.isPending}
+                      onChange={handleLogoSelection}
+                    />
+                  </label>
                 </div>
               </Card>
 

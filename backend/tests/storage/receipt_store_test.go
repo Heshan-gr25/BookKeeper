@@ -85,6 +85,40 @@ func TestOpenCancelledContext(t *testing.T) {
 	}
 }
 
+func TestReceiptStoreDeleteRemovesSafeObject(t *testing.T) {
+	dir := t.TempDir()
+	store := storage.NewLocalReceiptStore(dir, "")
+	if _, err := store.Save(context.Background(), "logo.png", strings.NewReader("logo")); err != nil {
+		t.Fatalf("Save() error = %v", err)
+	}
+
+	if err := store.Delete(context.Background(), "logo.png"); err != nil {
+		t.Fatalf("Delete() error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "logo.png")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("deleted object stat error = %v, want os.ErrNotExist", err)
+	}
+	if err := store.Delete(context.Background(), "logo.png"); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("Delete() missing object error = %v, want storage.ErrNotFound", err)
+	}
+}
+
+func TestReceiptStoreDeleteCannotEscapeStorageRoot(t *testing.T) {
+	dir := t.TempDir()
+	store := storage.NewLocalReceiptStore(dir, "")
+	outside := filepath.Join(t.TempDir(), "outside.png")
+	if err := os.WriteFile(outside, []byte("outside"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	if err := store.Delete(context.Background(), "..\\outside.png"); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("Delete() traversal error = %v, want storage.ErrNotFound", err)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("outside object was affected: %v", err)
+	}
+}
+
 func TestSaveUsesPrivateFileModeOnUnix(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("filesystem permission bits are not enforced equivalently on Windows")

@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/GargantuaSoftwareSolutions/book-keeper/backend/internal/models"
 	"github.com/google/uuid"
@@ -10,7 +11,7 @@ import (
 	"time"
 )
 
-func createChequeClearanceTx(ctx context.Context, tx pgx.Tx, tenant, actor uuid.UUID, ch *models.Cheque, date string) (*uuid.UUID, error) {
+func createChequeClearanceTx(ctx context.Context, tx pgx.Tx, tenant, actor uuid.UUID, ch *models.Cheque, date string, feature ...bool) (*uuid.UUID, error) {
 	if err := checkReceiptDateTx(ctx, tx, tenant, date, false); err != nil {
 		return nil, err
 	}
@@ -61,9 +62,9 @@ func createChequeClearanceTx(ctx context.Context, tx pgx.Tx, tenant, actor uuid.
 	if _, err := tx.Exec(ctx, `INSERT INTO transactions(tenant_id,journal_entry_id,transaction_date,batch_number,reference,description) VALUES($1,$2,$3::date,$4,$4,$5)`, tenant, entry.ID, date, entry.Reference, entry.Description); err != nil {
 		return nil, err
 	}
-	return &entry.ID, finishBillJournalTx(ctx, tx, tenant, entry.ID, actor)
+	return &entry.ID, finishChequeJournalTx(ctx, tx, tenant, entry.ID, actor, feature...)
 }
-func reverseChequeClearanceTx(ctx context.Context, tx pgx.Tx, tenant, actor uuid.UUID, ch *models.Cheque, date, reason string) (*uuid.UUID, error) {
+func reverseChequeClearanceTx(ctx context.Context, tx pgx.Tx, tenant, actor uuid.UUID, ch *models.Cheque, date, reason string, feature ...bool) (*uuid.UUID, error) {
 	if ch.JournalEntryID == nil {
 		return nil, chequeError("cleared cheque journal is missing")
 	}
@@ -111,7 +112,7 @@ func reverseChequeClearanceTx(ctx context.Context, tx pgx.Tx, tenant, actor uuid
 	if _, err := tx.Exec(ctx, `INSERT INTO transactions(tenant_id,journal_entry_id,transaction_date,batch_number,reference,description) VALUES($1,$2,$3::date,$4,$4,$5)`, tenant, entry.ID, date, entry.Reference, entry.Description); err != nil {
 		return nil, err
 	}
-	return &entry.ID, finishBillJournalTx(ctx, tx, tenant, entry.ID, actor)
+	return &entry.ID, finishChequeJournalTx(ctx, tx, tenant, entry.ID, actor, feature...)
 }
 
 // Journal and subsidiary states change in the same posting/cancellation transaction.
@@ -171,6 +172,27 @@ func settleChequeJournalTx(ctx context.Context, tx pgx.Tx, tenant, id uuid.UUID,
 		if _, err := tx.Exec(ctx, `INSERT INTO cheque_events(tenant_id,cheque_id,action,event_date,actor_id,journal_entry_id) SELECT $1,$2,$3,entry_date,COALESCE(posted_by,created_by),id FROM journal_entries WHERE tenant_id=$1 AND id=$4`, tenant, ch, "journal_"+string(to), id); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+var ErrChequeApprovalPlanConflict = fmt.Errorf("%w: cheque approval is required, but your subscription does not include the approval workflow. Receipt and deposit remain available. Ask an administrator to resolve the subscription/governance conflict before clearance or reversal", ErrFinancialOperation)
+
+func finishChequeJournalTx(ctx context.Context, tx pgx.Tx, tenant, id, actor uuid.UUID, feature ...bool) error {
+	if len(feature) == 0 || feature[0] {
+		return finishBillJournalTx(ctx, tx, tenant, id, actor)
+	}
+	audit := billAudit(ctx, tenant, actor)
+	audit.Action = "POST"
+	audit.EventType = "JOURNAL.POST"
+	audit.ResourceID = id.String()
+	posted := false
+	err := directPostDraftTx(ctx, tx, tenant, id, actor, audit, &posted)
+	if err != nil && !errors.Is(err, ErrJournalApprovalRequired) {
+		return err
+	}
+	if !posted {
+		return ErrChequeApprovalPlanConflict
 	}
 	return nil
 }
