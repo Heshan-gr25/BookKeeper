@@ -266,6 +266,7 @@ export interface WorkspaceAccountItem {
   name: string;
   type: string;
   opening_balance: string;
+  current_balance?: string;
   is_active: boolean;
 }
 

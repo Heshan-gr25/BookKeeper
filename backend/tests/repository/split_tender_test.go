@@ -159,6 +159,38 @@ func TestCardAndBankTransferUseConfiguredBankAccount(t *testing.T) {
 	}
 }
 
+func TestListAccountsIncludesPostedCurrentBalance(t *testing.T) {
+	db, f, customer := collectionFixture(t)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, `UPDATE accounts SET account_code='1011',name='Commercial Bank',book_purpose='bank' WHERE tenant_id=$1 AND account_code='1010'`, f.tenantID); err != nil {
+		t.Fatal(err)
+	}
+	inv := createCollectionInvoice(t, db, f, customer.ID, "100", "credit")
+	p := &models.InvoicePaymentRequest{
+		TenantID: f.tenantID, CreatedBy: f.creatorID, InvoiceID: inv.ID, PaymentDate: time.Now(),
+		Amount: decimal.RequireFromString("100.00"), PaymentMethod: "card",
+	}
+	if err := repository.NewInvoiceRepository(db).CreatePaymentRequest(ctx, p, false, receiptAudit(f, uuid.New())); err != nil {
+		t.Fatal(err)
+	}
+	accounts, _, err := repository.NewWorkspaceRepository(db).ListAccounts(ctx, f.tenantID, models.PageParams{Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byCode := make(map[string]models.WorkspaceAccount, len(accounts))
+	for _, a := range accounts {
+		byCode[a.Code] = a
+	}
+	if got := byCode["1011"].CurrentBalance; got != "100.00" {
+		t.Fatalf("bank 1011 current_balance = %q, want 100.00", got)
+	}
+	// createCollectionInvoice inserts the invoice directly without posting a sales journal,
+	// so the posted receipt credits AR 1200 by 100.00.
+	if got := byCode["1200"].CurrentBalance; got != "-100.00" {
+		t.Fatalf("AR 1200 current_balance = %q, want -100.00", got)
+	}
+}
+
 func TestSplitTenderCashDayGuard(t *testing.T) {
 	// A bank-only split must not lock the cash day even though the parent
 	// payment_method is not a plain method value.

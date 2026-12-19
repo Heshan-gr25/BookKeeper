@@ -10,6 +10,7 @@ type WorkspaceAccount struct {
 	Name           string    `json:"name"`
 	Type           string    `json:"type"`
 	OpeningBalance string    `json:"opening_balance"`
+	CurrentBalance string    `json:"current_balance"`
 	IsActive       bool      `json:"is_active"`
 }
 

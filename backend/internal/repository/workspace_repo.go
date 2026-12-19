@@ -44,9 +44,25 @@ func (r *WorkspaceRepository) ListAccounts(
 			return err
 		}
 
-		query := `SELECT a.id, a.account_code, a.name, COALESCE(c.type, ''), a.opening_balance::text, a.is_active,a.book_purpose
+		query := `WITH posted_totals AS (
+			SELECT l.account_id,
+				COALESCE(SUM(CASE WHEN l.debit_credit = 'debit' THEN l.amount ELSE 0 END), 0) AS debits,
+				COALESCE(SUM(CASE WHEN l.debit_credit = 'credit' THEN l.amount ELSE 0 END), 0) AS credits
+			FROM journal_line_items l
+			JOIN journal_entries j ON j.id = l.journal_entry_id AND j.tenant_id = l.tenant_id
+			WHERE l.tenant_id = $1 AND j.state = 'posted'
+			GROUP BY l.account_id
+		)
+		SELECT a.id, a.account_code, a.name, COALESCE(c.type, ''), a.opening_balance::text,
+			(a.opening_balance + CASE
+				WHEN COALESCE(c.type, '') IN ('liability', 'equity', 'income')
+				THEN COALESCE(pt.credits, 0) - COALESCE(pt.debits, 0)
+				ELSE COALESCE(pt.debits, 0) - COALESCE(pt.credits, 0)
+			END)::numeric(15,2)::text AS current_balance,
+			a.is_active, a.book_purpose
 			FROM accounts a
-			LEFT JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id` +
+			LEFT JOIN chart_of_accounts c ON c.id = a.chart_account_id AND c.tenant_id = a.tenant_id
+			LEFT JOIN posted_totals pt ON pt.account_id = a.id` +
 			filter + " ORDER BY a.is_active DESC, a.account_code, a.id" + paginateClause(len(args))
 
 		rows, err := tx.Query(ctx, query, paginateArgs(args, params)...)
@@ -57,7 +73,7 @@ func (r *WorkspaceRepository) ListAccounts(
 
 		for rows.Next() {
 			var item models.WorkspaceAccount
-			if err := rows.Scan(&item.ID, &item.Code, &item.Name, &item.Type, &item.OpeningBalance, &item.IsActive, &item.BookPurpose); err != nil {
+			if err := rows.Scan(&item.ID, &item.Code, &item.Name, &item.Type, &item.OpeningBalance, &item.CurrentBalance, &item.IsActive, &item.BookPurpose); err != nil {
 				return err
 			}
 			items = append(items, item)
@@ -423,12 +439,16 @@ func (r *WorkspaceRepository) CreateAccount(
 			return err
 		}
 
-		return tx.QueryRow(ctx, `
+		if err := tx.QueryRow(ctx, `
 			INSERT INTO accounts (tenant_id, chart_account_id, account_code, name, opening_balance, is_active)
 			VALUES ($1, $2, $3, $4, $5::numeric(15,2), TRUE)
 			RETURNING id, account_code, name, $6, opening_balance::text, is_active`,
 			tenantID, chartID, in.Code, in.Name, in.OpeningBalance, in.Type,
-		).Scan(&created.ID, &created.Code, &created.Name, &created.Type, &created.OpeningBalance, &created.IsActive)
+		).Scan(&created.ID, &created.Code, &created.Name, &created.Type, &created.OpeningBalance, &created.IsActive); err != nil {
+			return err
+		}
+		created.CurrentBalance = created.OpeningBalance
+		return nil
 	})
 	if err != nil {
 		return nil, err

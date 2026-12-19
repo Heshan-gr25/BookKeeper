@@ -125,8 +125,20 @@ export default function AccountsPage() {
         header: "Opening balance",
         align: "right",
         cell: ({ row }) => (
-          <span className="font-mono text-xs">
+          <span className="font-mono text-xs text-[#4a5c53]">
             {financialValue(row.original.opening_balance)}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "current_balance",
+        header: "Current balance",
+        align: "right",
+        cell: ({ row }) => (
+          <span className="font-mono text-xs font-semibold text-[#16261e]">
+            {financialValue(
+              row.original.current_balance ?? row.original.opening_balance,
+            )}
           </span>
         ),
       },
@@ -234,7 +246,7 @@ export default function AccountsPage() {
           </div>
         </LedgerFilters>
         <LedgerRecords
-          amount={(row) => row.opening_balance}
+          amount={(row) => row.current_balance ?? row.opening_balance}
           columns={columns}
           rows={(query.data?.accounts ?? []).filter(
             (account) => !typeFilter || account.type === typeFilter,
