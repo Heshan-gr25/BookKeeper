@@ -11,6 +11,7 @@ import (
 var ErrReceiptDayLocked = errors.New("cash day is closed or has pending receipts; resolve receipts before closing")
 var ErrReceiptPeriodLocked = errors.New("receipt date is in a locked accounting period")
 var ErrCashEntriesUnposted = errors.New("post or cancel the day's pending cash entries before closing")
+var ErrReceiptAccountNotConfigured = errors.New("no active cash or bank account is configured for this payment method; add one in the chart of accounts")
 
 // Apply the same date controls to cash legs, regardless of the originating book.
 func checkCashJournalDateTx(ctx context.Context, tx pgx.Tx, tenantID, journalID uuid.UUID) error {

@@ -121,6 +121,44 @@ func TestSplitTenderBankOnlyUsesBankBook(t *testing.T) {
 	}
 }
 
+func TestCardAndBankTransferUseConfiguredBankAccount(t *testing.T) {
+	db, f, customer := collectionFixture(t)
+	ctx := context.Background()
+	// Tenants may name and number their bank account freely (e.g. 1011
+	// "Commercial Bank"); receipts must follow the bank book purpose.
+	if _, err := db.Pool.Exec(ctx, `UPDATE accounts SET account_code='1011',name='Commercial Bank',book_purpose='bank' WHERE tenant_id=$1 AND account_code='1010'`, f.tenantID); err != nil {
+		t.Fatal(err)
+	}
+	inv := createCollectionInvoice(t, db, f, customer.ID, "100", "credit")
+	p := &models.InvoicePaymentRequest{
+		TenantID: f.tenantID, CreatedBy: f.creatorID, InvoiceID: inv.ID, PaymentDate: time.Now(),
+		Amount: decimal.RequireFromString("100.00"), PaymentMethod: "mixed",
+		Tenders: []models.InvoicePaymentTender{
+			{Method: "card", Amount: decimal.RequireFromString("40.00"), Reference: "POS ok"},
+			{Method: "bank_transfer", Amount: decimal.RequireFromString("60.00"), Reference: "TRF 2"},
+		},
+	}
+	if err := repository.NewInvoiceRepository(db).CreatePaymentRequest(ctx, p, false, receiptAudit(f, uuid.New())); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.Pool.Query(ctx, `SELECT a.account_code FROM journal_line_items l JOIN accounts a ON a.id=l.account_id AND a.tenant_id=l.tenant_id WHERE l.tenant_id=$1 AND l.journal_entry_id=$2 AND l.debit_credit='debit' ORDER BY l.sort_order`, f.tenantID, p.JournalEntryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var codes []string
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		codes = append(codes, c)
+	}
+	rows.Close()
+	if len(codes) != 2 || codes[0] != "1011" || codes[1] != "1011" {
+		t.Fatalf("debit accounts %v", codes)
+	}
+}
+
 func TestSplitTenderCashDayGuard(t *testing.T) {
 	// A bank-only split must not lock the cash day even though the parent
 	// payment_method is not a plain method value.

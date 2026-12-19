@@ -215,12 +215,21 @@ func (r *InvoiceRepository) CreatePaymentRequest(ctx context.Context, payment *m
 		}
 		debitAccountIDs := make([]uuid.UUID, len(payment.Tenders))
 		for i, tg := range payment.Tenders {
-			accountCode := "1010"
+			// Card and bank-transfer receipts settle into the tenant's bank account
+			// (e.g. "Commercial Bank"), cash into cash on hand. Accounts are resolved
+			// by book purpose so custom codes such as 1011 work; the legacy default
+			// codes remain a fallback.
+			purpose, legacyCode := "bank", "1010"
 			if tg.Method == "cash" {
-				accountCode = "1000"
+				purpose, legacyCode = "cash", "1000"
 			}
-			if err := tx.QueryRow(ctx, `SELECT a.id FROM accounts a JOIN chart_of_accounts c ON c.id=a.chart_account_id AND c.tenant_id=a.tenant_id WHERE a.tenant_id=$1 AND a.account_code=$2 AND a.is_active AND c.type='asset'`, payment.TenantID, accountCode).Scan(&debitAccountIDs[i]); err != nil {
-				return errors.New("active receipt account is not configured")
+			if err := tx.QueryRow(ctx, `SELECT a.id FROM accounts a JOIN chart_of_accounts c ON c.id=a.chart_account_id AND c.tenant_id=a.tenant_id
+				WHERE a.tenant_id=$1 AND a.is_active AND c.type='asset' AND (a.book_purpose=$2::text OR a.account_code=$3::text)
+				ORDER BY (a.book_purpose=$2::text) DESC, (a.account_code=$3::text) DESC, a.account_code LIMIT 1`, payment.TenantID, purpose, legacyCode).Scan(&debitAccountIDs[i]); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return ErrReceiptAccountNotConfigured
+				}
+				return err
 			}
 		}
 		var receivableAccountID uuid.UUID
