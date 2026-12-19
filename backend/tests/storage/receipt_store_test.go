@@ -104,18 +104,26 @@ func TestReceiptStoreDeleteRemovesSafeObject(t *testing.T) {
 }
 
 func TestReceiptStoreDeleteCannotEscapeStorageRoot(t *testing.T) {
-	dir := t.TempDir()
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "receipts")
+	if err := os.Mkdir(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
 	store := storage.NewLocalReceiptStore(dir, "")
-	outside := filepath.Join(t.TempDir(), "outside.png")
+	outside := filepath.Join(parent, "outside.png")
 	if err := os.WriteFile(outside, []byte("outside"), 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
-
-	if err := store.Delete(context.Background(), "..\\outside.png"); !errors.Is(err, storage.ErrNotFound) {
-		t.Fatalf("Delete() traversal error = %v, want storage.ErrNotFound", err)
-	}
-	if _, err := os.Stat(outside); err != nil {
-		t.Fatalf("outside object was affected: %v", err)
+	for _, filename := range []string{"../outside.png", `..\outside.png`, outside} {
+		// filepath.Base handles backslashes differently on Windows and Unix.
+		// Either rejection or a missing basename is valid; outside data must survive.
+		if err := store.Delete(context.Background(), filename); err == nil {
+			t.Fatalf("Delete(%q) unexpectedly succeeded", filename)
+		}
+		data, err := os.ReadFile(outside)
+		if err != nil || string(data) != "outside" {
+			t.Fatalf("Delete(%q) affected outside object: %q %v", filename, data, err)
+		}
 	}
 }
 
