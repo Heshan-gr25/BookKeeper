@@ -88,6 +88,7 @@ import { FirmUsersPanel } from "./workspace/firm-users-panel";
 import { financialValue } from "@/features/workspace/branch-books";
 import { RoleDashboardWidgets } from "./dashboard/role-dashboard-widgets";
 import { ManagementInsightsWidgets } from "./dashboard/management-widgets";
+import { CashFlowChartCard } from "./dashboard/cash-flow-chart-card";
 
 function getTimeOfDayGreeting(): string {
   const hour = new Date().getHours();
@@ -1641,101 +1642,21 @@ export default function AppDashboard() {
               })()}
 
               {!isCashier && !isSalesperson && <section className="dashboard-grid">
-                <article className="card cashflow-card">
-                  <div className="card-heading">
-                    <div>
-                      <span className="section-kicker">CASH FLOW</span>
-                      <h2>Income & expenses</h2>
-                    </div>
-                    <CustomSelect
-                      ariaLabel="Select chart period"
-                      value={period}
-                      options={["This month", "Last 6 months", "This year"]}
-                      onChange={(nextPeriod) => {
-                        setPeriod(nextPeriod);
-                        setCashFlowTooltip(null);
-                      }}
-                      icon={<CalendarDays size={15} />}
-                      align="right"
-                      variant="toolbar"
-                    />
-                  </div>
-                  <div className="chart-summary">
-                    <div>
-                      <span className="summary-label">Income</span>
-                      <strong>{ledgerAmount(ledgerDashboard.income)}</strong>
-                      <span className="neutral-change"><span>{period}</span></span>
-                    </div>
-                    <div>
-                      <span className="summary-label">Expenses</span>
-                      <strong>{ledgerAmount(ledgerDashboard.expenses)}</strong>
-                      <span className="neutral-change"><span>Posted income and expenses</span></span>
-                    </div>
-                    <div>
-                      <span className="summary-label">Net</span>
-                      <strong className="text-[#056b4b]">{ledgerAmount(ledgerDashboard.net)}</strong>
-                      <span className="neutral-change"><span>Income minus expenses</span></span>
-                    </div>
-                    <div className="chart-legend">
-                      <span><i className="legend-income" /> Income</span>
-                      <span><i className="legend-expense" /> Expenses</span>
-                    </div>
-                  </div>
-                  {cashFlowTooltip && (
-                    <div className="mb-2 flex flex-wrap items-center gap-3 rounded-lg border border-[#dfeee5] bg-[#f5faf7] px-3 py-1.5 text-xs text-[#16261e]">
-                      <strong className="font-semibold">{cashFlowTooltip.label}</strong>
-                      <span>
-                        Income: <strong className="font-mono">{financialValue(cashFlowTooltip.incomeAmount ?? "0.00")}</strong>
-                      </span>
-                      <span>
-                        Expenses: <strong className="font-mono">{financialValue(cashFlowTooltip.expensesAmount ?? "0.00")}</strong>
-                      </span>
-                    </div>
-                  )}
-                  <div className="chart" role="img" aria-label={`Income and expenses for ${period.toLowerCase()}`}>
-                    <div className="chart-axis">
-                      <span>{formatAxisTick(chartMax)}</span>
-                      <span>{formatAxisTick(chartMax * 0.75)}</span>
-                      <span>{formatAxisTick(chartMax * 0.5)}</span>
-                      <span>{formatAxisTick(chartMax * 0.25)}</span>
-                      <span>0</span>
-                    </div>
-                    <div className="chart-plot">
-                      <div className="chart-grid-lines"><i /><i /><i /><i /><i /></div>
-                      <div className="chart-bars">
-                        {chartData.map((month) => (
-                          <div
-                            className="bar-column cursor-pointer"
-                            key={month.label}
-                            onMouseEnter={() =>
-                              setCashFlowTooltip({
-                                key: month.label,
-                                label: month.label,
-                                incomeAmount: month.incomeAmount,
-                                expensesAmount: month.expensesAmount,
-                              })
-                            }
-                            onMouseLeave={() => setCashFlowTooltip(null)}
-                          >
-                            <div className="bar-pair">
-                              <span
-                                className="bar income-bar"
-                                title={`${month.label} Income: ${financialValue(month.incomeAmount)}`}
-                                style={{ height: `${month.income}%` }}
-                              />
-                              <span
-                                className="bar expense-bar"
-                                title={`${month.label} Expenses: ${financialValue(month.expensesAmount)}`}
-                                style={{ height: `${month.expenses}%` }}
-                              />
-                            </div>
-                            <span className="bar-label">{month.label}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </article>
+                <CashFlowChartCard
+                  period={period}
+                  onPeriodChange={(nextPeriod) => {
+                    setPeriod(nextPeriod);
+                    setCashFlowTooltip(null);
+                  }}
+                  income={ledgerDashboard.income}
+                  expenses={ledgerDashboard.expenses}
+                  net={ledgerDashboard.net}
+                  chartData={chartData}
+                  chartMax={chartMax}
+                  available={ledgerDashboard.available}
+                  pending={ledgerDashboard.pending}
+                  error={ledgerDashboard.error}
+                />
 
                 <article className="card accounts-card">
                   <div className="card-heading">
