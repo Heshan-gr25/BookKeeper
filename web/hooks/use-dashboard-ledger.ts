@@ -16,8 +16,15 @@ export function useDashboardLedger(token: string | null, tenant: string | undefi
   const rows = series.map((query, index) => ({ label: periods[index].label, income: query.data?.total_income ?? "0.00", expenses: add(query.data?.total_expenses ?? "0.00", query.data?.total_cogs ?? "0.00") }));
   const income = rows.reduce((sum, row) => add(sum, row.income), "0.00");
   const expenses = rows.reduce((sum, row) => add(sum, row.expenses), "0.00");
+  const net = accountingCashBalance(income, "0", expenses) ?? "0.00";
   // Number is used only for chart geometry. Money labels retain exact decimal strings.
   const chartMax = Math.max(1, ...rows.flatMap((row) => [Number(row.income), Number(row.expenses)]));
-  const chartData = rows.map((row) => ({ label: row.label, income: Math.max(0, Number(row.income) / chartMax * 100), expenses: Math.max(0, Number(row.expenses) / chartMax * 100) }));
-  return { accounts, overview, income, expenses, chartMax, chartData, pending: series.some((query) => query.isPending), error: series.some((query) => query.isError), available };
+  const chartData = rows.map((row) => ({
+    label: row.label,
+    income: Math.max(0, Number(row.income) / chartMax * 100),
+    expenses: Math.max(0, Number(row.expenses) / chartMax * 100),
+    incomeAmount: row.income,
+    expensesAmount: row.expenses,
+  }));
+  return { accounts, overview, income, expenses, net, chartMax, chartData, pending: series.some((query) => query.isPending), error: series.some((query) => query.isError), available };
 }

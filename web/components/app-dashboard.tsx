@@ -86,6 +86,15 @@ import { CustomSelect } from "./ui/custom-select";
 import { useWorkspaceSession } from "@/features/auth/workspace-session";
 import { FirmUsersPanel } from "./workspace/firm-users-panel";
 import { financialValue } from "@/features/workspace/branch-books";
+import { RoleDashboardWidgets } from "./dashboard/role-dashboard-widgets";
+import { ManagementInsightsWidgets } from "./dashboard/management-widgets";
+
+function getTimeOfDayGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return "Good morning";
+  if (hour < 17) return "Good afternoon";
+  return "Good evening";
+}
 
 import { LoginScreen } from "@/features/auth/login-screen";
 import {
@@ -1393,6 +1402,8 @@ export default function AppDashboard() {
           {activePage === "Dashboard" && isPlatformRole ? (
             <ManagementDashboard
               role={role}
+              accessToken={accessToken}
+              canApprove={Boolean(authUser?.permissions?.includes("journal:approve"))}
               tenant={authTenant}
               tenants={liveTenants}
               users={liveUsers}
@@ -1404,9 +1415,16 @@ export default function AppDashboard() {
             <>
               <section className="page-heading">
                 <div>
-                  <div className="eyebrow"><span className="live-dot" /> {formatDashboardDate()}</div>
+                  <div className="eyebrow">
+                    <span className="live-dot" /> {formatDashboardDate()}
+                    {isViewer && (
+                      <span className="ml-2 rounded-full border border-[#d5e6dc] bg-[#e9f6ef] px-2 py-0.5 text-[10px] font-semibold tracking-normal text-[#056b4b]">
+                        Read-only access
+                      </span>
+                    )}
+                  </div>
                   <h1>
-                    Good morning,{" "}
+                    {getTimeOfDayGreeting()},{" "}
                     {(() => {
                       const localPart = authUser?.email?.split("@")[0]?.trim();
                       const firstToken = localPart?.split(/[._-]+/).find(Boolean);
@@ -1455,6 +1473,7 @@ export default function AppDashboard() {
                       change="Expected cash · today"
                       icon={Wallet}
                       iconTone="mint"
+                      onClick={() => showPage("Cash book")}
                     />
                     <MetricCard
                       label="Receipts"
@@ -1462,6 +1481,7 @@ export default function AppDashboard() {
                       change="Posted cash receipts · today"
                       icon={ArrowDownLeft}
                       iconTone="lavender"
+                      onClick={() => showPage("Cash book")}
                     />
                     <MetricCard
                       label="Petty cash"
@@ -1469,6 +1489,7 @@ export default function AppDashboard() {
                       change="Posted petty cash balance"
                       icon={ArrowUpRight}
                       iconTone="peach"
+                      onClick={() => router.push("/transactions?book=petty_cash")}
                     />
                     {canReadBankBalance ? <MetricCard
                       label="Bank Book"
@@ -1476,27 +1497,29 @@ export default function AppDashboard() {
                       change={`Posted bank balance - Cash day ${cashierSummaryQuery.data?.current_close?.status === "closed" ? "closed" : cashierSummaryQuery.data?.current_close?.status === "pending_approval" ? "pending review" : "open"}`}
                       icon={Building2}
                       iconTone="rose"
+                      onClick={() => router.push("/daily-close")}
                     /> : <MetricCard
                       label="Cash closing"
                       amount={cashierSummaryQuery.isPending ? "Loading…" : cashierSummaryQuery.isError ? "Unavailable" : cashierSummaryQuery.data.current_close?.status === "closed" ? "Closed" : cashierSummaryQuery.data.current_close?.status === "pending_approval" ? "Pending review" : "Open"}
                       change="Today’s cash register"
                       icon={Check}
                       iconTone="rose"
+                      onClick={() => router.push("/daily-close")}
                     />}
                   </>
                 ) : isSalesperson ? (
                   <>
-                    <MetricCard label="Sales total" amount={financialValue(ledgerDashboard.overview.data?.total_billed)} change={`${ledgerDashboard.overview.data?.invoice_count ?? 0} invoices issued`} icon={ShoppingBag} iconTone="mint" comparison={{ currentValue: salesTotal }} />
-                    <MetricCard label="Outstanding invoices" amount={financialValue(ledgerDashboard.overview.data?.outstanding)} change={`${financialValue(ledgerDashboard.overview.data?.pending_cheques)} in pending cheques`} icon={FileText} iconTone="lavender" />
-                    <MetricCard label="Payments received" amount={financialValue(ledgerDashboard.overview.data?.total_paid)} change="Collected from invoices" icon={ArrowDownLeft} iconTone="peach" />
-                    <MetricCard label="Invoices" amount={String(ledgerDashboard.overview.data?.invoice_count ?? 0)} change="Issued invoices" icon={Activity} iconTone="rose" />
+                    <MetricCard label="Sales total" amount={financialValue(ledgerDashboard.overview.data?.total_billed)} change={`${ledgerDashboard.overview.data?.invoice_count ?? 0} invoices issued`} icon={ShoppingBag} iconTone="mint" comparison={{ currentValue: salesTotal }} onClick={() => router.push("/invoices")} />
+                    <MetricCard label="Outstanding invoices" amount={financialValue(ledgerDashboard.overview.data?.outstanding)} change={`${financialValue(ledgerDashboard.overview.data?.pending_cheques)} in pending cheques`} icon={FileText} iconTone="lavender" onClick={() => router.push("/invoices")} />
+                    <MetricCard label="Payments received" amount={financialValue(ledgerDashboard.overview.data?.total_paid)} change="Collected from invoices" icon={ArrowDownLeft} iconTone="peach" onClick={() => router.push("/invoices")} />
+                    <MetricCard label="Invoices" amount={String(ledgerDashboard.overview.data?.invoice_count ?? 0)} change="Issued invoices" icon={Activity} iconTone="rose" onClick={() => router.push("/invoices")} />
                   </>
                 ) : (
                   <>
-                      <MetricCard label="Cash drawer" amount={!canReadDrawer ? "Unavailable" : cashierSummaryQuery.isPending ? "Loading..." : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data?.expected_cash)} change={cashierSummaryQuery.isPending ? "Loading today's cash balance" : cashierSummaryQuery.isError ? "Open Cash Book to retry" : cashierSummaryQuery.data?.opening_source === "drawer" ? "Today: opening + receipts - payments" : cashierSummaryQuery.data?.opening_source === "closed_snapshot" ? "Saved daily closing balance" : "Accounting opening + posted movements"} icon={Wallet} iconTone="mint" />
-                      <MetricCard label="Outstanding invoices" amount={ledgerDashboard.overview.isPending ? "Loading..." : ledgerDashboard.overview.isError ? "Unavailable" : financialValue(ledgerDashboard.overview.data?.outstanding)} change={`${financialValue(ledgerDashboard.overview.data?.pending_cheques)} in pending cheques`} icon={FileText} iconTone="lavender" />
-                      <MetricCard label="Posted income" amount={ledgerAmount(ledgerDashboard.income)} change={period} icon={CreditCard} iconTone="peach" />
-                      <MetricCard label="Petty cash" amount={cashierSummaryQuery.isPending ? "Loading..." : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data?.petty_cash_balance)} change="Posted balance across all books" icon={Activity} iconTone="rose" />
+                      <MetricCard label="Cash drawer" amount={!canReadDrawer ? "Unavailable" : cashierSummaryQuery.isPending ? "Loading..." : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data?.expected_cash)} change={cashierSummaryQuery.isPending ? "Loading today's cash balance" : cashierSummaryQuery.isError ? "Open Cash Book to retry" : cashierSummaryQuery.data?.opening_source === "drawer" ? "Today: opening + receipts - payments" : cashierSummaryQuery.data?.opening_source === "closed_snapshot" ? "Saved daily closing balance" : "Accounting opening + posted movements"} icon={Wallet} iconTone="mint" onClick={() => router.push(isViewer ? "/reports" : "/daily-close")} />
+                      <MetricCard label="Outstanding invoices" amount={ledgerDashboard.overview.isPending ? "Loading..." : ledgerDashboard.overview.isError ? "Unavailable" : financialValue(ledgerDashboard.overview.data?.outstanding)} change={`${financialValue(ledgerDashboard.overview.data?.pending_cheques)} in pending cheques`} icon={FileText} iconTone="lavender" onClick={() => router.push("/invoices")} />
+                      <MetricCard label="Posted income" amount={ledgerAmount(ledgerDashboard.income)} change={period} icon={CreditCard} iconTone="peach" onClick={() => showPage("Reports")} />
+                      <MetricCard label="Petty cash" amount={cashierSummaryQuery.isPending ? "Loading..." : cashierSummaryQuery.isError ? "Unavailable" : financialValue(cashierSummaryQuery.data?.petty_cash_balance)} change="Posted balance across all books" icon={Activity} iconTone="rose" onClick={() => router.push(isViewer ? "/reports" : "/transactions?book=petty_cash")} />
                   </>
                 )}
               </section>
@@ -1648,11 +1671,27 @@ export default function AppDashboard() {
                       <strong>{ledgerAmount(ledgerDashboard.expenses)}</strong>
                       <span className="neutral-change"><span>Posted income and expenses</span></span>
                     </div>
+                    <div>
+                      <span className="summary-label">Net</span>
+                      <strong className="text-[#056b4b]">{ledgerAmount(ledgerDashboard.net)}</strong>
+                      <span className="neutral-change"><span>Income minus expenses</span></span>
+                    </div>
                     <div className="chart-legend">
                       <span><i className="legend-income" /> Income</span>
                       <span><i className="legend-expense" /> Expenses</span>
                     </div>
                   </div>
+                  {cashFlowTooltip && (
+                    <div className="mb-2 flex flex-wrap items-center gap-3 rounded-lg border border-[#dfeee5] bg-[#f5faf7] px-3 py-1.5 text-xs text-[#16261e]">
+                      <strong className="font-semibold">{cashFlowTooltip.label}</strong>
+                      <span>
+                        Income: <strong className="font-mono">{financialValue(cashFlowTooltip.incomeAmount ?? "0.00")}</strong>
+                      </span>
+                      <span>
+                        Expenses: <strong className="font-mono">{financialValue(cashFlowTooltip.expensesAmount ?? "0.00")}</strong>
+                      </span>
+                    </div>
+                  )}
                   <div className="chart" role="img" aria-label={`Income and expenses for ${period.toLowerCase()}`}>
                     <div className="chart-axis">
                       <span>{formatAxisTick(chartMax)}</span>
@@ -1665,10 +1704,30 @@ export default function AppDashboard() {
                       <div className="chart-grid-lines"><i /><i /><i /><i /><i /></div>
                       <div className="chart-bars">
                         {chartData.map((month) => (
-                          <div className="bar-column" key={month.label}>
+                          <div
+                            className="bar-column cursor-pointer"
+                            key={month.label}
+                            onMouseEnter={() =>
+                              setCashFlowTooltip({
+                                key: month.label,
+                                label: month.label,
+                                incomeAmount: month.incomeAmount,
+                                expensesAmount: month.expensesAmount,
+                              })
+                            }
+                            onMouseLeave={() => setCashFlowTooltip(null)}
+                          >
                             <div className="bar-pair">
-                              <span className="bar income-bar" style={{ height: `${month.income}%` }} />
-                              <span className="bar expense-bar" style={{ height: `${month.expenses}%` }} />
+                              <span
+                                className="bar income-bar"
+                                title={`${month.label} Income: ${financialValue(month.incomeAmount)}`}
+                                style={{ height: `${month.income}%` }}
+                              />
+                              <span
+                                className="bar expense-bar"
+                                title={`${month.label} Expenses: ${financialValue(month.expensesAmount)}`}
+                                style={{ height: `${month.expenses}%` }}
+                              />
                             </div>
                             <span className="bar-label">{month.label}</span>
                           </div>
@@ -1750,6 +1809,16 @@ export default function AppDashboard() {
                   </div>
                 </article>
               </section>}
+
+              <RoleDashboardWidgets
+                role={role}
+                accessToken={accessToken}
+                tenantId={authTenant?.id ?? authUser?.tenant_id}
+                permissions={authUser?.permissions}
+                pendingCheques={ledgerDashboard.overview.data?.pending_cheques}
+                dailyClose={cashierSummaryQuery.data}
+                trialBalance={ledgerDashboard.accounts.data}
+              />
 
               <section className="card activity-card">
                 <div className="activity-heading">
@@ -2145,6 +2214,8 @@ function RoleFocusPanel({
 
 function ManagementDashboard({
   role,
+  accessToken,
+  canApprove,
   tenant,
   tenants,
   users,
@@ -2153,6 +2224,8 @@ function ManagementDashboard({
   onNavigate,
 }: {
   role: UserRole;
+  accessToken: string | null;
+  canApprove: boolean;
   tenant: AuthTenant | null;
   tenants: AuthTenant[];
   users: AuthUser[];
@@ -2220,10 +2293,15 @@ function ManagementDashboard({
           iconTone: "mint",
         },
         {
-          label: "Branches",
-          amount: loading ? "…" : String(branches.length),
-          change:
-            branches.length === 0
+          label: isBusinessOwner ? "Inactive branches" : "Branches",
+          amount: loading
+            ? "…"
+            : isBusinessOwner
+              ? String(branches.filter((b) => b.status !== "active").length)
+              : String(branches.length),
+          change: isBusinessOwner
+            ? `${branches.length} total branches`
+            : branches.length === 0
               ? "No branches yet"
               : `${branches.filter((b) => b.status === "active").length} active`,
           icon: Wallet,
@@ -2488,6 +2566,16 @@ function ManagementDashboard({
         </article>
         )}
       </div>
+
+      {!isProductOwner && (
+        <ManagementInsightsWidgets
+          role={role}
+          accessToken={accessToken}
+          canApprove={canApprove}
+          tenants={tenants}
+          users={users}
+        />
+      )}
     </section>
   );
 }
@@ -2500,6 +2588,7 @@ function MetricCard({
   iconTone,
   comparison,
   alert,
+  onClick,
 }: {
   label: string;
   amount: string;
@@ -2508,11 +2597,28 @@ function MetricCard({
   iconTone: string;
   comparison?: { currentValue: number | null; previousValue?: number | null };
   alert?: boolean;
+  onClick?: () => void;
 }) {
   return (
-    <article className="metric-card">
+    <article
+      className={`metric-card${onClick ? " cursor-pointer transition hover:border-[#07865e]/40 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#07865e]" : ""}`}
+      onClick={onClick}
+      role={onClick ? "button" : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={
+        onClick
+          ? (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onClick();
+              }
+            }
+          : undefined
+      }
+    >
       <div className="metric-top">
         <span className={`metric-icon ${iconTone}`} aria-hidden="true"><Icon size={18} strokeWidth={1.9} /></span>
+        {onClick && <ArrowRight size={14} className="text-[#95a099]" aria-hidden="true" />}
       </div>
       <span className="metric-label">{label}</span>
       <strong className="metric-amount">{amount}</strong>
