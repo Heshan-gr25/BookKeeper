@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import {
   Activity,
@@ -7,7 +8,12 @@ import {
   ArrowRight,
   Building2,
   CreditCard,
+  Lock,
+  Plus,
   ScrollText,
+  Search,
+  ShieldCheck,
+  TrendingUp,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -21,6 +27,7 @@ import {
 import {
   Button,
   Card,
+  Input,
   LoadError,
   PageHeader,
   StatusBadge,
@@ -76,6 +83,7 @@ function OverviewMetric({
 }
 
 export function AdminOverviewPanel({ accessToken }: { accessToken: string }) {
+  const [quickQuery, setQuickQuery] = useState("");
   const firmsQ = useAdminFirms(accessToken);
   const usersQ = useAdminUsers(accessToken);
   const auditQ = useAdminAuditLogs(accessToken, { limit: 6 });
@@ -90,6 +98,34 @@ export function AdminOverviewPanel({ accessToken }: { accessToken: string }) {
 
   const activeFirms = firms.filter((firm) => firm.status === "active").length;
   const activeUsers = users.filter((user) => user.status === "active").length;
+  const inactiveUsers = users.filter((user) => user.status !== "active").length;
+  const now = Date.now();
+  const lockedUsers = users.filter(
+    (user) => user.locked_until && new Date(user.locked_until).getTime() > now
+  ).length;
+  const recentlyActiveUsers = users.filter(
+    (user) => user.last_login_at && now - new Date(user.last_login_at).getTime() <= 7 * 86_400_000
+  ).length;
+  const activeMrrLkr = subscriptions
+    .filter((sub) => sub.status === "active")
+    .reduce((sum, sub) => sum + (Number(sub.monthly_price_lkr) || 0), 0);
+
+  const normalizedQuery = quickQuery.trim().toLowerCase();
+  const matchedFirms = normalizedQuery
+    ? firms
+        .filter((f) =>
+          [f.name, f.domain ?? ""].join(" ").toLowerCase().includes(normalizedQuery)
+        )
+        .slice(0, 4)
+    : [];
+  const matchedUsers = normalizedQuery
+    ? users
+        .filter((u) =>
+          [u.email, u.role, u.tenant_name ?? ""].join(" ").toLowerCase().includes(normalizedQuery)
+        )
+        .slice(0, 4)
+    : [];
+
   const firmsUnavailable = firmsQ.isError && !firmsQ.data;
   const usersUnavailable = usersQ.isError && !usersQ.data;
   const subscriptionsUnavailable = subscriptionsQ.isError && !subscriptionsQ.data;
@@ -99,9 +135,31 @@ export function AdminOverviewPanel({ accessToken }: { accessToken: string }) {
       <PageHeader
         title="Platform overview"
         subtitle="Monitor registered firms, platform users, subscription health, and live security events."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/admin/firms/new"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#07865e] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#056b4b]"
+            >
+              <Plus className="h-3.5 w-3.5" /> Create firm
+            </Link>
+            <Link
+              href="/admin/subscriptions"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#dce6e0] bg-white px-3 py-2 text-xs font-semibold text-[#16261e] transition hover:border-[#07865e]/40"
+            >
+              <CreditCard className="h-3.5 w-3.5 text-[#07865e]" /> Subscriptions
+            </Link>
+            <Link
+              href="/admin/security"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#dce6e0] bg-white px-3 py-2 text-xs font-semibold text-[#16261e] transition hover:border-[#07865e]/40"
+            >
+              <ShieldCheck className="h-3.5 w-3.5 text-[#07865e]" /> Security center
+            </Link>
+          </div>
+        }
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-6">
         <OverviewMetric
           label="Registered firms"
           value={firmsQ.isPending ? "…" : firmsUnavailable ? "—" : firms.length}
@@ -121,6 +179,16 @@ export function AdminOverviewPanel({ accessToken }: { accessToken: string }) {
           iconClassName="text-[#07865e]"
           unavailable={usersUnavailable}
           onRetry={() => void usersQ.refetch()}
+        />
+        <OverviewMetric
+          label="Active MRR"
+          value={subscriptionsQ.isPending ? "…" : subscriptionsUnavailable ? "—" : formatLKR(activeMrrLkr.toFixed(2))}
+          note="Active monthly billing plans"
+          href="/admin/subscriptions"
+          icon={TrendingUp}
+          iconClassName="text-[#07865e]"
+          unavailable={subscriptionsUnavailable}
+          onRetry={() => void subscriptionsQ.refetch()}
         />
         <OverviewMetric
           label="Renewals (30d)"
@@ -152,6 +220,90 @@ export function AdminOverviewPanel({ accessToken }: { accessToken: string }) {
             <span className="text-xs text-[#6b7d73]">{healthQ.data?.env ?? "—"}</span>
           </div>
           <p className="mt-1.5 text-xs text-[#6b7d73]">{healthQ.data?.service ?? "bookkeeper-api"}</p>
+        </Card>
+      </div>
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <Card className="space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Users className="h-4 w-4 text-[#07865e]" />
+              <h2 className="text-sm font-semibold text-[#16261e]">User status breakdown</h2>
+            </div>
+            <Link href="/admin/users" className="inline-flex items-center gap-1 text-xs font-semibold text-[#07865e] hover:underline">
+              Directory <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <div className="rounded-xl border border-[#e8eeea] bg-[#fafcfb] p-3">
+              <p className="text-[11px] text-[#6b7d73]">Active</p>
+              <p className="mt-0.5 text-lg font-bold tabular-nums text-[#07865e]">{activeUsers}</p>
+            </div>
+            <div className="rounded-xl border border-[#e8eeea] bg-[#fafcfb] p-3">
+              <p className="text-[11px] text-[#6b7d73]">Active (7d)</p>
+              <p className="mt-0.5 text-lg font-bold tabular-nums text-[#16261e]">{recentlyActiveUsers}</p>
+            </div>
+            <div className="rounded-xl border border-[#e8eeea] bg-[#fafcfb] p-3">
+              <p className="flex items-center gap-1 text-[11px] text-[#6b7d73]">
+                <Lock className="h-3 w-3" /> Locked
+              </p>
+              <p className="mt-0.5 text-lg font-bold tabular-nums text-[#b91c1c]">{lockedUsers}</p>
+            </div>
+            <div className="rounded-xl border border-[#e8eeea] bg-[#fafcfb] p-3">
+              <p className="text-[11px] text-[#6b7d73]">Inactive</p>
+              <p className="mt-0.5 text-lg font-bold tabular-nums text-[#6b7d73]">{inactiveUsers}</p>
+            </div>
+          </div>
+        </Card>
+
+        <Card className="space-y-3">
+          <div className="flex items-center gap-2">
+            <Search className="h-4 w-4 text-[#07865e]" />
+            <h2 className="text-sm font-semibold text-[#16261e]">Quick tenant & user lookup</h2>
+          </div>
+          <Input
+            type="search"
+            aria-label="Search firms and users"
+            placeholder="Search firms, domains, or user emails…"
+            value={quickQuery}
+            onChange={(e) => setQuickQuery(e.target.value)}
+          />
+          {normalizedQuery ? (
+            matchedFirms.length === 0 && matchedUsers.length === 0 ? (
+              <p className="text-xs text-[#6b7d73]">No firms or users match “{quickQuery}”.</p>
+            ) : (
+              <div className="space-y-2 text-xs">
+                {matchedFirms.map((firm) => (
+                  <Link
+                    key={firm.id}
+                    href={`/admin/firms/inspect?tenant=${encodeURIComponent(firm.id)}`}
+                    className="flex items-center justify-between rounded-lg border border-[#eef3f0] px-2.5 py-1.5 transition hover:border-[#07865e]/40"
+                  >
+                    <span className="truncate font-medium text-[#16261e]">
+                      {firm.name} {firm.domain ? `· ${firm.domain}` : ""}
+                    </span>
+                    <StatusBadge status={firm.status} />
+                  </Link>
+                ))}
+                {matchedUsers.map((u) => (
+                  <Link
+                    key={u.id}
+                    href={`/admin/users/manage?user=${encodeURIComponent(u.id)}`}
+                    className="flex items-center justify-between rounded-lg border border-[#eef3f0] px-2.5 py-1.5 transition hover:border-[#07865e]/40"
+                  >
+                    <span className="truncate font-medium text-[#16261e]">
+                      {u.email} · {u.role}
+                    </span>
+                    <StatusBadge status={u.status} />
+                  </Link>
+                ))}
+              </div>
+            )
+          ) : (
+            <p className="text-xs text-[#6b7d73]">
+              Type a firm name, domain, or user email to jump straight to inspection or management.
+            </p>
+          )}
         </Card>
       </div>
 
